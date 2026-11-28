@@ -2413,7 +2413,7 @@ let S = { tok: localStorage.getItem('beku_tok') || '', name: localStorage.getIte
 try { if (/\/office\.html/.test(document.referrer)) sessionStorage.setItem('beku_from', 'office.html'); else if (/\/(index\.html)?(\?|#|$)/.test(document.referrer.replace(/^https?:\/\/[^/]+\/chaleur-app/, ''))) sessionStorage.setItem('beku_from', 'index.html'); } catch (e) {}
 function caBack() { try { return sessionStorage.getItem('beku_from') || 'index.html'; } catch (e) { return 'index.html'; } }
 /* speed: read calls answer at once from the last copy on this phone, then refresh in the background and redraw only if something changed */
-const RD = { ordersNew: 1, ordersToPack: 1, deliveries: 1, toMake: 1, checkStatus: 1, stock: 1, batches: 1, deliveryGet: 1, batchGet: 1, transfers: 1, transferGet: 1, prints: 1, checkGet: 1 };
+const RD = { whOverview: 1, stickerList: 1, ordersNew: 1, ordersToPack: 1, deliveries: 1, toMake: 1, checkStatus: 1, stock: 1, batches: 1, deliveryGet: 1, batchGet: 1, transfers: 1, transferGet: 1, prints: 1, checkGet: 1 };
 const RC = (() => { try { return JSON.parse(sessionStorage.getItem('beku_rc') || '{}'); } catch (e) { return {}; } })();
 let rcT = 0; const rcSave = () => { clearTimeout(rcT); rcT = setTimeout(() => { try { sessionStorage.setItem('beku_rc', JSON.stringify(RC)); } catch (e) { for (const k in RC) delete RC[k]; } }, 300); };
 let bgT = 0;
@@ -2498,6 +2498,7 @@ async function route(force) {
     if (v === 'make') return makeView();
     if (v === 'orders') return ordersView();
     if (v === 'move') return a ? moveView(decodeURIComponent(a)) : movesView();
+    if (v === 'wh') return whView();
     if (v === 'report') return reportView(a ? decodeURIComponent(a) : '');
     if (v === 'prints') return printsView();
     return home();
@@ -3009,7 +3010,7 @@ async function stockView() {
       p.lots.map(l => '<div class="row" style="font-size:13px;color:var(--ink);background:var(--milk);border-radius:12px;padding:8px 10px"><span><b>' + esc(l.batch) + '</b> · ' + esc(l.ctype) + (multi ? ' · ' + esc(l.loc) : '') + '<br><span style="color:' + (l.expired ? 'var(--bubblegum-d)' : l.soon ? 'var(--lemon-d)' : 'var(--muted)') + '">' + (l.expired ? 'EXPIRED ' : l.soon ? 'Expires soon · ' : 'Best before ') + l.bbDmy + '</span></span><span style="text-align:right"><b>' + l.inStock + '</b> in stock' + (l.picked ? '<br>' + l.picked + ' picked' : '') + '</span></div>').join('') + '</div>').join('')
       : '<div class="card" style="color:var(--muted)">No packed cartons in stock yet.</div>') +
     '<div class="sub" style="font-size:12px">Oldest best-before is listed first in each product. Send oldest first.</div>' +
-    '<div style="display:grid;grid-template-columns:1fr 1fr;gap:8px"><a class="btn s" href="#move">' + ic('truck') + 'Move stock</a><a class="btn s" href="#report">' + ic('stack') + 'Monthly report</a></div></div>';
+    '<div style="display:grid;grid-template-columns:1fr 1fr;gap:8px"><a class="btn s" href="#move">' + ic('truck') + 'Move stock</a><a class="btn s" href="#report">' + ic('stack') + 'Monthly report</a></div><a class="btn s" href="#wh">' + ic('truck') + 'PowerPro warehouse</a></div>';
   bindCheckCard();
 }
 
@@ -3115,10 +3116,34 @@ async function moveView(id) {
       (t.lines.length ? '<details class="card"><summary style="cursor:pointer;font-size:14px">Loaded cartons (tap to remove one)</summary>' + t.lines.map(l => l.cartons.map(c => '<div class="row" style="font-size:13px;margin-top:6px"><span>' + esc(c.carton) + '</span><button class="ib" style="width:32px;height:32px" data-un="' + esc(c.carton) + '">' + ic('minus') + '</button></div>').join('')).join('') + '</details>' : '') +
       '<button class="btn w" id="tsd"' + (t.count ? '' : ' disabled') + '>' + ic('truck', '#fff') + 'Loaded · send ' + t.count + ' carton(s)</button>' : '') +
     (t.status === 'sent' ? '<a class="btn" href="#scan/' + encodeURIComponent(t.id) + '">' + ic('scan', '#FFFDFA') + 'Receive: scan cartons in</a><label class="lb">Note (optional)<input type="text" id="tnote" placeholder="e.g. 1 box wet"></label><button class="btn w" id="tcl">' + ic('check', '#fff') + 'Finish receiving</button>' : '') +
-    (t.status === 'received' ? '<div class="sub" style="font-size:13px">Sent ' + esc(t.sentAt.slice(0, 16)) + ' by ' + esc(title(t.sentBy)) + ' · received ' + esc(t.receivedAt.slice(0, 16)) + ' by ' + esc(title(t.receivedBy)) + (t.note ? '<br>Note: ' + esc(t.note) : '') + '</div>' : '') + '</div>';
+    (t.status === 'received' && t.pdf ? '<a class="btn s" target="_blank" rel="noopener" href="' + esc(t.pdf) + '">Transfer PDF (stock + carton IDs)</a>' : '') + (t.status === 'received' ? '<div class="sub" style="font-size:13px">Sent ' + esc(t.sentAt.slice(0, 16)) + ' by ' + esc(title(t.sentBy)) + ' · received ' + esc(t.receivedAt.slice(0, 16)) + ' by ' + esc(title(t.receivedBy)) + (t.note ? '<br>Note: ' + esc(t.note) : '') + '</div>' : '') + '</div>';
   app.querySelectorAll('[data-un]').forEach(b => b.onclick = async () => { try { await api('transferUnscan', S.tok, id, b.dataset.un); moveView(id); } catch (e) { fail(e); } });
   const sd = $('#tsd'); if (sd) sd.onclick = async () => { if (!confirm('Send ' + t.count + ' carton(s) to ' + t.to + '?')) return; sd.disabled = true; try { await api('transferSend', S.tok, id); toast('Transfer sent'); moveView(id); } catch (e) { fail(e); sd.disabled = false; } };
   const cl = $('#tcl'); if (cl) cl.onclick = async () => { const left = t.count - t.received; if (!confirm(left ? left + ' carton(s) not scanned in yet.\n\nOK = finish, they are reported missing. Cancel = keep scanning.' : 'Finish receiving?')) return; cl.disabled = true; try { await api('transferClose', S.tok, id, $('#tnote').value); toast('Transfer received'); moveView(id); } catch (e) { fail(e); cl.disabled = false; } };
+}
+
+/* ---------------- PowerPro warehouse ---------------- */
+async function whView() {
+  app.innerHTML = hdr('powerpro warehouse', '#stock') + '<div class="wrap"><div class="card">Loading…</div></div>';
+  const [w, sk] = await Promise.all([api('whOverview', S.tok), api('stickerList', S.tok)]);
+  const srcName = { wh: 'Warehouse', hq: 'HQ (our team)', make: 'To make' };
+  app.innerHTML = hdr('powerpro warehouse', '#stock') + '<div class="wrap">' +
+    '<div class="row"><div><div class="disp" style="font-size:32px">' + w.total + '</div><div class="sub" style="font-size:14px">cartons at the warehouse</div><div class="sub" style="font-size:12px">' + esc(w.address) + '</div></div></div>' +
+    '<div class="line tbl" style="padding:0">' + (w.stock.length ? w.stock.map(l => '<div><span>' + esc(title(l.name)) + ' <span class="sub">' + esc(l.ctype) + (l.old ? ' · <b style="color:var(--bubblegum-d)">' + l.old + ' old</b>' : '') + '</span></span><b>' + l.n + '</b></div>').join('') : '<div><span class="sub">Nothing at the warehouse yet. Move stock with Move stock → ' + esc(w.loc) + '.</span><b></b></div>') + '</div>' +
+    '<div style="display:grid;grid-template-columns:1fr 1fr;gap:8px"><a class="btn s" href="#move">' + ic('truck') + 'Move stock</a><button class="btn s" id="wpdf">Stock PDF</button></div>' +
+    (sk.list.length ? '<details class="card" open><summary style="cursor:pointer;font-size:14px"><b>Sticker list: ' + sk.list.length + ' old carton(s)</b> (30+ days after production)</summary>' + sk.list.map(c => '<label class="row" style="font-size:13px;margin-top:6px;gap:8px"><span><input type="checkbox" class="stk" value="' + esc(c.carton) + '"> ' + esc(c.carton) + ' · ' + esc(title(c.name)) + ' ' + esc(c.ctype) + '</span><span class="sub">made ' + esc(c.made) + '</span></label>').join('') + '<button class="btn s" id="stkdone" style="margin-top:8px">Tick = sticker put on · save</button><div class="sub" style="font-size:12px">Tell PowerPro: same item, take the stickered carton first.</div></details>' : '<div class="sub" style="font-size:13px">No old stock without a sticker.</div>') +
+    '<div class="eb">Orders: where they ship from</div>' +
+    (w.orders.length ? w.orders.map(o => '<div class="card" style="display:flex;flex-direction:column;gap:6px"><div class="row"><b>' + esc(o.customer) + '</b><span class="spec" style="color:var(--muted)">' + esc(o.invoice) + (o.date ? ' · ' + esc(o.date) : '') + '</span></div>' +
+      '<div class="sub" style="font-size:13px">' + (o.released ? '<b style="color:var(--pistachio-d)">Released to PowerPro</b>' : o.source === 'wh' ? (o.whReady ? 'Warehouse has it all · ' + (!o.paid ? 'waiting for payment' : !o.dateOk ? 'waiting for the customer to confirm the date' : 'releasing') : 'Warehouse') : esc(srcName[o.source] || '')) + (o.auto ? ' (auto)' : '') + '</div>' +
+      (o.released ? '' : '<div class="row" style="gap:8px"><select class="osrc" data-id="' + esc(o.id) + '" style="flex:1"><option value=""' + (o.auto ? ' selected' : '') + '>Automatic</option><option value="wh"' + (!o.auto && o.source === 'wh' ? ' selected' : '') + '>Warehouse</option><option value="hq"' + (!o.auto && o.source === 'hq' ? ' selected' : '') + '>HQ (our team)</option><option value="make"' + (!o.auto && o.source === 'make' ? ' selected' : '') + '>To make</option></select>' +
+        '<button class="btn s odt" data-id="' + esc(o.id) + '" data-on="' + (o.dateOk ? '0' : '1') + '" style="flex:1">' + (o.dateOk ? '✓ Date confirmed (undo)' : 'Customer confirmed date') + '</button></div>') + '</div>').join('') : '<div class="card" style="color:var(--muted)">No confirmed orders open.</div>') +
+    '<div class="card"><label class="row" style="font-size:14px"><span>Send release messages to the PowerPro group<br><span class="sub" style="font-size:12px">Off = drafts only. Turn on after Alfred has approved the message text.</span></span><input type="checkbox" id="live"' + (w.live ? ' checked' : '') + '></label></div>' +
+    '<div class="sub" style="font-size:12px">An order goes to PowerPro once: invoice paid, customer confirmed the date, and the warehouse holds the whole invoice. One delivery only.</div></div>';
+  $('#wpdf').onclick = async e => { e.target.disabled = true; try { const r = await api('stockPdf', S.tok, w.loc); window.open(r.url, '_blank'); } catch (er) { fail(er); } e.target.disabled = false; };
+  const sd = $('#stkdone'); if (sd) sd.onclick = async () => { const ids = Array.from(app.querySelectorAll('.stk:checked')).map(x => x.value); if (!ids.length) return toast('Tick the cartons first.'); try { await api('stickerDone', S.tok, ids); toast('Saved'); whView(); } catch (e) { fail(e); } };
+  app.querySelectorAll('.osrc').forEach(x => x.onchange = async () => { try { await api('orderSource', S.tok, x.dataset.id, x.value); toast('Saved'); whView(); } catch (e) { fail(e); } });
+  app.querySelectorAll('.odt').forEach(x => x.onclick = async () => { try { await api('dateConfirm', S.tok, x.dataset.id, x.dataset.on === '1'); toast('Saved'); whView(); } catch (e) { fail(e); } });
+  $('#live').onchange = async e => { if (e.target.checked && !confirm('Release messages will go to the PowerPro group. Has Alfred approved the message text?')) { e.target.checked = false; return; } try { await api('setDispatchLive', S.tok, e.target.checked); toast(e.target.checked ? 'Live' : 'Draft only'); } catch (er) { fail(er); } };
 }
 /* ---------------- monthly report ---------------- */
 async function reportView(ym) {
