@@ -3015,19 +3015,20 @@ async function stockView() {
 }
 
 /* ---------------- stock check ---------------- */
-function checkCard(cs) {
-  if (!cs) return '';
+function checkCard(cs, loc) {
+  if (!cs) return ''; loc = loc || 'HQ Freezer';
   if (cs.open) return '<a class="dnote" href="#check/' + encodeURIComponent(cs.open) + '" style="background:var(--lemon-d)">' + ic('scan', '#fff', 26) + '<div>Stock check in progress<small>Tap to continue counting</small></div></a>';
-  return '<div class="card" style="display:flex;flex-direction:column;gap:8px' + (cs.due ? ';box-shadow:inset 4px 0 0 #E5484D' : '') + '"><div class="row"><b style="font-size:16px">Stock check</b>' + (cs.due ? '<span style="color:#E5484D;font-weight:700;font-size:13px">DUE NOW</span>' : '<span class="sub" style="font-size:13px">' + (cs.last ? 'next ' : 'first ') + esc(dmyIso(cs.dueOn)) + '</span>') + '</div>' +
-    '<div class="sub" style="font-size:13px">' + (cs.last ? 'Last: ' + esc(cs.last.at) + ' by ' + esc(title(cs.last.by)) : 'Never done yet.') + ' Count every carton in the HQ Freezer once a month, on the 15th.</div>' +
-    '<button class="btn' + (cs.due ? '' : ' s') + '" id="cks">' + ic('scan', cs.due ? '#FFFDFA' : null) + 'Start stock check</button>' +
+  return '<div class="card" style="display:flex;flex-direction:column;gap:8px' + (cs.due ? ';box-shadow:inset 4px 0 0 #E5484D' : '') + '"><div class="row"><b style="font-size:16px">Stock check' + (loc === 'HQ Freezer' ? '' : ' · ' + esc(loc)) + '</b>' + (cs.due ? '<span style="color:#E5484D;font-weight:700;font-size:13px">DUE NOW</span>' : '<span class="sub" style="font-size:13px">' + (cs.last ? 'next ' : 'first ') + esc(dmyIso(cs.dueOn)) + '</span>') + '</div>' +
+    '<div class="sub" style="font-size:13px">' + (cs.last ? 'Last: ' + esc(cs.last.at) + ' by ' + esc(title(cs.last.by)) : 'Never done yet.') + ' Count every carton at ' + esc(loc) + ' once a month, on the 15th.' + (/warehouse/i.test(loc) ? ' PowerPro do not scan, so this count also corrects which cartons were delivered.' : '') + '</div>' +
+    '<button class="btn' + (cs.due ? '' : ' s') + '" id="cks" data-loc="' + esc(loc) + '">' + ic('scan', cs.due ? '#FFFDFA' : null) + 'Start stock check</button>' +
     (cs.recent.length ? '<div class="sub" style="font-size:12.5px">Past checks: ' + cs.recent.map(r => '<a href="#check/' + encodeURIComponent(r.id) + '">' + esc(r.at.slice(0, 10)) + '</a>').join(' · ') + '</div>' : '') + '</div>';
 }
 function dmyIso(i) { return i ? i.slice(8, 10) + '/' + i.slice(5, 7) + '/' + i.slice(0, 4) : ''; }
 function bindCheckCard() {
   const b = $('#cks'); if (b) b.onclick = async () => {
-    if (!confirm('Start a stock check now?\n\nScan EVERY carton in the HQ Freezer. Do not pick or send cartons until you finish.')) return;
-    b.disabled = true; try { const k = await api('checkStart', S.tok); location.hash = '#check/' + encodeURIComponent(k.id); } catch (e) { fail(e); b.disabled = false; }
+    const loc = b.dataset.loc || 'HQ Freezer';
+    if (!confirm('Start a stock check now?\n\nScan EVERY carton at ' + loc + '. Do not pick, send or move cartons until you finish.')) return;
+    b.disabled = true; try { const k = await api('checkStart', S.tok, loc); location.hash = '#check/' + encodeURIComponent(k.id); } catch (e) { fail(e); b.disabled = false; }
   };
 }
 async function checkView(id) {
@@ -3040,7 +3041,7 @@ async function checkView(id) {
       (r ? '<b style="color:' + (r.kind === 'found' ? 'var(--pistachio-d)' : '#E5484D') + '">' + esc(r.kind.toUpperCase()) + '</b>' :
         !open && k.mgr ? '<span style="display:flex;gap:6px"><button class="ib" style="width:auto;padding:0 10px;font:500 12px DM Sans" data-rs="found" data-c="' + esc(m.carton) + '">Found</button><button class="ib" style="width:auto;padding:0 10px;font:500 12px DM Sans;color:#E5484D" data-rs="lost" data-c="' + esc(m.carton) + '">Lost</button><button class="ib" style="width:auto;padding:0 10px;font:500 12px DM Sans;color:#E5484D" data-rs="damaged" data-c="' + esc(m.carton) + '">Damaged</button></span>' : '<span class="sub">missing</span>') + '</div>'; }).join('');
   app.innerHTML = hdr('stock check', '#stock') + '<div class="wrap">' +
-    '<div class="spec" style="color:var(--muted)">' + esc(k.id) + ' · HQ Freezer · ' + (open ? 'COUNTING · started ' + esc(k.startedAt.slice(11, 16)) + ' by ' + esc(title(k.startedBy)) : String(k.status).toUpperCase() + ' ' + esc(k.doneAt.slice(0, 16)) + ' by ' + esc(title(k.doneBy))) + '</div>' +
+    '<div class="spec" style="color:var(--muted)">' + esc(k.id) + ' · ' + esc(k.loc || 'HQ Freezer') + ' · ' + (open ? 'COUNTING · started ' + esc(k.startedAt.slice(11, 16)) + ' by ' + esc(title(k.startedBy)) : String(k.status).toUpperCase() + ' ' + esc(k.doneAt.slice(0, 16)) + ' by ' + esc(title(k.doneBy))) + '</div>' +
     '<div class="row"><div><div class="disp" style="font-size:40px">' + k.found + '<span style="font-size:22px;color:var(--muted)"> / ' + k.expected + '</span></div><div class="sub" style="font-size:14px">cartons found</div></div>' +
       '<div style="text-align:right;font-size:13px">' + (k.missing.length ? '<b style="color:#E5484D">' + k.missing.length + ' not found yet</b>' : '<b style="color:var(--pistachio-d)">All found ✓</b>') + (k.odd.length ? '<br><b style="color:var(--lemon-d)">' + k.odd.length + ' should not be here</b>' : '') + '</div></div>' +
     '<div class="bar"><i style="width:' + pct + '%"></i></div>' +
@@ -3127,12 +3128,12 @@ async function moveView(id) {
 /* ---------------- PowerPro warehouse ---------------- */
 async function whView() {
   app.innerHTML = hdr('powerpro warehouse', '#stock') + '<div class="wrap"><div class="card">Loading…</div></div>';
-  const [w, sk] = await Promise.all([api('whOverview', S.tok), api('stickerList', S.tok)]);
+  const [w, sk, wcs] = await Promise.all([api('whOverview', S.tok), api('stickerList', S.tok), api('checkStatus', S.tok, 'PowerPro Warehouse').catch(() => null)]);
   const srcName = { wh: 'Warehouse', hq: 'HQ (our team)', make: 'To make' };
   app.innerHTML = hdr('powerpro warehouse', '#stock') + '<div class="wrap">' +
     '<div class="row"><div><div class="disp" style="font-size:32px">' + w.total + '</div><div class="sub" style="font-size:14px">cartons at the warehouse</div><div class="sub" style="font-size:12px">' + esc(w.address) + '</div></div></div>' +
     '<div class="line tbl" style="padding:0">' + (w.stock.length ? w.stock.map(l => '<div><span>' + esc(title(l.name)) + ' <span class="sub">' + esc(l.ctype) + (l.old ? ' · <b style="color:var(--bubblegum-d)">' + l.old + ' old</b>' : '') + '</span></span><b>' + l.n + '</b></div>').join('') : '<div><span class="sub">Nothing at the warehouse yet. Move stock with Move stock → ' + esc(w.loc) + '.</span><b></b></div>') + '</div>' +
-    '<div style="display:grid;grid-template-columns:1fr 1fr;gap:8px"><a class="btn s" href="#move">' + ic('truck') + 'Move stock</a><button class="btn s" id="wpdf">Stock PDF</button></div>' +
+    '<div style="display:grid;grid-template-columns:1fr 1fr;gap:8px"><a class="btn s" href="#move">' + ic('truck') + 'Move stock</a><button class="btn s" id="wpdf">Stock PDF</button></div>' + checkCard(wcs, w.loc) +
     (sk.list.length ? '<details class="card" open><summary style="cursor:pointer;font-size:14px"><b>Sticker list: ' + sk.list.length + ' old carton(s)</b> (30+ days after production)</summary>' + sk.list.map(c => '<label class="row" style="font-size:13px;margin-top:6px;gap:8px"><span><input type="checkbox" class="stk" value="' + esc(c.carton) + '"> ' + esc(c.carton) + ' · ' + esc(title(c.name)) + ' ' + esc(c.ctype) + '</span><span class="sub">made ' + esc(c.made) + '</span></label>').join('') + '<button class="btn s" id="stkdone" style="margin-top:8px">Tick = sticker put on · save</button><div class="sub" style="font-size:12px">Tell PowerPro: same item, take the stickered carton first.</div></details>' : '<div class="sub" style="font-size:13px">No old stock without a sticker.</div>') +
     '<div class="eb">Orders: where they ship from</div>' +
     (w.orders.length ? w.orders.map(o => '<div class="card" style="display:flex;flex-direction:column;gap:6px"><div class="row"><b>' + esc(o.customer) + '</b><span class="spec" style="color:var(--muted)">' + esc(o.invoice) + (o.date ? ' · ' + esc(o.date) : '') + '</span></div>' +
@@ -3141,6 +3142,7 @@ async function whView() {
         '<button class="btn s odt" data-id="' + esc(o.id) + '" data-on="' + (o.dateOk ? '0' : '1') + '" style="flex:1">' + (o.dateOk ? '✓ Date confirmed (undo)' : 'Customer confirmed date') + '</button></div>') + '</div>').join('') : '<div class="card" style="color:var(--muted)">No confirmed orders open.</div>') +
     '<div class="card"><label class="row" style="font-size:14px"><span>Send release messages to the PowerPro group<br><span class="sub" style="font-size:12px">Off = drafts only. Turn on after Alfred has approved the message text.</span></span><input type="checkbox" id="live"' + (w.live ? ' checked' : '') + '></label></div>' +
     '<div class="sub" style="font-size:12px">An order goes to PowerPro once: invoice paid, customer confirmed the date, and the warehouse holds the whole invoice. One delivery only.</div></div>';
+  bindCheckCard();
   $('#wpdf').onclick = async e => { e.target.disabled = true; try { const r = await api('stockPdf', S.tok, w.loc); window.open(r.url, '_blank'); } catch (er) { fail(er); } e.target.disabled = false; };
   const sd = $('#stkdone'); if (sd) sd.onclick = async () => { const ids = Array.from(app.querySelectorAll('.stk:checked')).map(x => x.value); if (!ids.length) return toast('Tick the cartons first.'); try { await api('stickerDone', S.tok, ids); toast('Saved'); whView(); } catch (e) { fail(e); } };
   app.querySelectorAll('.osrc').forEach(x => x.onchange = async () => { try { await api('orderSource', S.tok, x.dataset.id, x.value); toast('Saved'); whView(); } catch (e) { fail(e); } });
