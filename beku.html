@@ -2407,6 +2407,11 @@ const ic = (k, c, s) => '<svg viewBox="0 0 24 24" width="' + (s || 22) + '" heig
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 const $ = s => document.querySelector(s);
 const app = $('#app');
+/* show the warehouse as "Power Pro Transport Sdn Bhd" everywhere on screen (stored name stays PowerPro Warehouse so stock and the bot keep matching) */
+const PPN = 'Power Pro Transport Sdn Bhd', pp = s => s === 'PowerPro Warehouse' ? PPN : s;
+function ppFix() { const w = document.createTreeWalker(app, NodeFilter.SHOW_TEXT); let n; while ((n = w.nextNode())) { if (/powerpro warehouse/i.test(n.nodeValue)) n.nodeValue = n.nodeValue.replace(/powerpro warehouse/ig, PPN); } }
+const ppObs = new MutationObserver(() => { ppObs.disconnect(); try { ppFix(); } catch (e) {} ppObs.observe(app, { childList: true, subtree: true, characterData: true }); });
+ppObs.observe(app, { childList: true, subtree: true, characterData: true });
 let S = { tok: localStorage.getItem('beku_tok') || '', name: localStorage.getItem('beku_name') || '', cat: null };
 
 /* logo -> back to the CA app the staff came from (back office or staff app) */
@@ -3172,7 +3177,7 @@ async function moveView(id) {
     (t.status === 'sent' ? '<a class="btn" href="#scan/' + encodeURIComponent(t.id) + '">' + ic('scan', '#FFFDFA') + 'Receive: scan cartons in</a><label class="lb">Note (optional)<input type="text" id="tnote" placeholder="e.g. 1 box wet"></label><button class="btn w" id="tcl">' + ic('check', '#fff') + 'Finish receiving</button>' : '') +
     (t.status === 'received' && t.pdf ? '<a class="btn s" target="_blank" rel="noopener" href="' + esc(t.pdf) + '">Transfer PDF (stock + carton IDs)</a>' : '') + (t.status === 'received' ? '<div class="sub" style="font-size:13px">Sent ' + esc(t.sentAt.slice(0, 16)) + ' by ' + esc(title(t.sentBy)) + ' · received ' + esc(t.receivedAt.slice(0, 16)) + ' by ' + esc(title(t.receivedBy)) + (t.note ? '<br>Note: ' + esc(t.note) : '') + '</div>' : '') + '</div>';
   app.querySelectorAll('[data-un]').forEach(b => b.onclick = async () => { try { await api('transferUnscan', S.tok, id, b.dataset.un); moveView(id); } catch (e) { fail(e); } });
-  const sd = $('#tsd'); if (sd) sd.onclick = async () => { if (!confirm('Send ' + t.count + ' carton(s) to ' + t.to + '?')) return; sd.disabled = true; try { await api('transferSend', S.tok, id); toast('Transfer sent'); moveView(id); } catch (e) { fail(e); sd.disabled = false; } };
+  const sd = $('#tsd'); if (sd) sd.onclick = async () => { if (!confirm('Send ' + t.count + ' carton(s) to ' + pp(t.to) + '?')) return; sd.disabled = true; try { await api('transferSend', S.tok, id); toast('Transfer sent'); moveView(id); } catch (e) { fail(e); sd.disabled = false; } };
   const cl = $('#tcl'); if (cl) cl.onclick = async () => { const left = t.count - t.received; if (!confirm(left ? left + ' carton(s) not scanned in yet.\n\nOK = finish, they are reported missing. Cancel = keep scanning.' : 'Finish receiving?')) return; cl.disabled = true; try { await api('transferClose', S.tok, id, $('#tnote').value); toast('Transfer received'); moveView(id); } catch (e) { fail(e); cl.disabled = false; } };
   bindXfer(t, id);
 }
