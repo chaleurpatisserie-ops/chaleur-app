@@ -3106,6 +3106,44 @@ async function movesView() {
   $('#tpp').onclick = async () => { $('#tpp').disabled = true; try { const t = await api('transferNew', S.tok, 'HQ Freezer', 'PowerPro Warehouse'); location.hash = '#move/' + encodeURIComponent(t.id); } catch (er) { fail(er); $('#tpp').disabled = false; } };
   $('#tf').onsubmit = async e => { e.preventDefault(); $('#tgo').disabled = true; try { const t = await api('transferNew', S.tok, $('#tfr').value, $('#tto').value); location.hash = '#move/' + encodeURIComponent(t.id); } catch (er) { fail(er); $('#tgo').disabled = false; } };
 }
+
+/* ---- transfer list: print on a Bluetooth thermal printer, PowerPro chops it, photo of the signed list is uploaded ---- */
+function xferTools(t) {
+  if (!t.lines.length) return '';
+  const wd = localStorage.getItem('beku_pw') || '58';
+  const sign = t.status === 'sent' || t.status === 'received';
+  return '<div class="line" style="display:flex;flex-direction:column;gap:8px"><div class="eb">Print list for PowerPro to sign</div>' +
+    '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><label class="lb" style="min-width:0;flex:1">Paper<select id="xpw"><option value="58"' + (wd === '58' ? ' selected' : '') + '>58 mm</option><option value="80"' + (wd === '80' ? ' selected' : '') + '>80 mm</option></select></label>' +
+    '<label style="font-size:14px;display:flex;gap:6px;align-items:center"><input type="checkbox" id="xpi">Carton IDs</label></div>' +
+    '<button class="btn" id="xpb">' + ic('print', '#FFFDFA') + 'Print list</button>' +
+    '<div class="sub" style="font-size:12px">Opens the print page. Pick your thermal printer (send it to the printer app or Bluetooth printer). The list ends with a box for the PowerPro chop / signature.</div>' +
+    (sign ? '<div class="eb">Photo of the signed list</div><label class="slot' + (t.photo ? ' done' : '') + '" style="min-height:140px"><span class="num">' + ic('cam', '#fff', 14) + '</span>' +
+      (t.photo ? '<img class="xpv" alt="Signed list" style="position:relative;z-index:2;background:#eee;min-height:120px"><b style="font-size:14px">✓ Uploaded</b><span style="font-size:12px;color:var(--muted)">Tap photo to enlarge · tap here to retake</span>' : '<b style="font-size:14px">Signed / chopped list</b><span style="font-size:12px;color:var(--muted)">Tap to take the photo</span>' + ic('cam', 'var(--ink)', 30)) +
+      '<input type="file" accept="image/*" capture="environment" id="xph"></label>' +
+      '<label class="btn s" style="min-height:40px;font-size:13px;position:relative;overflow:hidden">Camera not opening? Choose from gallery<input type="file" accept="image/*" id="xpg2" style="position:absolute;top:0;left:0;width:100%;height:100%;opacity:0"></label>' +
+      (t.photo ? '<div class="sub" style="font-size:13px">by ' + esc(title(t.photoBy)) + ' · ' + esc(String(t.photoAt).slice(0, 16)) + '</div>' : '<div class="sub" style="font-size:12px">After PowerPro chop the printed list, take a photo. It goes into the transfer PDF, and the bot sends the PDF to the PowerPro group.</div>') : '<div class="sub" style="font-size:12px">After you tap Loaded · send, you can upload the signed list here.</div>') + '</div>';
+}
+function bindXfer(t, id) {
+  const pb = $('#xpb'); if (pb) pb.onclick = () => { const w = $('#xpw').value; localStorage.setItem('beku_pw', w); printXfer(t, +w, $('#xpi').checked); };
+  const xv = $('.xpv'); if (xv) { const k = 'X_' + id + '_' + t.photoAt; const show = src => { xv.src = src; xv.style.minHeight = ''; xv.onclick = e => { e.preventDefault(); e.stopPropagation(); showPhoto(src, 'Signed list ' + id); }; };
+    if (PV[k]) show(PV[k]); else api('transferPhotoData', S.tok, id).then(r => { PV[k] = r.data; show(r.data); }).catch(() => {}); }
+  ['#xph', '#xpg2'].forEach(sel => { const inp = $(sel); if (inp) inp.onchange = async () => {
+    const f = inp.files[0]; if (!f) return; toast('Uploading photo…', 8000);
+    try { const data = await compress(f); const r = await api('transferPhoto', S.tok, id, data); toast(r.pdf ? 'Saved. PDF rebuilt and queued for the PowerPro group.' : 'Signed list saved. It goes in the PDF when you finish receiving.', 5000); moveView(id); } catch (e) { fail(e); }
+  }; });
+}
+function printXfer(t, w, ids) {
+  const win = window.open('', '_blank'); if (!win) { toast('Allow pop-ups, then tap Print again.', 5000); return; }
+  const tot = t.lines.reduce((a, l) => a + l.n, 0), rcv = t.status === 'received';
+  const rows = t.lines.map(l => '<tr><td>' + esc(title(l.name)) + ' <small>' + esc(l.ctype) + '</small></td><td class="q">' + (rcv ? l.recv + '/' + l.n : l.n) + '</td></tr>' + (ids ? '<tr><td colspan="2" class="ids">' + l.cartons.map(c => esc(c.carton)).join(', ') + '</td></tr>' : '')).join('');
+  const css = '@page{size:' + w + 'mm auto;margin:2mm}*{box-sizing:border-box}body{margin:0;width:' + (w - 4) + 'mm;font:' + (w > 60 ? 13 : 11) + 'px/1.35 Arial,Helvetica,sans-serif;color:#000}h1{font-size:18px;margin:0}table{width:100%;border-collapse:collapse}td{padding:2px 0;vertical-align:top;border-bottom:1px dashed #000}.q{text-align:right;font-weight:bold;white-space:nowrap;padding-left:6px}small{font-size:9px}.ids{font-size:8px;border-bottom:1px solid #000;word-break:break-all}.box{border:1.5px solid #000;height:30mm;margin:2mm 0}.ln{border-bottom:1px solid #000;height:7mm}';
+  win.document.write('<!doctype html><html><head><meta charset="utf-8"><title>' + esc(t.id) + '</title><style>' + css + '</style></head><body>' +
+    '<h1>beku°</h1><b>STOCK TRANSFER ' + esc(t.id) + '</b><br>' + esc(t.from) + ' → ' + esc(t.to) + '<br>Sent ' + esc((t.sentAt || t.createdAt || '').slice(0, 16)) + (t.sentBy ? ' by ' + esc(title(t.sentBy)) : '') + '<br><br>' +
+    '<table>' + rows + '<tr><td><b>TOTAL</b></td><td class="q">' + (rcv ? t.received + '/' + tot : tot) + ' ctn</td></tr></table><br>' +
+    'Received by PowerPro:<br><div class="ln">Name:</div><div class="ln">Cartons received:</div><div class="ln">Date:</div>' +
+    '<div>Chop / sign:</div><div class="box"></div><div style="font-size:9px;text-align:center">Chaleur Atelier F&amp;B Sdn. Bhd.</div></body></html>');
+  win.document.close(); win.focus(); setTimeout(() => { try { win.print(); } catch (e) {} }, 500);
+}
 async function moveView(id) {
   app.innerHTML = hdr('transfer', '#move') + '<div class="wrap"><div class="card">Loading…</div></div>';
   const t = await api('transferGet', S.tok, id);
@@ -3115,6 +3153,7 @@ async function moveView(id) {
     '<div class="row"><div><div class="disp" style="font-size:36px">' + (t.status === 'loading' ? t.count : t.received) + (t.status === 'loading' ? '' : '<span style="font-size:20px;color:var(--muted)"> / ' + (t.status === 'received' ? t.received + t.missing.length : t.count) + '</span>') + '</div><div class="sub" style="font-size:13px">' + (t.status === 'loading' ? 'cartons loaded' : 'cartons received') + '</div></div></div>' +
     (t.lines.length ? '<div class="line tbl" style="padding:0">' + t.lines.map(l => '<div><span>' + esc(title(l.name)) + ' <span class="sub">' + esc(l.ctype) + '</span></span><b>' + (t.status === 'loading' ? l.n : l.recv + ' / ' + l.n) + '</b></div>').join('') + '</div>' : '<div class="card" style="color:var(--muted)">No cartons yet.</div>') +
     (t.missing && t.missing.length ? '<div class="alert r"><b>Missing (' + t.missing.length + '):</b> ' + t.missing.map(esc).join(', ') + '<br>These cartons are still marked in transit. Tell the manager.</div>' : '') +
+    xferTools(t) +
     (t.status === 'loading' ? '<a class="btn" href="#scan/' + encodeURIComponent(t.id) + '">' + ic('scan', '#FFFDFA') + 'Scan cartons to load</a>' +
       (t.lines.length ? '<details class="card"><summary style="cursor:pointer;font-size:14px">Loaded cartons (tap to remove one)</summary>' + t.lines.map(l => l.cartons.map(c => '<div class="row" style="font-size:13px;margin-top:6px"><span>' + esc(c.carton) + '</span><button class="ib" style="width:32px;height:32px" data-un="' + esc(c.carton) + '">' + ic('minus') + '</button></div>').join('')).join('') + '</details>' : '') +
       '<button class="btn w" id="tsd"' + (t.count ? '' : ' disabled') + '>' + ic('truck', '#fff') + 'Loaded · send ' + t.count + ' carton(s)</button>' : '') +
@@ -3123,6 +3162,7 @@ async function moveView(id) {
   app.querySelectorAll('[data-un]').forEach(b => b.onclick = async () => { try { await api('transferUnscan', S.tok, id, b.dataset.un); moveView(id); } catch (e) { fail(e); } });
   const sd = $('#tsd'); if (sd) sd.onclick = async () => { if (!confirm('Send ' + t.count + ' carton(s) to ' + t.to + '?')) return; sd.disabled = true; try { await api('transferSend', S.tok, id); toast('Transfer sent'); moveView(id); } catch (e) { fail(e); sd.disabled = false; } };
   const cl = $('#tcl'); if (cl) cl.onclick = async () => { const left = t.count - t.received; if (!confirm(left ? left + ' carton(s) not scanned in yet.\n\nOK = finish, they are reported missing. Cancel = keep scanning.' : 'Finish receiving?')) return; cl.disabled = true; try { await api('transferClose', S.tok, id, $('#tnote').value); toast('Transfer received'); moveView(id); } catch (e) { fail(e); cl.disabled = false; } };
+  bindXfer(t, id);
 }
 
 /* ---------------- PowerPro warehouse ---------------- */
