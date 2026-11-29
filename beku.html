@@ -3117,6 +3117,11 @@ function xferTools(t) {
     '<label style="font-size:14px;display:flex;gap:6px;align-items:center"><input type="checkbox" id="xpi">Carton IDs</label></div>' +
     '<button class="btn" id="xpb">' + ic('print', '#FFFDFA') + 'Print list</button>' +
     '<div class="sub" style="font-size:12px">Opens the print page. Pick your thermal printer (send it to the printer app or Bluetooth printer). The list ends with a box for the PowerPro chop / signature.</div>' +
+    '<div class="eb">Photo of the stock loaded</div><label class="slot' + (t.stockPhoto ? ' done' : '') + '" style="min-height:140px"><span class="num">' + ic('cam', '#fff', 14) + '</span>' +
+      (t.stockPhoto ? '<img class="xsv" alt="Stock loaded" style="position:relative;z-index:2;background:#eee;min-height:120px"><b style="font-size:14px">✓ Uploaded</b><span style="font-size:12px;color:var(--muted)">Tap photo to enlarge · tap here to retake</span>' : '<b style="font-size:14px">All the stock loaded</b><span style="font-size:12px;color:var(--muted)">Tap to take the photo</span>' + ic('cam', 'var(--ink)', 30)) +
+      '<input type="file" accept="image/*" capture="environment" id="xsk"></label>' +
+      '<label class="btn s" style="min-height:40px;font-size:13px;position:relative;overflow:hidden">Camera not opening? Choose from gallery<input type="file" accept="image/*" id="xsg" style="position:absolute;top:0;left:0;width:100%;height:100%;opacity:0"></label>' +
+      (t.stockPhoto ? '<div class="sub" style="font-size:13px">by ' + esc(title(t.stockPhotoBy)) + ' · ' + esc(String(t.stockPhotoAt).slice(0, 16)) + '</div>' : '') +
     (sign ? '<div class="eb">Photo of the signed list</div><label class="slot' + (t.photo ? ' done' : '') + '" style="min-height:140px"><span class="num">' + ic('cam', '#fff', 14) + '</span>' +
       (t.photo ? '<img class="xpv" alt="Signed list" style="position:relative;z-index:2;background:#eee;min-height:120px"><b style="font-size:14px">✓ Uploaded</b><span style="font-size:12px;color:var(--muted)">Tap photo to enlarge · tap here to retake</span>' : '<b style="font-size:14px">Signed / chopped list</b><span style="font-size:12px;color:var(--muted)">Tap to take the photo</span>' + ic('cam', 'var(--ink)', 30)) +
       '<input type="file" accept="image/*" capture="environment" id="xph"></label>' +
@@ -3127,6 +3132,13 @@ function bindXfer(t, id) {
   const pb = $('#xpb'); if (pb) pb.onclick = () => { const w = $('#xpw').value; localStorage.setItem('beku_pw', w); printXfer(t, +w, $('#xpi').checked); };
   const xv = $('.xpv'); if (xv) { const k = 'X_' + id + '_' + t.photoAt; const show = src => { xv.src = src; xv.style.minHeight = ''; xv.onclick = e => { e.preventDefault(); e.stopPropagation(); showPhoto(src, 'Signed list ' + id); }; };
     if (PV[k]) show(PV[k]); else api('transferPhotoData', S.tok, id).then(r => { PV[k] = r.data; show(r.data); }).catch(() => {}); }
+  const sv = $('.xsv'); if (sv) { const k = 'XS_' + id + '_' + t.stockPhotoAt; const show = src => { sv.src = src; sv.style.minHeight = ''; sv.onclick = e => { e.preventDefault(); e.stopPropagation(); showPhoto(src, 'Stock loaded ' + id); }; };
+    if (PV[k]) show(PV[k]); else api('transferPhotoData', S.tok, id, 'stock').then(r => { PV[k] = r.data; show(r.data); }).catch(() => {}); }
+  ['#xsk', '#xsg'].forEach(sel => { const inp = $(sel); if (inp) inp.onchange = async () => {
+    const f = inp.files[0]; if (!f) return; toast('Uploading photo…', 8000);
+    try { const data = await compress(f); await api('transferPhoto', S.tok, id, data, 'stock'); toast('Stock photo saved. It goes in the transfer PDF.', 4000); moveView(id); } catch (e) { fail(e); }
+  }; });
+  const cx = $('#tcx'); if (cx) cx.onclick = async () => { if (!confirm('Cancel transfer ' + id + '?\n\nAny cartons loaded go back on the shelf. This cannot be undone.')) return; cx.disabled = true; try { const r = await api('transferCancel', S.tok, id); toast('Transfer cancelled' + (r.back ? ' · ' + r.back + ' carton(s) back on the shelf' : ''), 4000); location.hash = '#move'; } catch (e) { cx.disabled = false; fail(e); } };
   ['#xph', '#xpg2'].forEach(sel => { const inp = $(sel); if (inp) inp.onchange = async () => {
     const f = inp.files[0]; if (!f) return; toast('Uploading photo…', 8000);
     try { const data = await compress(f); const r = await api('transferPhoto', S.tok, id, data); toast(r.pdf ? 'Saved. PDF rebuilt and queued for the PowerPro group.' : 'Signed list saved. It goes in the PDF when you finish receiving.', 5000); moveView(id); } catch (e) { fail(e); }
@@ -3156,7 +3168,7 @@ async function moveView(id) {
     xferTools(t) +
     (t.status === 'loading' ? '<a class="btn" href="#scan/' + encodeURIComponent(t.id) + '">' + ic('scan', '#FFFDFA') + 'Scan cartons to load</a>' +
       (t.lines.length ? '<details class="card"><summary style="cursor:pointer;font-size:14px">Loaded cartons (tap to remove one)</summary>' + t.lines.map(l => l.cartons.map(c => '<div class="row" style="font-size:13px;margin-top:6px"><span>' + esc(c.carton) + '</span><button class="ib" style="width:32px;height:32px" data-un="' + esc(c.carton) + '">' + ic('minus') + '</button></div>').join('')).join('') + '</details>' : '') +
-      '<button class="btn w" id="tsd"' + (t.count ? '' : ' disabled') + '>' + ic('truck', '#fff') + 'Loaded · send ' + t.count + ' carton(s)</button>' : '') +
+      '<button class="btn w" id="tsd"' + (t.count ? '' : ' disabled') + '>' + ic('truck', '#fff') + 'Loaded · send ' + t.count + ' carton(s)</button><button class="btn s" id="tcx" style="color:#b3261e">Cancel this transfer</button>' : '') +
     (t.status === 'sent' ? '<a class="btn" href="#scan/' + encodeURIComponent(t.id) + '">' + ic('scan', '#FFFDFA') + 'Receive: scan cartons in</a><label class="lb">Note (optional)<input type="text" id="tnote" placeholder="e.g. 1 box wet"></label><button class="btn w" id="tcl">' + ic('check', '#fff') + 'Finish receiving</button>' : '') +
     (t.status === 'received' && t.pdf ? '<a class="btn s" target="_blank" rel="noopener" href="' + esc(t.pdf) + '">Transfer PDF (stock + carton IDs)</a>' : '') + (t.status === 'received' ? '<div class="sub" style="font-size:13px">Sent ' + esc(t.sentAt.slice(0, 16)) + ' by ' + esc(title(t.sentBy)) + ' · received ' + esc(t.receivedAt.slice(0, 16)) + ' by ' + esc(title(t.receivedBy)) + (t.note ? '<br>Note: ' + esc(t.note) : '') + '</div>' : '') + '</div>';
   app.querySelectorAll('[data-un]').forEach(b => b.onclick = async () => { try { await api('transferUnscan', S.tok, id, b.dataset.un); moveView(id); } catch (e) { fail(e); } });
