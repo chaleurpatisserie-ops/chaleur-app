@@ -2682,7 +2682,7 @@ async function barcodeSticker(name, code, bbDmy) {
   const x = cv.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, W, H); x.fillStyle = '#000';
   const nm = String(name).toUpperCase().replace(/\s*\((INDIVIDUAL|RETAIL)\)\s*/, '').trim();
   let fs = 16; x.textBaseline = 'middle'; x.textAlign = 'center';
-  do { x.font = '700 ' + fs + 'px "DM Sans", sans-serif'; fs--; } while (x.measureText(nm).width > W - 8 && fs > 9);
+  do { x.font = '700 ' + fs + 'px "DM Sans", sans-serif'; fs--; } while (x.measureText(nm).width > W - 30 && fs > 9);
   x.fillText(nm, W / 2, 10);
   const m = eanModules(code), mw = 2, x0 = Math.floor((W - 95 * mw) / 2), top = 22, bh = 54, gh = 60;
   for (let i = 0; i < 95; i++) if (m[i] === '1') {
