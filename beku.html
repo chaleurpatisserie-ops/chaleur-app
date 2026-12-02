@@ -48,8 +48,8 @@ a{color:var(--ink)}
 .chip .d{width:10px;height:10px;border-radius:99px;flex:none}
 .srch{position:relative;margin:0 0 10px}.srch input{width:100%;box-sizing:border-box;min-height:52px;padding:0 44px 0 46px;border-radius:16px;border:2px solid var(--hair);background:var(--milk);color:var(--ink);font:500 16px 'DM Sans',sans-serif}.srch input:focus{outline:none;border-color:var(--ink)}.srch .si{position:absolute;left:14px;top:50%;transform:translateY(-50%);color:var(--muted);display:flex}.srch .sx{position:absolute;right:6px;top:50%;transform:translateY(-50%);border:0;background:none;color:var(--muted);font:700 22px 'DM Sans',sans-serif;width:40px;height:40px;cursor:pointer}
 .pgsec>summary::-webkit-details-marker{display:none}.pgsec[open] .pgar{transform:rotate(90deg)}.pgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px}.pc{padding:0;border-radius:18px;border:2px solid var(--hair);background:var(--milk);color:var(--ink);text-align:left;cursor:pointer;overflow:hidden;display:flex;flex-direction:column;font:inherit}.pc .ph{aspect-ratio:1/1;width:100%;display:flex;align-items:center;justify-content:center;overflow:hidden}.pc .ph img{width:100%;height:100%;object-fit:cover;display:block}.pc .ph img.cut{object-fit:contain;padding:10%;box-sizing:border-box}.pc .pn{padding:8px 10px 10px;font:700 14px/1.2 'DM Sans',sans-serif}.pc .pk{display:block;font:500 11px 'DM Sans',sans-serif;color:var(--muted);margin-top:2px;letter-spacing:.04em}.pc.on{border-width:3px}.pc[hidden]{display:none}.pnone{padding:18px;text-align:center;color:var(--muted);font-size:14px}
-.seg{display:grid;grid-template-columns:1fr 1fr;gap:4px;padding:4px;border-radius:999px;background:var(--sugar)}
-.seg button{min-height:44px;border-radius:999px;border:0;background:transparent;font:500 14px 'DM Sans',sans-serif;color:var(--ink);cursor:pointer}
+.seg{display:grid;grid-template-columns:1fr 1fr;gap:4px;padding:4px;border-radius:26px;background:var(--sugar)}
+.seg button{min-height:48px;border-radius:22px;line-height:1.25;padding:4px 6px;border:0;background:transparent;font:500 14px 'DM Sans',sans-serif;color:var(--ink);cursor:pointer}
 .seg button.on{background:var(--ink);color:var(--milk);font-weight:700}
 .stp{display:flex;align-items:center;gap:12px}
 .stp input::-webkit-outer-spin-button,.stp input::-webkit-inner-spin-button{-webkit-appearance:none;margin:0}.stp input{-moz-appearance:textfield}.stp span{font-family:'Fredoka',sans-serif;font-weight:700;font-size:32px;min-width:56px;text-align:center}
@@ -2574,19 +2574,24 @@ async function home() {
 /* ---------------- new batch ---------------- */
 /* product photo: HD photo from Canva (beku/img/hd/<sku>.jpg), else the cut-out (beku/img/<sku>.png) */
 function pimg(x) { return '<img src="beku/img/hd/' + x.sku + '.jpg" alt="' + esc(title(x.name)) + '" loading="lazy" onerror="this.onerror=null;this.className=\'cut\';this.src=\'beku/img/' + x.sku + '.png\'">'; }
+/* one tile per cake: the Individual (B2B) and Retail (own brand) packs are specs of that cake, each with its own SKU */
+const gk = n => String(n).replace(/\s*\((INDIVIDUAL|RETAIL)\)\s*$/, '');
+const specNote = t => /RETAIL/.test(t) ? 'Retail · our brand, barcode stickers' : /INDIV/.test(t) ? 'B2B · plain pack, no brand' : '';
 async function newBatch() {
   const c = await cat(); const st = { sku: '', ct: 'CTN', n: 20, made: nowParts().iso, q: '' };
+  const tiles = c.filter(x => !/\((INDIVIDUAL|RETAIL)\)\s*$/.test(x.name));
   const draw = () => {
-    const p = c.find(x => x.sku === st.sku), cts = p ? p.ct : [{ t: 'CTN' }], today = nowParts().iso;
+    const p = tiles.find(x => x.sku === st.sku), today = nowParts().iso;
+    const vars = p ? c.filter(x => gk(x.name) === gk(p.name) && !x.cust === !p.cust) : [], cts = p ? [].concat(...vars.map(v => v.ct.map(t => Object.assign({ sku: v.sku }, t)))) : [{ t: 'CTN' }];
     if (p && !cts.find(x => x.t === st.ct)) st.ct = cts[0].t;
-    const ctObj = p ? cts.find(x => x.t === st.ct) : null, changed = st.made !== today;
+    const ctObj = p ? cts.find(x => x.t === st.ct) : null, changed = st.made !== today, realSku = ctObj && ctObj.sku || st.sku;
     app.innerHTML = hdr('new batch', '#') + '<div class="wrap">' +
       '<div class="eb">1 · Product</div>' +
       (p ? '<button class="pc on" id="pchg" style="flex-direction:row;align-items:center;width:100%;margin-bottom:4px;border-color:' + fc(p.fam, 1) + ';background:' + fc(p.fam, 0) + '"><span class="ph" style="width:96px;flex:none;background:#D3F0FF">' + pimg(p) + '</span><span class="pn" style="flex:1;font-size:17px;color:' + fc(p.fam, 1) + '">' + esc(title(p.name)) + '<span class="pk">' + esc(p.sku) + '</span></span><span class="sub" style="padding:0 14px;font-size:13px;font-weight:700">Change</span></button>'
        : '<div class="srch"><span class="si">' + ic('search', null, 22) + '</span><input id="pq" type="text" enterkeyhint="search" placeholder="Search product, e.g. pandan" autocomplete="off" value="' + esc(st.q) + '" aria-label="Search product"><button class="sx" id="pqx" aria-label="Clear search"' + (st.q ? '' : ' hidden') + '>×</button></div>' +
-         '<div id="pg">' + [['PG', 'Petit gâteaux', 'frozen · 12 pcs a carton'], ['SSB', 'Bakes &amp; cookies', 'shelf-stable bakes'], ['CZ', 'Customer specials', 'made for one customer']].concat([...new Set(c.filter(x => x.cust).map(x => x.cust))].map(n => ['@' + n, n, 'made for this customer only'])).map(g => { const xs = g[0][0] === '@' ? c.filter(x => x.cust === g[0].slice(1)) : c.filter(x => !x.cust && String(x.sku).split('-')[1] === g[0]); return xs.length ? '<details class="pgsec" data-g="' + esc(g[0]) + '"' + ((st.open || {})[g[0]] || st.q ? ' open' : '') + '><summary class="eb" style="margin:14px 0 8px;cursor:pointer;list-style:none;display:flex;align-items:center;gap:8px"><span class="pgar" style="display:inline-block;transition:transform .15s">▸</span><span>' + g[1] + ' <span style="font-weight:500;color:var(--muted);text-transform:none;letter-spacing:0">· ' + g[2] + ' · ' + xs.length + '</span></span></summary><div class="pgrid">' + xs.map(x => '<button class="pc" data-sku="' + x.sku + '" data-k="' + esc((x.name + ' ' + x.sku + ' ' + x.code).toLowerCase()) + '"><span class="ph" style="background:#D3F0FF">' + pimg(x) + '</span><span class="pn">' + esc(title(x.name)) + '<span class="pk">' + esc(x.sku) + '</span></span></button>').join('') + '</div></details>' : ''; }).join('') + '</div><div class="pnone" id="pn0" hidden>No product found. Try another word.</div>') +
-      '<div class="eb">2 · Carton type</div><div class="seg">' + cts.map(x => '<button data-ct="' + x.t + '" class="' + (x.t === st.ct ? 'on' : '') + '">' + x.t + (x.pcs ? ' · ' + x.pcs + ' pcs' : '') + '</button>').join('') + (cts.length === 1 ? '<span></span>' : '') + '</div>' +
-      (ctObj ? '<div class="sub" style="font-size:13px">' + esc(ctObj.pack) + ' · ' + esc(ctObj.net) + '</div>' : '') +
+         '<div id="pg">' + [['PG', 'Petit gâteaux', 'frozen · 12 pcs a carton'], ['SSB', 'Bakes &amp; cookies', 'shelf-stable bakes'], ['CZ', 'Customer specials', 'made for one customer']].concat([...new Set(tiles.filter(x => x.cust).map(x => x.cust))].map(n => ['@' + n, n, 'made for this customer only'])).map(g => { const xs = g[0][0] === '@' ? tiles.filter(x => x.cust === g[0].slice(1)) : tiles.filter(x => !x.cust && String(x.sku).split('-')[1] === g[0]); return xs.length ? '<details class="pgsec" data-g="' + esc(g[0]) + '"' + ((st.open || {})[g[0]] || st.q ? ' open' : '') + '><summary class="eb" style="margin:14px 0 8px;cursor:pointer;list-style:none;display:flex;align-items:center;gap:8px"><span class="pgar" style="display:inline-block;transition:transform .15s">▸</span><span>' + g[1] + ' <span style="font-weight:500;color:var(--muted);text-transform:none;letter-spacing:0">· ' + g[2] + ' · ' + xs.length + '</span></span></summary><div class="pgrid">' + xs.map(x => '<button class="pc" data-sku="' + x.sku + '" data-k="' + esc((x.name + ' ' + x.sku + ' ' + x.code).toLowerCase()) + '"><span class="ph" style="background:#D3F0FF">' + pimg(x) + '</span><span class="pn">' + esc(title(x.name)) + '<span class="pk">' + esc(x.sku) + '</span></span></button>').join('') + '</div></details>' : ''; }).join('') + '</div><div class="pnone" id="pn0" hidden>No product found. Try another word.</div>') +
+      '<div class="eb">2 · Packaging spec</div><div class="seg">' + cts.map(x => '<button data-ct="' + x.t + '" class="' + (x.t === st.ct ? 'on' : '') + '">' + x.t + (x.pcs ? ' · ' + x.pcs + ' pcs' : '') + (specNote(x.t) ? '<br><span style="font-weight:500;font-size:11px">' + specNote(x.t) + '</span>' : '') + '</button>').join('') + (cts.length === 1 ? '<span></span>' : '') + '</div>' +
+      (ctObj ? '<div class="sub" style="font-size:13px">' + esc(ctObj.pack) + ' · ' + esc(ctObj.net) + (realSku !== st.sku ? ' · ' + esc(realSku) : '') + '</div>' : '') +
       '<div class="row"><div class="eb">3 · Cartons</div><div class="stp"><button class="ib" data-n="-1" aria-label="One less">' + ic('minus') + '</button><input id="cn" type="number" inputmode="numeric" min="1" max="200" value="' + st.n + '" aria-label="Number of cartons" style="width:84px;min-height:52px;text-align:center;font:700 28px Fredoka,sans-serif;border-radius:16px;border:2px solid var(--hair);background:var(--milk);color:var(--ink);padding:0"><button class="ib" data-n="1" aria-label="One more">' + ic('plus') + '</button></div></div>' +
       '<div class="line" style="padding:0"><div class="row" style="padding:12px 16px;border-bottom:1px solid var(--hair)"><div><div class="sub" style="font-size:13px">Production date</div><div style="font-weight:700;font-size:16px' + (changed ? ';color:var(--bubblegum-d)' : '') + '">' + (changed ? 'Changed to ' : 'Today · ') + dmy(st.made) + '</div></div><label class="btn s" style="width:auto;min-height:44px;font-size:14px;position:relative">Change<input type="date" id="md" max="' + today + '" value="' + st.made + '" style="position:absolute;inset:0;opacity:0"></label></div>' +
       '<div class="row" style="padding:12px 16px"><div><div class="sub" style="font-size:13px">Best before</div><div style="font-weight:700;font-size:16px">' + dmy(addMonths(st.made, 9)) + '</div></div><span class="spec" style="color:var(--muted)">AUTO · +9 MONTHS</span></div></div>' +
@@ -2621,7 +2626,7 @@ async function newBatch() {
     const mk = $('#mk'); if (mk) mk.onclick = async () => {
       if (!confirm('Make ' + st.n + ' stickers for ' + title(p.name) + ' (' + st.ct + '), made ' + dmy(st.made) + '?')) return;
       mk.disabled = true; mk.textContent = 'Reserving carton numbers…';
-      try { const b = await api('newBatch', S.tok, st.sku, st.ct, st.n, st.made); location.hash = '#print/' + encodeURIComponent(b.batch); }
+      try { const b = await api('newBatch', S.tok, realSku, st.ct, st.n, st.made); location.hash = '#print/' + encodeURIComponent(b.batch); }
       catch (e) { fail(e); mk.disabled = false; mk.textContent = 'Make ' + st.n + ' stickers'; }
     };
   };
@@ -2657,7 +2662,7 @@ const toBlob = cv => new Promise(res => cv.toBlob(bl => res(bl), 'image/png'));
 
 /* ---------------- EAN-13 barcode stickers (NIIMBOT B1, label 30 x 15 mm = 240 x 120 px at 203 dpi) ---------------- */
 /* Internal EAN-13 (prefix 29, not GS1). Fishclub accepts it (Alfred, 2 Dec 2026). Same numbers are in Bukku > Barcode. */
-const EAN = { 'BK-PG-117': '2900000001176', 'BK-PG-118': '2900000001183', 'BK-PG-119': '2900000001190', 'BK-PG-120': '2900000001206', 'BK-PG-121': '2900000001213', 'BK-PG-122': '2900000001220', 'BK-PG-123': '2900000001237', 'BK-PG-124': '2900000001244', 'BK-PG-125': '2900000001251', 'BK-PG-126': '2900000001268', 'BK-PG-127': '2900000001275', 'BK-PG-128': '2900000001282', 'BK-PG-129': '2900000001299' };
+const EAN = { 'BK-PG-117-RT': '2958319261170', 'BK-PG-118-RT': '2958319261187', 'BK-PG-119-RT': '2958319261194', 'BK-PG-120-RT': '2958319261200', 'BK-PG-121-RT': '2958319261217', 'BK-PG-122-RT': '2958319261224', 'BK-PG-123-RT': '2958319261231', 'BK-PG-124-RT': '2958319261248', 'BK-PG-125-RT': '2958319261255', 'BK-PG-126-RT': '2958319261262', 'BK-PG-127-RT': '2958319261279', 'BK-PG-128-RT': '2958319261286', 'BK-PG-129-RT': '2958319261293' };
 function eanModules(code) { /* 95 modules, 1 = bar */
   const Ls = ['0001101', '0011001', '0010011', '0111101', '0100011', '0110001', '0101111', '0111011', '0110111', '0001011'],
     Gs = ['0100111', '0110011', '0011011', '0100001', '0011101', '0111001', '0000101', '0010001', '0001001', '0010111'],
@@ -2675,7 +2680,7 @@ async function barcodeSticker(name, code, bbDmy) {
   await document.fonts.load('700 16px "DM Sans"');
   const W = 240, H = 120, cv = document.createElement('canvas'); cv.width = W; cv.height = H;
   const x = cv.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, W, H); x.fillStyle = '#000';
-  const nm = String(name).toUpperCase().replace(/\s*\(INDIVIDUAL\)\s*/, '').trim();
+  const nm = String(name).toUpperCase().replace(/\s*\((INDIVIDUAL|RETAIL)\)\s*/, '').trim();
   let fs = 16; x.textBaseline = 'middle'; x.textAlign = 'center';
   do { x.font = '700 ' + fs + 'px "DM Sans", sans-serif'; fs--; } while (x.measureText(nm).width > W - 8 && fs > 9);
   x.fillText(nm, W / 2, 10);
@@ -2701,7 +2706,7 @@ async function barcodeView(id) {
   app.innerHTML = hdr('barcode stickers', back) + '<div class="wrap"><div class="card">Loading…</div></div>';
   let b; try { b = await api('batchGet', S.tok, id); } catch (e) { return fail(e); }
   const code = EAN[b.sku];
-  if (!code) { app.innerHTML = hdr('barcode stickers', back) + '<div class="wrap"><div class="alert y">No barcode number for ' + esc(b.sku) + ' yet. Barcode stickers are for the individual packs only.</div></div>'; return; }
+  if (!code) { app.innerHTML = hdr('barcode stickers', back) + '<div class="wrap"><div class="alert y">No barcode number for ' + esc(b.sku) + ' yet. Barcode stickers are for the Retail packs only.</div></div>'; return; }
   const live = b.list.filter(c => c.status !== 'void'), def = Math.max(1, live.length * (+b.pcs || 1));
   let turn = false; try { turn = localStorage.getItem('bk_bc_turn') === '1'; } catch (e) {}
   app.innerHTML = hdr('barcode stickers', back) + '<div class="wrap">' +
