@@ -2774,6 +2774,7 @@ async function printView(id) {
   const pdfBlock = '<button class="btn' + (bt ? ' s' : '') + '" id="pa">' + ic(bt ? 'share' : 'print', bt ? null : '#FFFDFA') + (bt ? 'Or download PDF for NIIMBOT' : 'Download PDF · ' + files.length + ' stickers') + '</button>' +
     '<div class="card txt" style="font-size:' + (bt ? '13' : '14') + 'px;line-height:1.7"><b>PDF in NIIMBOT</b><br>1. Tap <b>Download PDF</b>' + (isA ? '' : ', then <b>Save to Files</b>') + '.<br>2. Open <b>NIIMBOT</b> → new label <b>100×100</b>.<br>3. <b>Add</b> → swipe → <b>PDF Print</b> → pick <b>' + esc(pdfName) + '</b>.<br>4. Print. One page = one sticker.</div>';
   $('#pr').outerHTML = '<div style="display:flex;flex-direction:column;gap:10px">' + btBlock + pdfBlock +
+    (EAN[b.sku] ? '<a class="btn s" href="#barcode/' + encodeURIComponent(b.batch) + '">' + ic('print') + 'Barcode stickers (30×15)</a>' : '') +
     '<a class="btn s" href="#batch/' + encodeURIComponent(id) + '">Done printing · go to packing</a>' +
     '<div class="sub" style="font-size:13px">Reprint one carton: tap its sticker below.</div></div>';
   $('#pa').onclick = async () => { if (b.prints && b.prints.length && !confirm('This batch was printed before. Download all ' + canvases.length + ' stickers again?')) return; if (await savePdf([...canvases], pdfName)) { api('printLog', S.tok, b.batch, list.map(c => c.n), 'all').catch(() => {}); b.prints = (b.prints || []).concat([{}]); } };
