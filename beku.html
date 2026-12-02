@@ -2492,6 +2492,7 @@ async function route(force) {
     if (c && !v) return cartonView(c);
     if (v === 'new') return newBatch();
     if (v === 'print') return printView(decodeURIComponent(a));
+    if (v === 'barcode') return barcodeView(decodeURIComponent(a));
     if (v === 'batch') return batchView(decodeURIComponent(a));
     if (v === 'carton') return cartonView(decodeURIComponent(a));
     if (v === 'close') return closeView(decodeURIComponent(a));
@@ -2653,6 +2654,66 @@ async function sticker(b, c) {
   return cv;
 }
 const toBlob = cv => new Promise(res => cv.toBlob(bl => res(bl), 'image/png'));
+
+/* ---------------- EAN-13 barcode stickers (NIIMBOT B1, label 30 x 15 mm = 240 x 120 px at 203 dpi) ---------------- */
+/* Internal EAN-13 (prefix 29, not GS1). Fishclub accepts it (Alfred, 2 Dec 2026). Same numbers are in Bukku > Barcode. */
+const EAN = { 'BK-PG-117': '2900000001176', 'BK-PG-118': '2900000001183', 'BK-PG-119': '2900000001190', 'BK-PG-120': '2900000001206', 'BK-PG-121': '2900000001213', 'BK-PG-122': '2900000001220', 'BK-PG-123': '2900000001237', 'BK-PG-124': '2900000001244', 'BK-PG-125': '2900000001251', 'BK-PG-126': '2900000001268', 'BK-PG-127': '2900000001275', 'BK-PG-128': '2900000001282', 'BK-PG-129': '2900000001299' };
+function eanModules(code) { /* 95 modules, 1 = bar */
+  const Ls = ['0001101', '0011001', '0010011', '0111101', '0100011', '0110001', '0101111', '0111011', '0110111', '0001011'],
+    Gs = ['0100111', '0110011', '0011011', '0100001', '0011101', '0111001', '0000101', '0010001', '0001001', '0010111'],
+    Rs = Ls.map(x => x.replace(/./g, c => c === '0' ? '1' : '0')),
+    par = ['LLLLLL', 'LLGLGG', 'LLGGLG', 'LLGGGL', 'LGLLGG', 'LGGLLG', 'LGGGLL', 'LGLGLG', 'LGLGGL', 'LGGLGL'];
+  if (!/^\d{13}$/.test(code)) throw new Error('Barcode must be 13 digits.');
+  let sum = 0; for (let i = 0; i < 12; i++) sum += +code[i] * (i % 2 ? 3 : 1);
+  if ((10 - sum % 10) % 10 !== +code[12]) throw new Error('Barcode check digit is wrong.');
+  const p = par[+code[0]]; let m = '101';
+  for (let i = 0; i < 6; i++) m += (p[i] === 'L' ? Ls : Gs)[+code[1 + i]];
+  m += '01010'; for (let i = 0; i < 6; i++) m += Rs[+code[7 + i]];
+  return m + '101';
+}
+async function barcodeSticker(name, code, bbDmy) {
+  await document.fonts.load('700 16px "DM Sans"');
+  const W = 240, H = 120, cv = document.createElement('canvas'); cv.width = W; cv.height = H;
+  const x = cv.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, W, H); x.fillStyle = '#000';
+  const nm = String(name).toUpperCase().replace(/\s*\(INDIVIDUAL\)\s*/, '').trim();
+  let fs = 16; x.textBaseline = 'middle'; x.textAlign = 'center';
+  do { x.font = '700 ' + fs + 'px "DM Sans", sans-serif'; fs--; } while (x.measureText(nm).width > W - 8 && fs > 9);
+  x.fillText(nm, W / 2, 10);
+  const m = eanModules(code), mw = 2, x0 = Math.floor((W - 95 * mw) / 2), top = 22, bh = 54, gh = 60;
+  for (let i = 0; i < 95; i++) if (m[i] === '1') {
+    const guard = i < 3 || (i >= 45 && i < 50) || i >= 92;
+    x.fillRect(x0 + i * mw, top, mw, guard ? gh : bh);
+  }
+  x.font = '700 15px "DM Sans", sans-serif'; x.textBaseline = 'alphabetic';
+  x.textAlign = 'right'; x.fillText(code[0], x0 - 4, top + gh);
+  x.textAlign = 'center'; x.fillText(code.slice(1, 7), x0 + (3 + 21) * mw, top + gh + 12); x.fillText(code.slice(7), x0 + (50 + 21) * mw, top + gh + 12);
+  x.font = '700 17px "DM Sans", sans-serif'; x.textAlign = 'center'; x.textBaseline = 'middle';
+  x.fillText('BBD ' + bbDmy, W / 2, 110);
+  return cv;
+}
+function turned(cv) { const o = document.createElement('canvas'); o.width = cv.height; o.height = cv.width; const x = o.getContext('2d'); x.translate(o.width, 0); x.rotate(Math.PI / 2); x.drawImage(cv, 0, 0); return o; }
+async function barcodeView(id) {
+  const back = '#batch/' + encodeURIComponent(id);
+  app.innerHTML = hdr('barcode stickers', back) + '<div class="wrap"><div class="card">Loading…</div></div>';
+  let b; try { b = await api('batchGet', S.tok, id); } catch (e) { return fail(e); }
+  const code = EAN[b.sku];
+  if (!code) { app.innerHTML = hdr('barcode stickers', back) + '<div class="wrap"><div class="alert y">No barcode number for ' + esc(b.sku) + ' yet. Barcode stickers are for the individual packs only.</div></div>'; return; }
+  const live = b.list.filter(c => c.status !== 'void'), def = Math.max(1, live.length * (+b.pcs || 1));
+  let turn = false; try { turn = localStorage.getItem('bk_bc_turn') === '1'; } catch (e) {}
+  app.innerHTML = hdr('barcode stickers', back) + '<div class="wrap">' +
+    '<div><div class="disp" style="font-size:22px;font-weight:600">' + esc(title(b.name)) + '</div><div class="spec">' + esc(code) + ' · best before ' + esc(b.bbDmy) + ' · batch ' + esc(b.batch) + '</div></div>' +
+    '<div class="card" style="display:flex;flex-direction:column;gap:10px;align-items:center"><img id="bcp" alt="Barcode sticker preview" style="width:240px;height:120px;border:1px dashed var(--muted);background:#fff"><div class="sub" style="font-size:12px">Preview, real size 30 × 15 mm</div></div>' +
+    '<div class="card" style="display:flex;flex-direction:column;gap:8px"><label class="eb" for="bcn">How many stickers?</label><input id="bcn" type="number" inputmode="numeric" min="1" max="500" value="' + def + '" style="font-size:20px;min-height:48px;border-radius:12px;border:1px solid var(--muted);padding:0 12px"><div class="sub" style="font-size:13px">' + live.length + ' carton(s) × ' + (+b.pcs || 1) + ' packs = ' + def + '. Change it if you only need some.</div></div>' +
+    '<label class="txt" style="font-size:14px;display:flex;gap:8px;align-items:center"><input type="checkbox" id="bct"' + (turn ? ' checked' : '') + '> Turn sticker 90° (tick only if the test print comes out sideways)</label>' +
+    (navigator.bluetooth ? '<button class="btn" id="bcb">' + ic('print', '#FFFDFA') + 'Test print 1 on the B1</button><button class="btn s" id="bcall">Print all on the B1</button><div id="bcs" class="sub" style="font-size:13px">Paper: NIIMBOT 30×15 mm (ID 30003). Turn on the B1 + Bluetooth. <b>Close the NIIMBOT app first.</b></div>' : '<div class="alert y">Direct printing needs Chrome on Android (or Bluefy on iPhone). Use the PDF below.</div>') +
+    '<button class="btn s" id="bcp2">' + ic('share') + 'Download PDF (30 × 15 mm)</button>' +
+    '<div class="card txt" style="font-size:13px;line-height:1.7"><b>PDF in NIIMBOT</b><br>New label <b>30×15</b> → Add → PDF Print → pick the file. One page = one sticker.</div></div>';
+  const cv = await barcodeSticker(b.name, code, b.bbDmy); $('#bcp').src = cv.toDataURL();
+  const one = () => $('#bct').checked ? turned(cv) : cv, n = () => Math.max(1, Math.min(500, parseInt($('#bcn').value, 10) || 1));
+  $('#bct').onchange = () => { try { localStorage.setItem('bk_bc_turn', $('#bct').checked ? '1' : '0'); } catch (e) {} };
+  const bb = $('#bcb'); if (bb) { bb.onclick = () => btPrint([one()], bb, $('#bcs')); $('#bcall').onclick = async () => { const k = n(); if (k > 1 && !confirm('Print ' + k + ' barcode stickers?')) return; btPrint(Array.from({ length: k }, one), $('#bcall'), $('#bcs')); }; }
+  $('#bcp2').onclick = () => { const k = n(); savePdf(Array.from({ length: k }, one), b.batch + ' barcode ' + k + '.pdf', $('#bct').checked ? 15 : 30, $('#bct').checked ? 30 : 15); };
+}
 /* one PDF, one 100x100 mm page per sticker (for NIIMBOT > Add > PDF Print). 1-bit black/white, deflate: ~15 KB per sticker. */
 async function bits(cv) {
   const w = cv.width, h = cv.height, d = cv.getContext('2d').getImageData(0, 0, w, h).data, row = Math.ceil(w / 8), out = new Uint8Array(row * h).fill(255);
@@ -2660,10 +2721,10 @@ async function bits(cv) {
   if (window.CompressionStream) { const z = new Response(new Blob([out]).stream().pipeThrough(new CompressionStream('deflate'))); return { data: new Uint8Array(await z.arrayBuffer()), filter: '/FlateDecode' }; }
   return { data: out, filter: null };
 }
-async function stickersPdf(canvases) {
+async function stickersPdf(canvases, wmm, hmm) {
   const enc = new TextEncoder(), parts = [], offs = []; let len = 0;
   const add = x => { const b = typeof x === 'string' ? enc.encode(x) : x; parts.push(b); len += b.length; };
-  const n = canvases.length, PT = 283.46, kids = [];
+  const n = canvases.length, PW = (wmm || 100) * 72 / 25.4, PH = (hmm || 100) * 72 / 25.4, kids = [];
   for (let i = 0; i < n; i++) kids.push((3 + i * 3) + ' 0 R');
   add('%PDF-1.4\n');
   const obj = (id, body) => { offs[id] = len; add(id + ' 0 obj\n'); body(); add('\nendobj\n'); };
@@ -2671,8 +2732,8 @@ async function stickersPdf(canvases) {
   obj(2, () => add('<< /Type /Pages /Kids [' + kids.join(' ') + '] /Count ' + n + ' >>'));
   for (let i = 0; i < n; i++) {
     const cv = canvases[i], p = 3 + i * 3, c = p + 1, im = p + 2, img = await bits(cv);
-    const cs = 'q ' + PT + ' 0 0 ' + PT + ' 0 0 cm /I Do Q';
-    obj(p, () => add('<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ' + PT + ' ' + PT + '] /Resources << /XObject << /I ' + im + ' 0 R >> >> /Contents ' + c + ' 0 R >>'));
+    const cs = 'q ' + PW.toFixed(2) + ' 0 0 ' + PH.toFixed(2) + ' 0 0 cm /I Do Q';
+    obj(p, () => add('<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ' + PW.toFixed(2) + ' ' + PH.toFixed(2) + '] /Resources << /XObject << /I ' + im + ' 0 R >> >> /Contents ' + c + ' 0 R >>'));
     obj(c, () => add('<< /Length ' + cs.length + ' >>\nstream\n' + cs + '\nendstream'));
     obj(im, () => { add('<< /Type /XObject /Subtype /Image /Width ' + cv.width + ' /Height ' + cv.height + ' /ColorSpace /DeviceGray /BitsPerComponent 1' + (img.filter ? ' /Filter ' + img.filter : '') + ' /Length ' + img.data.length + ' >>\nstream\n'); add(img.data); add('\nendstream'); });
   }
@@ -2722,8 +2783,8 @@ async function printView(id) {
     if (bt && confirm('Print carton ' + list[i].n + ' straight to the B4 by Bluetooth? (Cancel = download PDF)')) { if (await btPrint([canvases[i]], $('#pb'), $('#bs'))) api('printLog', S.tok, b.batch, [list[i].n], 'reprint').catch(() => {}); return; }
     if (await savePdf([canvases[i]], list[i].carton + '.pdf')) api('printLog', S.tok, b.batch, [list[i].n], 'reprint').catch(() => {}); }; });
 }
-async function savePdf(canvases, name) {
-  const pdf = await stickersPdf(canvases);
+async function savePdf(canvases, name, wmm, hmm) {
+  const pdf = await stickersPdf(canvases, wmm, hmm);
   if (pdf.size > 9.5e6) { toast('PDF too big for NIIMBOT (' + (pdf.size / 1e6).toFixed(1) + ' MB). Download in smaller groups.', 6000); return false; }
   const f = new File([pdf], name, { type: 'application/pdf' });
   if (!/Android/i.test(navigator.userAgent) && navigator.canShare && navigator.canShare({ files: [f] })) {
@@ -2749,7 +2810,7 @@ async function btPrint(canvases, btn, st) {
   btn.disabled = true;
   try {
     const nb = await loadNB();
-    if (!NBC || !NBC.isConnected()) { say('Pick the B4 in the list…'); NBC = new nb.NiimbotBluetoothClient(); await NBC.connect(); }
+    if (!NBC || !NBC.isConnected()) { say('Pick your NIIMBOT in the list…'); NBC = new nb.NiimbotBluetoothClient(); await NBC.connect(); }
     const meta = NBC.getModelMetadata(), task = NBC.getPrintTaskType() || 'B1';
     say('Connected' + (meta ? ' to ' + meta.model : '') + '. Printing 0 / ' + canvases.length + '…');
     const dens = Math.min(bdens(), meta && meta.densityMax || 5);
@@ -2797,6 +2858,7 @@ function renderBatch(b) {
     '<div><div class="row"><span class="disp" style="font-size:32px">' + done + '<span style="font-size:18px;color:var(--muted)"> / ' + live.length + '</span></span><span class="sub" style="font-size:14px">cartons with both photos</span></div><div class="bar" style="margin-top:8px"><i style="width:' + Math.round(100 * done / Math.max(1, live.length)) + '%"></i></div></div>' +
     '<div class="grid" style="grid-template-columns:repeat(' + cols + ',1fr)">' + b.list.map(c => '<a class="cell ' + (['packed', 'picked', 'sent'].indexOf(c.status) >= 0 ? 'ok' : c.status === 'photo' ? 'half' : c.status === 'void' ? 'void' : '') + '" href="#carton/' + encodeURIComponent(c.carton) + '">' + (['packed', 'picked', 'sent'].indexOf(c.status) >= 0 ? ic('check', null, 14) : '') + String(c.n).padStart(2, '0') + '</a>').join('') + '</div>' +
     '<div class="sub" style="font-size:13px">Green = both photos in · blue = 1 photo · grey = not yet · dashed = void. Tap a number to open that carton.</div>' +
+    (EAN[b.sku] && b.status !== 'cancelled' ? '<a class="btn s" href="#barcode/' + encodeURIComponent(b.batch) + '">' + ic('print') + 'Barcode stickers (30×15)</a>' : '') +
     (b.status === 'open' ? '<div class="card txt" style="font-size:14px"><b>1</b> Stick the label on the side of the empty carton. <b>2</b> Pack ' + (b.pcs || '') + ' pcs. <b>3</b> Scan the QR. <b>4</b> Two photos: cakes from the top, then the label side.</div>' +
       '<a class="btn" href="#scan">' + ic('scan', '#FFFDFA') + 'Scan a carton</a><a class="btn s" href="#print/' + encodeURIComponent(b.batch) + '">Reprint stickers</a><a class="btn s" href="#close/' + encodeURIComponent(b.batch) + '">' + ic('check') + 'Done packing</a>' +
       (done === 0 && !b.list.some(c => c.status === 'photo') ? '<button class="btn s" id="cb" style="min-height:44px;font-size:14px;color:var(--bubblegum-d)">Cancel this batch (wrong product / date)</button>' : '') : '') + '</div>';
