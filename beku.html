@@ -2691,6 +2691,10 @@ async function barcodeSticker(name, code, bbDmy) {
   x.fillText('BBD ' + bbDmy, W / 2, 110);
   return cv;
 }
+function twoUp(cs) { /* NIIMBOT 30x15 paper is cut as 30x30 pairs: one print = 2 stickers (top, bottom) */
+  const out = []; for (let i = 0; i < cs.length; i += 2) { const o = document.createElement('canvas'); o.width = 240; o.height = 240; const x = o.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, 240, 240); x.drawImage(cs[i], 0, 0); if (cs[i + 1]) x.drawImage(cs[i + 1], 0, 120); out.push(o); }
+  return out;
+}
 function turned(cv) { const o = document.createElement('canvas'); o.width = cv.height; o.height = cv.width; const x = o.getContext('2d'); x.translate(o.width, 0); x.rotate(Math.PI / 2); x.drawImage(cv, 0, 0); return o; }
 async function barcodeView(id) {
   const back = '#batch/' + encodeURIComponent(id);
@@ -2702,17 +2706,17 @@ async function barcodeView(id) {
   let turn = false; try { turn = localStorage.getItem('bk_bc_turn') === '1'; } catch (e) {}
   app.innerHTML = hdr('barcode stickers', back) + '<div class="wrap">' +
     '<div><div class="disp" style="font-size:22px;font-weight:600">' + esc(title(b.name)) + '</div><div class="spec">' + esc(code) + ' · best before ' + esc(b.bbDmy) + ' · batch ' + esc(b.batch) + '</div></div>' +
-    '<div class="card" style="display:flex;flex-direction:column;gap:10px;align-items:center"><img id="bcp" alt="Barcode sticker preview" style="width:240px;height:120px;border:1px dashed var(--muted);background:#fff"><div class="sub" style="font-size:12px">Preview, real size 30 × 15 mm</div></div>' +
-    '<div class="card" style="display:flex;flex-direction:column;gap:8px"><label class="eb" for="bcn">How many stickers?</label><input id="bcn" type="number" inputmode="numeric" min="1" max="500" value="' + def + '" style="font-size:20px;min-height:48px;border-radius:12px;border:1px solid var(--muted);padding:0 12px"><div class="sub" style="font-size:13px">' + live.length + ' carton(s) × ' + (+b.pcs || 1) + ' packs = ' + def + '. Change it if you only need some.</div></div>' +
+    '<div class="card" style="display:flex;flex-direction:column;gap:10px;align-items:center"><img id="bcp" alt="Barcode sticker preview" style="width:240px;height:120px;border:1px dashed var(--muted);background:#fff"><div class="sub" style="font-size:12px">Preview, real size 30 × 15 mm (printed 2 per 30 × 30 print)</div></div>' +
+    '<div class="card" style="display:flex;flex-direction:column;gap:8px"><label class="eb" for="bcn">How many stickers? (2 per print)</label><input id="bcn" type="number" inputmode="numeric" min="1" max="500" value="' + def + '" style="font-size:20px;min-height:48px;border-radius:12px;border:1px solid var(--muted);padding:0 12px"><div class="sub" style="font-size:13px">' + live.length + ' carton(s) × ' + (+b.pcs || 1) + ' packs = ' + def + '. Change it if you only need some.</div></div>' +
     '<label class="txt" style="font-size:14px;display:flex;gap:8px;align-items:center"><input type="checkbox" id="bct"' + (turn ? ' checked' : '') + '> Turn sticker 90° (tick only if the test print comes out sideways)</label>' +
-    (navigator.bluetooth ? '<button class="btn" id="bcb">' + ic('print', '#FFFDFA') + 'Test print 1 on the B1</button><button class="btn s" id="bcall">Print all on the B1</button><div id="bcs" class="sub" style="font-size:13px">Paper: NIIMBOT 30×15 mm (ID 30003). Turn on the B1 + Bluetooth. <b>Close the NIIMBOT app first.</b></div>' : '<div class="alert y">Direct printing needs Chrome on Android (or Bluefy on iPhone). Use the PDF below.</div>') +
-    '<button class="btn s" id="bcp2">' + ic('share') + 'Download PDF (30 × 15 mm)</button>' +
-    '<div class="card txt" style="font-size:13px;line-height:1.7"><b>PDF in NIIMBOT</b><br>New label <b>30×15</b> → Add → PDF Print → pick the file. One page = one sticker.</div></div>';
+    (navigator.bluetooth ? '<button class="btn" id="bcb">' + ic('print', '#FFFDFA') + 'Test print (2 stickers)</button><button class="btn s" id="bcall">Print all on the B1</button><div id="bcs" class="sub" style="font-size:13px">Paper: NIIMBOT 30×15 mm (ID 30003). One print = 2 stickers. Turn on the B1 + Bluetooth. <b>Close the NIIMBOT app first.</b></div>' : '<div class="alert y">Direct printing needs Chrome on Android (or Bluefy on iPhone). Use the PDF below.</div>') +
+    '<button class="btn s" id="bcp2">' + ic('share') + 'Download PDF (30 × 30 mm, 2 stickers a page)</button>' +
+    '<div class="card txt" style="font-size:13px;line-height:1.7"><b>PDF in NIIMBOT</b><br>New label <b>30×30</b> → Add → PDF Print → pick the file. One page = 2 stickers.</div></div>';
   const cv = await barcodeSticker(b.name, code, b.bbDmy); $('#bcp').src = cv.toDataURL();
-  const one = () => $('#bct').checked ? turned(cv) : cv, n = () => Math.max(1, Math.min(500, parseInt($('#bcn').value, 10) || 1));
+  const page = k => twoUp(Array.from({ length: k }, () => cv)).map(c => $('#bct').checked ? turned(c) : c), n = () => Math.max(1, Math.min(500, parseInt($('#bcn').value, 10) || 1));
   $('#bct').onchange = () => { try { localStorage.setItem('bk_bc_turn', $('#bct').checked ? '1' : '0'); } catch (e) {} };
-  const bb = $('#bcb'); if (bb) { bb.onclick = () => btPrint([one()], bb, $('#bcs')); $('#bcall').onclick = async () => { const k = n(); if (k > 1 && !confirm('Print ' + k + ' barcode stickers?')) return; btPrint(Array.from({ length: k }, one), $('#bcall'), $('#bcs')); }; }
-  $('#bcp2').onclick = () => { const k = n(); savePdf(Array.from({ length: k }, one), b.batch + ' barcode ' + k + '.pdf', $('#bct').checked ? 15 : 30, $('#bct').checked ? 30 : 15); };
+  const bb = $('#bcb'); if (bb) { bb.onclick = () => btPrint(page(2).slice(0, 1), bb, $('#bcs')); $('#bcall').onclick = async () => { const k = n(); if (k > 2 && !confirm('Print ' + k + ' barcode stickers (' + Math.ceil(k / 2) + ' prints, 2 stickers each)?')) return; btPrint(page(k), $('#bcall'), $('#bcs')); }; }
+  $('#bcp2').onclick = () => { const k = n(); savePdf(page(k), b.batch + ' barcode ' + k + '.pdf', 30, 30); };
 }
 /* one PDF, one 100x100 mm page per sticker (for NIIMBOT > Add > PDF Print). 1-bit black/white, deflate: ~15 KB per sticker. */
 async function bits(cv) {
