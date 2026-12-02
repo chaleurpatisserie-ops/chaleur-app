@@ -2645,7 +2645,7 @@ function fitText(ctx, txt, box, size, weight, align) {
 }
 /* Label text that depends on the packaging spec, drawn over the base label (brand font DM Sans).
    Retail (-RT): own product name line + SKU, storage = keep frozen, do not thaw. Normal frozen cakes: thaw wording (Alfred, 2 Dec 2026). */
-const LABEL_PATCH = false; /* set true only after Alfred OKs the Retail / thaw label preview (2 Dec 2026) */
+const LABEL_PATCH = true; /* set true only after Alfred OKs the Retail / thaw label preview (2 Dec 2026) */
 function labelPatch(x, b) {
   const W = '#fff', K = '#000', F = '"DM Sans", Arial, Helvetica, sans-serif';
   const wipe = (a, c, w, h) => { x.fillStyle = W; x.fillRect(a, c, w, h); x.fillStyle = K; };
