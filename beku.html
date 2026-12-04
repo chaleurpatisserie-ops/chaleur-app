@@ -2520,6 +2520,22 @@ async function route(force) {
 }
 window.addEventListener('hashchange', () => route());
 
+/* ---------------- floating help: answers how-to questions from the Help tab. It cannot change anything. ---------------- */
+(function () {
+  const fb = document.createElement('button'); fb.type = 'button'; fb.id = 'hlpB'; fb.textContent = '?'; fb.setAttribute('aria-label', 'Help');
+  fb.style.cssText = 'position:fixed;right:14px;bottom:84px;width:46px;height:46px;border-radius:50%;border:0;background:#1a1530;color:#fff;font:700 22px/1 system-ui;box-shadow:0 2px 10px rgba(0,0,0,.3);z-index:50;display:none';
+  const sh = document.createElement('div'); sh.id = 'hlpS'; sh.style.cssText = 'position:fixed;left:0;right:0;bottom:0;max-height:78vh;overflow:auto;background:var(--card,#fff);border-radius:18px 18px 0 0;box-shadow:0 -4px 20px rgba(0,0,0,.25);padding:14px 14px 22px;z-index:60;display:none';
+  sh.innerHTML = '<div style="display:flex;justify-content:space-between;align-items:center"><b style="font-size:16px">Ask for help</b><button type="button" id="hlpX" style="border:0;background:none;font-size:22px">×</button></div><div class="sub" style="font-size:12px;margin:2px 0 8px">Answers how the app works. It cannot change anything.</div><textarea id="hlpQ" rows="2" style="width:100%;box-sizing:border-box;font-size:15px;padding:8px;border:1px solid var(--line,#ccc);border-radius:10px" placeholder="e.g. How do I fix a wrongly packed batch?"></textarea><button type="button" class="btn w" id="hlpGo" style="margin-top:8px">Ask</button><div id="hlpA" style="margin-top:10px;font-size:14px;white-space:pre-wrap"></div><button type="button" class="btn s" id="hlpR" style="display:none;margin-top:8px;min-height:40px;font-size:14px">Report a problem (a manager will see it)</button>';
+  document.body.appendChild(fb); document.body.appendChild(sh);
+  const q = id => document.getElementById(id);
+  const ctx = () => { const al = document.querySelector('#sl, .alert'); return { page: location.hash + ' · ' + ((document.querySelector('.top .t, .hdr .t, h1') || {}).textContent || '').trim().slice(0, 60), note: al ? al.textContent.replace(/\s+/g, ' ').trim().slice(0, 300) : '' }; };
+  fb.onclick = () => { sh.style.display = 'block'; q('hlpA').textContent = ''; q('hlpR').style.display = 'none'; q('hlpQ').focus(); };
+  q('hlpX').onclick = () => { sh.style.display = 'none'; };
+  q('hlpGo').onclick = async () => { const t = q('hlpQ').value.trim(); if (!t) return; const b = q('hlpGo'); b.disabled = true; q('hlpA').textContent = 'Thinking…'; try { const r = await api('helpAsk', S.tok, t, ctx(), false); q('hlpA').textContent = r.answer || ''; } catch (e) { q('hlpA').textContent = 'The helper is not available now. ' + (e.message || ''); } q('hlpR').style.display = ''; b.disabled = false; };
+  q('hlpR').onclick = async () => { try { await api('helpAsk', S.tok, q('hlpQ').value.trim() || 'Problem on this page', ctx(), true); q('hlpA').textContent = 'Sent. A manager will look at it.'; q('hlpR').style.display = 'none'; } catch (e) { q('hlpA').textContent = 'Could not send: ' + (e.message || ''); } };
+  setInterval(() => { fb.style.display = S.tok ? 'block' : 'none'; if (!S.tok) sh.style.display = 'none'; }, 1500);
+})();
+
 /* ---------------- sign in ---------------- */
 /* Signed in to the Chaleur back-office app on this phone? Use that (same website). The BEKU server checks it with the back-office server. */
 async function caSignIn() {
