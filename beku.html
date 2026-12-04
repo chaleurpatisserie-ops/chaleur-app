@@ -2963,7 +2963,13 @@ async function startScanner(box, onHit) {
     const cv = document.createElement('canvas'), cx = cv.getContext('2d', { willReadFrequently: true });
     const seen = {}; let n = 0, detErr = 0, pend = [], busy = false, done = false;
     /* the camera keeps scanning while the server work runs behind, one carton at a time in order */
-    const drain = async () => { if (busy) return; busy = true; while (pend.length && !done) { const id = pend.shift(); let more = true; try { more = await onHit(id); } catch (e) {} if (!more) { done = true; pend = []; stopCam(); } } busy = false; };
+    /* list under the camera: each code shows the moment it is read, then turns into its result */
+    const slEl = document.getElementById('sl'); let lst = null; const items = [];
+    if (slEl) { lst = document.getElementById('scl'); if (!lst) { lst = document.createElement('div'); lst.id = 'scl'; lst.className = 'card'; lst.style.cssText = 'font-size:14px;padding:8px 12px'; slEl.parentNode.insertBefore(lst, slEl.nextSibling); } }
+    const paint = () => { if (!lst) return; lst.style.display = items.length ? '' : 'none'; lst.innerHTML = '<div class="sub" style="font-size:12px;margin-bottom:4px">Scanned this session: ' + items.filter(x => x.s === 'ok').length + ' ok' + (items.some(x => x.s === 'bad') ? ' · ' + items.filter(x => x.s === 'bad').length + ' problem' : '') + (items.some(x => x.s === 'wait') ? ' · ' + items.filter(x => x.s === 'wait').length + ' saving…' : '') + '</div>' + items.slice().reverse().slice(0, 40).map(x => '<div style="display:flex;gap:8px;padding:3px 0;border-top:1px solid var(--line)"><span>' + (x.s === 'wait' ? '⏳' : x.s === 'ok' ? '✅' : '❌') + '</span><b style="font-size:13px">' + esc(x.id) + '</b><span class="sub" style="font-size:12px;margin-left:auto;text-align:right">' + esc(x.t || (x.s === 'wait' ? 'saving…' : '')) + '</span></div>').join(''); };
+    const drain = async () => { if (busy) return; busy = true; while (pend.length && !done) { const id = pend.shift(); const it = items.find(x => x.id === id && x.s === 'wait'); let more = true; try { more = await onHit(id); } catch (e) {}
+      if (it) { const s = document.getElementById('sl'); const bad = !!(s && /bubblegum|alert/.test(s.innerHTML)); it.s = bad ? 'bad' : 'ok'; it.t = s ? s.textContent.replace(/\s+/g, ' ').trim().replace(id, '').slice(0, 48) : ''; paint(); }
+      if (!more) { done = true; pend = []; stopCam(); } } busy = false; };
     /* every QR in the frame: the phone's reader gives all of them; jsQR finds one, so each one found is wiped out and it looks again */
     const readJq = () => { const out = []; if (!jq || !v.videoWidth) return out; const k = Math.min(1, 800 / v.videoWidth); cv.width = Math.round(v.videoWidth * k); cv.height = Math.round(v.videoHeight * k); cx.drawImage(v, 0, 0, cv.width, cv.height);
       const im = cx.getImageData(0, 0, cv.width, cv.height);
@@ -2981,7 +2987,7 @@ async function startScanner(box, onHit) {
       for (const hit of ids) {
         if (seen[hit] && Date.now() - seen[hit] < 3000) continue;
         seen[hit] = Date.now(); snd('scan'); if (navigator.vibrate) navigator.vibrate(80);
-        pend.push(hit); drain();
+        items.push({ id: hit, s: 'wait' }); paint(); pend.push(hit); drain();
       }
       if (done) return;
       setTimeout(tick, det ? 200 : 150);
