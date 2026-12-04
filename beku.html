@@ -2955,26 +2955,36 @@ async function startScanner(box, onHit) {
   let det = null;
   try { if ('BarcodeDetector' in window && (await BarcodeDetector.getSupportedFormats()).indexOf('qr_code') >= 0) det = new BarcodeDetector({ formats: ['qr_code'] }); } catch (e) {}
   try {
-    const jq = det ? null : await loadJQ();
+    let jq = null; try { jq = await loadJQ(); } catch (e) {}
     stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 } }, audio: false });
     const trk = stream.getVideoTracks()[0]; camFocus(trk);
     const v = document.createElement('video'); v.setAttribute('playsinline', ''); v.setAttribute('muted', ''); v.muted = true; v.autoplay = true; v.srcObject = stream;
     box.innerHTML = ''; box.style.position = 'relative'; box.appendChild(v); await v.play(); camTap(box, v, trk);
     const cv = document.createElement('canvas'), cx = cv.getContext('2d', { willReadFrequently: true });
-    let last = '', lastAt = 0;
+    const seen = {}; let n = 0, detErr = 0, pend = [], busy = false, done = false;
+    /* the camera keeps scanning while the server work runs behind, one carton at a time in order */
+    const drain = async () => { if (busy) return; busy = true; while (pend.length && !done) { const id = pend.shift(); let more = true; try { more = await onHit(id); } catch (e) {} if (!more) { done = true; pend = []; stopCam(); } } busy = false; };
+    /* every QR in the frame: the phone's reader gives all of them; jsQR finds one, so each one found is wiped out and it looks again */
+    const readJq = () => { const out = []; if (!jq || !v.videoWidth) return out; const k = Math.min(1, 800 / v.videoWidth); cv.width = Math.round(v.videoWidth * k); cv.height = Math.round(v.videoHeight * k); cx.drawImage(v, 0, 0, cv.width, cv.height);
+      const im = cx.getImageData(0, 0, cv.width, cv.height);
+      for (let q = 0; q < 8; q++) { const r = jq(im.data, cv.width, cv.height, { inversionAttempts: 'dontInvert' }); if (!r) break; out.push(r.data); const L = r.location, xs = [L.topLeftCorner.x, L.topRightCorner.x, L.bottomLeftCorner.x, L.bottomRightCorner.x], ys = [L.topLeftCorner.y, L.topRightCorner.y, L.bottomLeftCorner.y, L.bottomRightCorner.y];
+        const x0 = Math.max(0, Math.floor(Math.min.apply(null, xs)) - 4), x1 = Math.min(cv.width - 1, Math.ceil(Math.max.apply(null, xs)) + 4), y0 = Math.max(0, Math.floor(Math.min.apply(null, ys)) - 4), y1 = Math.min(cv.height - 1, Math.ceil(Math.max.apply(null, ys)) + 4);
+        for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) { const o = (y * cv.width + x) * 4; im.data[o] = im.data[o + 1] = im.data[o + 2] = 255; } }
+      return out; };
     const tick = async () => {
       if (!stream || !document.body.contains(v)) return;
-      let raw = '';
-      try {
-        if (det) { const r = await det.detect(v); raw = (r.find(x => idFrom(x.rawValue)) || {}).rawValue || ''; }
-        else if (v.videoWidth) { const k = Math.min(1, 640 / v.videoWidth); cv.width = Math.round(v.videoWidth * k); cv.height = Math.round(v.videoHeight * k); cx.drawImage(v, 0, 0, cv.width, cv.height); const r = jq(cx.getImageData(0, 0, cv.width, cv.height).data, cv.width, cv.height, { inversionAttempts: 'dontInvert' }); raw = r ? r.data : ''; }
-      } catch (e) {}
-      const hit = raw && idFrom(raw);
-      if (hit && !(hit === last && Date.now() - lastAt < 3000)) {
-        last = hit; lastAt = Date.now(); snd('scan'); if (navigator.vibrate) navigator.vibrate(80);
-        const more = await onHit(hit); if (!more) { stopCam(); return; }
+      n++; let raws = [];
+      try { if (det) { const r = await det.detect(v); raws = r.map(x => x.rawValue); detErr = 0; } } catch (e) { if (++detErr > 3) det = null; }
+      /* Some phones (e.g. OPPO) claim a built-in reader that never finds anything: use jsQR as well when it found nothing */
+      if (!raws.some(x => idFrom(x))) { try { if (!det || n % 2 === 0) raws = raws.concat(readJq()); } catch (e) {} }
+      const ids = []; raws.forEach(x => { const t = x && idFrom(x); if (t && ids.indexOf(t) < 0) ids.push(t); });
+      for (const hit of ids) {
+        if (seen[hit] && Date.now() - seen[hit] < 3000) continue;
+        seen[hit] = Date.now(); snd('scan'); if (navigator.vibrate) navigator.vibrate(80);
+        pend.push(hit); drain();
       }
-      setTimeout(tick, det ? 200 : 120);
+      if (done) return;
+      setTimeout(tick, det ? 200 : 150);
     };
     tick();
   } catch (e) {
