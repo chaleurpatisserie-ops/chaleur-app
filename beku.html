@@ -2441,6 +2441,14 @@ function api0(fn, ...args) {
   return fetch(API, { method: 'POST', credentials: 'omit', redirect: 'follow', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ fn: fn, args: args }) })
     .then(r => r.json()).then(j => { if (!j.ok) { const e = new Error(j.error || 'Something went wrong.'); e.server = true; throw e; } return j.result; });
 }
+/* sounds: scan = short high beep when a QR is read, ok = two rising notes when the carton is loaded / added / counted, bad = low buzz */
+let AC = null;
+function snd(k) { try {
+  AC = AC || new (window.AudioContext || window.webkitAudioContext)(); if (AC.state === 'suspended') AC.resume();
+  const seq = k === 'scan' ? [[1400, 0, .09]] : k === 'ok' ? [[880, 0, .12], [1320, .13, .2]] : [[200, 0, .16], [150, .17, .22]], t0 = AC.currentTime;
+  seq.forEach(s => { const o = AC.createOscillator(), g = AC.createGain(); o.type = k === 'bad' ? 'square' : 'sine'; o.frequency.value = s[0]; g.gain.setValueAtTime(.0001, t0 + s[1]); g.gain.exponentialRampToValueAtTime(.35, t0 + s[1] + .01); g.gain.exponentialRampToValueAtTime(.0001, t0 + s[1] + s[2]); o.connect(g); g.connect(AC.destination); o.start(t0 + s[1]); o.stop(t0 + s[1] + s[2] + .02); });
+} catch (e) {} }
+['touchstart', 'click'].forEach(ev => document.addEventListener(ev, () => { try { AC = AC || new (window.AudioContext || window.webkitAudioContext)(); if (AC.state === 'suspended') AC.resume(); } catch (e) {} }, { passive: true }));
 function toast(m, ms) { const t = document.createElement('div'); t.className = 'toast'; t.textContent = m; document.body.appendChild(t); setTimeout(() => t.remove(), ms || 2600); }
 function fail(e) { if (/sign in/i.test(e.message)) { signOut(true); return; } toast(e.message || 'Something went wrong.', 4000); }
 function signOut(silent) { if (S.tok) api('logout', S.tok).catch(() => {}); S.tok = ''; localStorage.removeItem('beku_tok'); if (silent) toast('Please sign in again.'); route(); }
@@ -2963,7 +2971,7 @@ async function startScanner(box, onHit) {
       } catch (e) {}
       const hit = raw && idFrom(raw);
       if (hit && !(hit === last && Date.now() - lastAt < 3000)) {
-        last = hit; lastAt = Date.now(); if (navigator.vibrate) navigator.vibrate(80);
+        last = hit; lastAt = Date.now(); snd('scan'); if (navigator.vibrate) navigator.vibrate(80);
         const more = await onHit(hit); if (!more) { stopCam(); return; }
       }
       setTimeout(tick, det ? 200 : 120);
@@ -2980,7 +2988,7 @@ async function scanView(target) {
     app.innerHTML = hdr('transfer scan', '#move/' + encodeURIComponent(trf)) + '<div class="wrap"><div id="cam"><div class="card" style="color:var(--muted)">Starting camera…</div></div>' +
       '<div id="sl" class="card txt" style="font-size:14px">Scan each carton, one by one.</div><a class="btn" href="#move/' + encodeURIComponent(trf) + '">Done scanning</a>' +
       '<label class="lb">Or type the carton number<input type="text" id="cid" placeholder="PG101-261113-A-07" autocapitalize="characters"></label><button class="btn s" id="og">Scan carton</button></div>';
-    const hit = async id => { try { const r = await api('transferScan', S.tok, trf, id); const n = r.info.status === 'loading' ? r.info.count : r.info.received; $('#sl').innerHTML = '<b style="color:var(--pistachio-d);font-size:16px">✓ ' + esc(r.msg) + '</b><br>' + esc(id) + (r.name ? ' · ' + esc(r.name) : '') + '<div class="disp" style="font-size:30px;margin-top:6px">' + n + ' <span style="font-size:18px;color:var(--muted)">' + (r.info.status === 'loading' ? 'loaded' : '/ ' + r.info.count + ' received') + '</span></div>'; toast('✓ ' + id, 1500); } catch (e) { $('#sl').innerHTML = '<span style="color:var(--bubblegum-d)"><b>Not scanned:</b> ' + esc(e.message) + '</span>'; toast(e.message, 5000); if (navigator.vibrate) navigator.vibrate([60, 60, 60]); } return true; };
+    const hit = async id => { try { const r = await api('transferScan', S.tok, trf, id); const n = r.info.status === 'loading' ? r.info.count : r.info.received; $('#sl').innerHTML = '<b style="color:var(--pistachio-d);font-size:16px">✓ ' + esc(r.msg) + '</b><br>' + esc(id) + (r.name ? ' · ' + esc(r.name) : '') + '<div class="disp" style="font-size:30px;margin-top:6px">' + n + ' <span style="font-size:18px;color:var(--muted)">' + (r.info.status === 'loading' ? 'loaded' : '/ ' + r.info.count + ' received') + '</span></div>'; snd('ok'); toast('✓ ' + id, 1500); } catch (e) { snd('bad'); $('#sl').innerHTML = '<span style="color:var(--bubblegum-d)"><b>Not scanned:</b> ' + esc(e.message) + '</span>'; toast(e.message, 5000); if (navigator.vibrate) navigator.vibrate([60, 60, 60]); } return true; };
     $('#og').onclick = async () => { const v = idFrom($('#cid').value); if (!v) return toast('That is not a carton number.'); $('#cid').value = ''; await hit(v); };
     startScanner($('#cam'), hit); return;
   }
@@ -3013,8 +3021,8 @@ async function pickInto(del, id, say) {
     const list = (inf.lines || []).map(l => l.cartons.slice().reverse().map(c => '<div style="padding:5px 0;border-top:1px solid rgba(0,0,0,.08)">✓ <b>' + esc(c.carton) + '</b> <span style="color:var(--muted)">· ' + esc(l.name) + (c.bestBefore ? ' · BB ' + esc(c.bestBefore) : '') + '</span></div>').join('')).join('');
     const head = r.already ? '<div class="alert y"><b>' + esc(id) + '</b> is already in this delivery.</div>' : '<div class="alert g" style="font-size:16px"><b>✓ Added ' + esc(id) + '</b><br><span style="font-size:13px">' + esc(r.name || '') + '</span></div>';
     say(head + '<div style="margin-top:10px;font-size:14px"><b>' + n + '</b> carton' + (n === 1 ? '' : 's') + ' scanned' + (inf.complete && (inf.need || []).length ? ' · <b style="color:var(--pistachio-d)">order complete ✓</b>' : '') + '</div>' + (prog ? '<div style="margin-top:4px;font-size:14px">' + prog + '</div>' : '') + (list ? '<div style="margin-top:6px;font-size:13px">' + list + '</div>' : ''));
-    toast(r.already ? 'Already added' : '✓ ' + id);
-  } catch (e) { say('<span style="color:var(--bubblegum-d)"><b>Not added:</b> ' + esc(e.message) + '</span>'); toast(e.message, 5000); if (navigator.vibrate) navigator.vibrate([60, 60, 60]); }
+    snd(r.already ? 'bad' : 'ok'); toast(r.already ? 'Already added' : '✓ ' + id);
+  } catch (e) { snd('bad'); say('<span style="color:var(--bubblegum-d)"><b>Not added:</b> ' + esc(e.message) + '</span>'); toast(e.message, 5000); if (navigator.vibrate) navigator.vibrate([60, 60, 60]); }
 }
 
 /* ---------------- carton (staff) ---------------- */
@@ -3177,7 +3185,7 @@ async function countInto(chk, id, say) {
     const col = r.verdict === 'found' ? 'var(--pistachio-d)' : r.verdict === 'dup' ? 'var(--muted)' : '#E5484D';
     say('<b style="color:' + col + ';font-size:16px">' + (r.verdict === 'found' ? '✓ ' : r.verdict === 'dup' ? '' : '⚠️ ') + esc(r.msg) + '</b><br>' + esc(id) + (r.name ? ' · ' + esc(r.name) : '') + (r.expired ? '<br><b style="color:#E5484D">EXPIRED (' + esc(r.bb) + ') – take it out</b>' : '') +
       '<div class="disp" style="font-size:30px;margin-top:6px">' + s.found + ' <span style="font-size:18px;color:var(--muted)">/ ' + s.expected + ' found</span></div>');
-    toast(r.verdict === 'found' ? '✓ ' + id : r.msg, r.verdict === 'found' ? 1500 : 4000);
+    snd(r.verdict === 'found' ? 'ok' : r.verdict === 'dup' ? 'scan' : 'bad'); toast(r.verdict === 'found' ? '✓ ' + id : r.msg, r.verdict === 'found' ? 1500 : 4000);
     if (r.verdict !== 'found' && r.verdict !== 'dup' && navigator.vibrate) navigator.vibrate([60, 60, 60]);
   } catch (e) { say('<span style="color:var(--bubblegum-d)"><b>Not counted:</b> ' + esc(e.message) + '</span>'); toast(e.message, 5000); }
 }
