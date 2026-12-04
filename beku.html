@@ -2884,13 +2884,13 @@ async function batchView(id) {
   if (decodeURIComponent(location.hash) === '#batch/' + id) renderBatch(b);
 }
 function renderBatch(b) {
-  const live = b.list.filter(c => c.status !== 'void'), done = live.filter(c => ['packed', 'picked', 'sent'].indexOf(c.status) >= 0).length;
+  const live = b.list.filter(c => c.status !== 'void'), done = live.filter(c => ['packed', 'picked', 'sent', 'transit'].indexOf(c.status) >= 0).length;
   const cols = b.list.length > 30 ? 6 : 5;
   app.innerHTML = hdr(esc(title(b.name).toLowerCase()), '#') + '<div class="wrap">' +
     '<div class="spec" style="color:var(--muted)">' + esc(b.batch) + ' · ' + esc(b.ctype) + ' ' + (b.pcs || '') + ' pcs · made ' + b.madeDmy + '</div>' +
     (b.status === 'cancelled' ? '<div class="alert r"><b>Cancelled</b> by ' + esc(title(b.closedBy)) + ' · ' + esc(String(b.closedAt).slice(0, 16)) + '. All stickers are void.</div>' : b.status !== 'open' ? '<div class="alert g">Packing done by ' + esc(title(b.closedBy)) + ' · ' + esc(String(b.closedAt).slice(0, 16)) + '</div>' : '') +
     '<div><div class="row"><span class="disp" style="font-size:32px">' + done + '<span style="font-size:18px;color:var(--muted)"> / ' + live.length + '</span></span><span class="sub" style="font-size:14px">cartons with both photos</span></div><div class="bar" style="margin-top:8px"><i style="width:' + Math.round(100 * done / Math.max(1, live.length)) + '%"></i></div></div>' +
-    '<div class="grid" style="grid-template-columns:repeat(' + cols + ',1fr)">' + b.list.map(c => '<a class="cell ' + (['packed', 'picked', 'sent'].indexOf(c.status) >= 0 ? 'ok' : c.status === 'photo' ? 'half' : c.status === 'void' ? 'void' : '') + '" href="#carton/' + encodeURIComponent(c.carton) + '">' + (['packed', 'picked', 'sent'].indexOf(c.status) >= 0 ? ic('check', null, 14) : '') + String(c.n).padStart(2, '0') + '</a>').join('') + '</div>' +
+    '<div class="grid" style="grid-template-columns:repeat(' + cols + ',1fr)">' + b.list.map(c => '<a class="cell ' + (['packed', 'picked', 'sent', 'transit'].indexOf(c.status) >= 0 ? 'ok' : c.status === 'photo' ? 'half' : c.status === 'void' ? 'void' : '') + '" href="#carton/' + encodeURIComponent(c.carton) + '">' + (['packed', 'picked', 'sent', 'transit'].indexOf(c.status) >= 0 ? ic('check', null, 14) : '') + String(c.n).padStart(2, '0') + '</a>').join('') + '</div>' +
     '<div class="sub" style="font-size:13px">Green = both photos in · blue = 1 photo · grey = not yet · dashed = void. Tap a number to open that carton.</div>' +
     (b.status === 'open' ? '<div class="card txt" style="font-size:14px"><b>1</b> Stick the label on the side of the empty carton. <b>2</b> Pack ' + (b.pcs || '') + ' pcs. <b>3</b> Scan the QR. <b>4</b> Two photos: cakes from the top, then the label side.</div>' +
       '<a class="btn" href="#scan">' + ic('scan', '#FFFDFA') + 'Scan a carton</a><a class="btn s" href="#print/' + encodeURIComponent(b.batch) + '">Reprint stickers</a><a class="btn s" href="#close/' + encodeURIComponent(b.batch) + '">' + ic('check') + 'Done packing</a>' +
@@ -3085,7 +3085,7 @@ async function cartonView(id, local) {
 async function closeView(id) {
   app.innerHTML = hdr('done packing', '#batch/' + encodeURIComponent(id)) + '<div class="wrap"><div class="card">Loading…</div></div>';
   await flush();
-  const b = await api('batchGet', S.tok, id), live = b.list.filter(c => c.status !== 'void'), done = live.filter(c => ['packed', 'picked', 'sent'].indexOf(c.status) >= 0), miss = live.filter(c => ['packed', 'picked', 'sent'].indexOf(c.status) < 0), vd = b.list.filter(c => c.status === 'void');
+  const b = await api('batchGet', S.tok, id), live = b.list.filter(c => c.status !== 'void'), done = live.filter(c => ['packed', 'picked', 'sent', 'transit'].indexOf(c.status) >= 0), miss = live.filter(c => ['packed', 'picked', 'sent', 'transit'].indexOf(c.status) < 0), vd = b.list.filter(c => c.status === 'void');
   const pend = (await qAll()).length;
   app.innerHTML = hdr('done packing', '#batch/' + encodeURIComponent(id)) + '<div class="wrap"><div class="spec" style="color:var(--muted)">' + esc(b.batch) + ' · ' + esc(title(b.name)) + '</div>' +
     '<div class="line tbl" style="padding:0"><div><span>Packed with both photos</span><b>' + done.length + ' ' + esc(b.ctype) + '</b></div><div><span>Not packed yet</span><b>' + (miss.length ? 'Carton' + (miss.length > 1 ? 's ' : ' ') + miss.map(c => c.n).join(', ') : 'None ✓') + '</b></div><div><span>Void stickers</span><b>' + (vd.length ? 'Carton' + (vd.length > 1 ? 's ' : ' ') + vd.map(c => c.n).join(', ') : 'None') + '</b></div><div><span>Made · best before</span><b>' + b.madeDmy + ' · ' + b.bbDmy + '</b></div></div>' +
