@@ -2458,7 +2458,8 @@ fetch('https://wjmxczrwkmgvyjapwkqc.supabase.co/functions/v1/beku', { method: 'P
 const SB_W = { scanSave: 1 };
 const sbW = f => !!(SB_LIVE[f] || localStorage.getItem('beku_sbw') === '1');
 function sbSave(fn, args, gasFn, gasArgs) {
-  return sbWait().then(() => sbRead(fn, args)).then(x => { if (!x.j.ok) throw 0; return x.j.result; }).catch(() => api('pull').catch(() => {}).then(() => api(gasFn, ...gasArgs)));   // copy any half-done Supabase save into the sheet first
+  return sbWait().then(() => sbRead(fn, args)).then(x => { if (!x.j.ok) throw (x.j.error === 'GAS' ? 1 : 0); return x.j.result; })
+    .catch(e => e === 1 ? api(gasFn, ...gasArgs) : api('pull').catch(() => {}).then(() => api(gasFn, ...gasArgs)));   // copy any half-done Supabase save into the sheet first
 }
 const SB_PEND = new Set();
 const sbWait = () => SB_PEND.size ? Promise.race([Promise.allSettled([...SB_PEND]), new Promise(r => setTimeout(r, 1500))]) : Promise.resolve();

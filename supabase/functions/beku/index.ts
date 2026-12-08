@@ -367,6 +367,8 @@ async function scanSave(tok: unknown, kind: unknown, idIn: unknown, cids: unknow
   const u = await user(tok); if (kind !== "transfer") throw new Error("Unknown scan.");
   if (!Array.isArray(cids) || !cids.length) throw new Error("Nothing to save.");
   const id = String(idIn), out: Row[] = [];
+  const t0 = ((await sql`select status from transfers where id = ${id}`) as unknown as Row[])[0];
+  if (t0 && t0.status !== "loading") throw new Error("GAS");   // receiving still saves through Apps Script for now (the page falls back on this)
   for (const c0 of cids.slice(0, 40)) {
     const cid = clean(c0, 40).toUpperCase();
     try { const r = await transferScanOne(u, id, cid); out.push({ id: String(c0), ok: true, msg: r.msg, name: r.name, verdict: "", expired: false, bb: "" }); }
