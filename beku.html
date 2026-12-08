@@ -2523,7 +2523,7 @@ async function flush() {
     const all = await qAll(); showPend(all.length);
     for (const x of all) {
       try { await api('photo', S.tok, x.cid, x.slot, x.data, x.nonce, x.at); await qDel(x.nonce);
-        const cc = CC[x.cid]; if (cc && cc.staff) { cc.staff['p' + x.slot] = true; if (cc.staff.p1 && cc.staff.p2) cc.staff.status = 'packed'; if (location.hash === '#carton/' + encodeURIComponent(x.cid)) cartonView(x.cid, true); } }
+        const cc = CC[x.cid]; if (cc && cc.staff) { cc.staff['p' + x.slot] = true; if (cc.staff.p1) cc.staff.status = 'packed'; if (location.hash === '#carton/' + encodeURIComponent(x.cid)) cartonView(x.cid, true); } }
       catch (e) { if (e.server) { await qDel(x.nonce); toast(x.cid + ': ' + e.message, 5000); } else break; }
       showPend((await qAll()).length);
     }
@@ -2968,10 +2968,10 @@ function renderBatch(b) {
   app.innerHTML = hdr(esc(title(b.name).toLowerCase()), '#') + '<div class="wrap">' +
     '<div class="spec" style="color:var(--muted)">' + esc(b.batch) + ' · ' + esc(b.ctype) + ' ' + (b.pcs || '') + ' pcs · made ' + b.madeDmy + '</div>' +
     (b.status === 'cancelled' ? '<div class="alert r"><b>Cancelled</b> by ' + esc(title(b.closedBy)) + ' · ' + esc(String(b.closedAt).slice(0, 16)) + '. All stickers are void.</div>' : b.status !== 'open' ? '<div class="alert g">Packing done by ' + esc(title(b.closedBy)) + ' · ' + esc(String(b.closedAt).slice(0, 16)) + '</div>' : '') +
-    '<div><div class="row"><span class="disp" style="font-size:32px">' + done + '<span style="font-size:18px;color:var(--muted)"> / ' + live.length + '</span></span><span class="sub" style="font-size:14px">cartons with both photos</span></div><div class="bar" style="margin-top:8px"><i style="width:' + Math.round(100 * done / Math.max(1, live.length)) + '%"></i></div></div>' +
+    '<div><div class="row"><span class="disp" style="font-size:32px">' + done + '<span style="font-size:18px;color:var(--muted)"> / ' + live.length + '</span></span><span class="sub" style="font-size:14px">cartons packed</span></div><div class="bar" style="margin-top:8px"><i style="width:' + Math.round(100 * done / Math.max(1, live.length)) + '%"></i></div></div>' +
     '<div class="grid" style="grid-template-columns:repeat(' + cols + ',1fr)">' + b.list.map(c => '<a class="cell ' + (['packed', 'picked', 'sent', 'transit'].indexOf(c.status) >= 0 ? 'ok' : c.status === 'photo' ? 'half' : c.status === 'void' ? 'void' : '') + '" href="#carton/' + encodeURIComponent(c.carton) + '">' + (['packed', 'picked', 'sent', 'transit'].indexOf(c.status) >= 0 ? ic('check', null, 14) : '') + String(c.n).padStart(2, '0') + '</a>').join('') + '</div>' +
-    '<div class="sub" style="font-size:13px">Green = both photos in · blue = 1 photo · grey = not yet · dashed = void. Tap a number to open that carton.</div>' +
-    (b.status === 'open' ? '<div class="card txt" style="font-size:14px"><b>1</b> Stick the label on the side of the empty carton. <b>2</b> Pack ' + (b.pcs || '') + ' pcs. <b>3</b> Scan the QR. <b>4</b> Two photos: cakes from the top, then the label side.</div>' +
+    '<div class="sub" style="font-size:13px">Green = packed (photo in) · grey = not yet · dashed = void. Tap a number to open that carton.</div>' +
+    (b.status === 'open' ? '<div class="card txt" style="font-size:14px"><b>1</b> Stick the label on the side of the empty carton. <b>2</b> Pack ' + (b.pcs || '') + ' pcs. <b>3</b> Scan the QR. <b>4</b> One photo from the top: cakes in, lid open. The app writes the carton number on it.</div>' +
       '<a class="btn" href="#scan">' + ic('scan', '#FFFDFA') + 'Scan a carton</a><a class="btn s" href="#print/' + encodeURIComponent(b.batch) + '">Reprint stickers</a><a class="btn s" href="#close/' + encodeURIComponent(b.batch) + '">' + ic('check') + 'Done packing</a>' +
       (done === 0 && !b.list.some(c => c.status === 'photo') ? '<button class="btn s" id="cb" style="min-height:44px;font-size:14px;color:var(--bubblegum-d)">Cancel this batch (wrong product / date)</button>' : '') : '') + '</div>';
   const cb = $('#cb'); if (cb) cb.onclick = async () => {
@@ -3152,7 +3152,7 @@ async function pickInto(del, id, say) {
 }
 
 /* ---------------- carton (staff) ---------------- */
-async function compress(file) {
+async function compress(file, mark) {
   /* createImageBitmap is missing on older iPhones: fall back to an <img>. */
   let src, W, H;
   try { src = await createImageBitmap(file, { imageOrientation: 'from-image' }); W = src.width; H = src.height; }
@@ -3161,7 +3161,10 @@ async function compress(file) {
     W = src.naturalWidth; H = src.naturalHeight;
   }
   const k = Math.min(1, 1280 / Math.max(W, H)), cv = document.createElement('canvas'); cv.width = Math.round(W * k); cv.height = Math.round(H * k);
-  cv.getContext('2d').drawImage(src, 0, 0, cv.width, cv.height); return cv.toDataURL('image/jpeg', 0.72);
+  const x = cv.getContext('2d'); x.drawImage(src, 0, 0, cv.width, cv.height);
+  /* 8 Dec (Alfred): one photo per carton, so the carton number is written on the photo (bottom left, white on a dark band) */
+  if (mark) { const fs = Math.max(22, Math.round(cv.width / 18)), pad = Math.round(fs / 2); x.font = '700 ' + fs + 'px sans-serif'; const tw = x.measureText(mark).width; x.fillStyle = 'rgba(0,0,0,.62)'; x.fillRect(0, cv.height - fs - pad * 2, tw + pad * 2, fs + pad * 2); x.fillStyle = '#fff'; x.textBaseline = 'middle'; x.fillText(mark, pad, cv.height - pad - fs / 2); }
+  return cv.toDataURL('image/jpeg', 0.72);
 }
 const CC = {};
 const PV = {};
@@ -3185,8 +3188,8 @@ async function cartonView(id, local) {
     '<div class="card" style="background:' + fc(c.fam, 0) + ';color:' + fc(c.fam, 1) + '"><div class="disp" style="font-size:22px;font-weight:600">' + esc(title(c.name)) + '</div><div style="font-size:14px">Carton ' + c.n + ' of ' + c.of + ' · ' + esc(c.pack) + ' · best before ' + c.bestBefore + '</div></div>' +
     (c.void ? '<div class="alert r"><b>Void.</b> This carton number was cancelled. Do not use this sticker.</div>' : '') +
     (closed ? '<div class="alert y">Packing for this batch is done. Photos can no longer be changed.</div>' : '') +
-    '<div class="slots">' + slot(1, 'Cakes, from the top', 'Lid open, all cakes in the photo') + slot(2, 'Label side', 'Sticker readable, carton side') + '</div>' +
-    (closed || c.void ? '' : '<div class="sub" style="font-size:13px;display:flex;gap:8px;align-items:center;flex-wrap:wrap">Camera not opening? <label class="btn s" style="width:auto;min-height:40px;font-size:13px;position:relative;overflow:hidden">Photo 1 from gallery<input type="file" accept="image/*" data-slot="1" style="position:absolute;top:0;left:0;width:100%;height:100%;opacity:0"></label><label class="btn s" style="width:auto;min-height:40px;font-size:13px;position:relative;overflow:hidden">Photo 2 from gallery<input type="file" accept="image/*" data-slot="2" style="position:absolute;top:0;left:0;width:100%;height:100%;opacity:0"></label></div>') +
+    '<div class="slots" style="grid-template-columns:1fr">' + slot(1, 'Cakes, from the top', 'Lid open, all cakes in the photo. The carton number is written on it for you.') + '</div>' +
+    (closed || c.void ? '' : '<div class="sub" style="font-size:13px;display:flex;gap:8px;align-items:center;flex-wrap:wrap">Camera not opening? <label class="btn s" style="width:auto;min-height:40px;font-size:13px;position:relative;overflow:hidden">Photo from gallery<input type="file" accept="image/*" data-slot="1" style="position:absolute;top:0;left:0;width:100%;height:100%;opacity:0"></label></div>') +
     (s.status === 'picked' || s.status === 'sent' ? '<div class="alert g">' + (s.status === 'sent' ? 'Sent' : 'Picked for delivery') + ' · <a href="#send/' + encodeURIComponent(s.delivery) + '">' + esc(s.delivery) + '</a> · ' + esc(s.location) + '</div>' : '') +
     (s.repack && s.repack.opts.length ? '<div class="card" style="display:flex;flex-direction:column;gap:8px"><b style="font-size:15px">Repack into another spec</b><div class="sub" style="font-size:13px">Takes packed cartons of ' + esc(s.repack.ctype) + ' (' + s.repack.pcs + ' pcs each) out of stock and makes a new batch with the same dates. The old stickers are voided.</div>' +
       '<select id="rpS" class="in">' + s.repack.opts.map((o, i) => '<option value="' + i + '">' + esc(title(o.name)) + ' · ' + esc(o.ctype) + ' (' + o.pcs + ' pcs a carton)</option>').join('') + '</select>' +
@@ -3211,7 +3214,7 @@ async function cartonView(id, local) {
   app.querySelectorAll('input[data-slot]').forEach(inp => inp.onchange = async () => {
     const f = inp.files[0]; if (!f) return; const k = +inp.dataset.slot;
     try {
-      const data = await compress(f), nonce = id + '_' + k + '_' + Date.now();
+      const data = await compress(f, k === 1 ? c.carton : ''), nonce = id + '_' + k + '_' + Date.now();
       await qPut({ nonce: nonce, cid: id, slot: k, data: data, at: new Date().toLocaleString('sv-SE', { timeZone: TZ }) });
       toast('Photo ' + k + ' saved'); cartonView(id, true); flush();
     } catch (e) { toast('Could not read the photo: ' + e.message, 4000); }
@@ -3225,10 +3228,10 @@ async function closeView(id) {
   const b = await api('batchGet', S.tok, id), live = b.list.filter(c => c.status !== 'void'), done = live.filter(c => ['packed', 'picked', 'sent', 'transit'].indexOf(c.status) >= 0), miss = live.filter(c => ['packed', 'picked', 'sent', 'transit'].indexOf(c.status) < 0), vd = b.list.filter(c => c.status === 'void');
   const pend = (await qAll()).length;
   app.innerHTML = hdr('done packing', '#batch/' + encodeURIComponent(id)) + '<div class="wrap"><div class="spec" style="color:var(--muted)">' + esc(b.batch) + ' · ' + esc(title(b.name)) + '</div>' +
-    '<div class="line tbl" style="padding:0"><div><span>Packed with both photos</span><b>' + done.length + ' ' + esc(b.ctype) + '</b></div><div><span>Not packed yet</span><b>' + (miss.length ? 'Carton' + (miss.length > 1 ? 's ' : ' ') + miss.map(c => c.n).join(', ') : 'None ✓') + '</b></div><div><span>Void stickers</span><b>' + (vd.length ? 'Carton' + (vd.length > 1 ? 's ' : ' ') + vd.map(c => c.n).join(', ') : 'None') + '</b></div><div><span>Made · best before</span><b>' + b.madeDmy + ' · ' + b.bbDmy + '</b></div></div>' +
+    '<div class="line tbl" style="padding:0"><div><span>Packed (photo in)</span><b>' + done.length + ' ' + esc(b.ctype) + '</b></div><div><span>Not packed yet</span><b>' + (miss.length ? 'Carton' + (miss.length > 1 ? 's ' : ' ') + miss.map(c => c.n).join(', ') : 'None ✓') + '</b></div><div><span>Void stickers</span><b>' + (vd.length ? 'Carton' + (vd.length > 1 ? 's ' : ' ') + vd.map(c => c.n).join(', ') : 'None') + '</b></div><div><span>Made · best before</span><b>' + b.madeDmy + ' · ' + b.bbDmy + '</b></div></div>' +
     (pend ? '<div class="alert y">' + pend + ' photo(s) still waiting to upload. Get signal first, then close.</div>' : '') +
-    (miss.length ? '<div class="alert r">' + (miss.length > 1 ? 'Cartons ' + miss.map(c => c.n).join(', ') + ' have' : 'Carton ' + miss[0].n + ' has') + ' no full photos. If they were not packed, closing marks them <b>void</b>: throw those stickers away.</div>' : '') +
-    '<button class="btn" id="cl"' + (pend || !done.length ? ' disabled' : '') + '>' + ic('check', '#FFFDFA') + (miss.length ? 'Void ' + miss.length + ' unused sticker' + (miss.length > 1 ? 's' : '') + ' &amp; done packing' : 'Done packing') + '</button>' + (!done.length ? '<div class="sub" style="font-size:13px">No carton has both photos yet. Nothing packed? Go back and use <b>Cancel this batch</b>.</div>' : '') + '<div id="rep"></div></div>';
+    (miss.length ? '<div class="alert r">' + (miss.length > 1 ? 'Cartons ' + miss.map(c => c.n).join(', ') + ' have' : 'Carton ' + miss[0].n + ' has') + ' no photo. If they were not packed, closing marks them <b>void</b>: throw those stickers away.</div>' : '') +
+    '<button class="btn" id="cl"' + (pend || !done.length ? ' disabled' : '') + '>' + ic('check', '#FFFDFA') + (miss.length ? 'Void ' + miss.length + ' unused sticker' + (miss.length > 1 ? 's' : '') + ' &amp; done packing' : 'Done packing') + '</button>' + (!done.length ? '<div class="sub" style="font-size:13px">No carton has a photo yet. Nothing packed? Go back and use <b>Cancel this batch</b>.</div>' : '') + '<div id="rep"></div></div>';
   $('#cl').onclick = async () => {
     if (miss.length && !confirm('Void cartons ' + miss.map(c => c.n).join(', ') + ' and close the batch?')) return;
     $('#cl').disabled = true;
