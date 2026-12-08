@@ -2508,10 +2508,10 @@ async function route(force) {
     if (v === 'scan') return scanView(a ? decodeURIComponent(a) : '');
     if (v === 'stock') return stockView();
     if (v === 'check') return checkView(decodeURIComponent(a));
-    if (v === 'send') return a ? deliveryView(decodeURIComponent(a)) : deliveriesView();
+    if (v === 'send') return a ? deliveryView(decodeURIComponent(a)) : ordersHub();
     if (v === 'history') return historyView();
     if (v === 'make') return makeView();
-    if (v === 'orders') return ordersView();
+    if (v === 'orders') return ordersHub();
     if (v === 'move') return a ? moveView(decodeURIComponent(a)) : movesView();
     if (v === 'wh') return whView();
     if (v === 'report') return reportView(a ? decodeURIComponent(a) : '');
@@ -3110,6 +3110,8 @@ async function cartonView(id, local) {
       '<select id="rpS" class="in">' + s.repack.opts.map((o, i) => '<option value="' + i + '">' + esc(title(o.name)) + ' · ' + esc(o.ctype) + ' (' + o.pcs + ' pcs a carton)</option>').join('') + '</select>' +
       '<label class="sub" style="font-size:13px">How many cartons to repack (1 to ' + s.repack.avail.length + ' available here)</label><input id="rpN" class="in" type="number" min="1" max="' + s.repack.avail.length + '" value="1" inputmode="numeric"><button type="button" class="btn s" id="rpAll" style="min-height:40px;font-size:14px">Repack the whole batch (' + s.repack.avail.length + ' cartons)</button><div class="sub" id="rpT" style="font-size:13px"></div>' +
       '<button class="btn s" id="rpGo">Repack</button></div>' : '') +
+    (s.unpack ? '<details class="card"><summary style="cursor:pointer;font-size:14px"><b>Unpack this carton</b> <span class="sub">(sold loose, replacement, damaged)</span></summary><div style="display:flex;flex-direction:column;gap:8px;margin-top:8px"><div class="sub" style="font-size:13px">The carton leaves stock and the reason is saved. Managers only.</div>' +
+      '<select id="upR" class="in"><option>sold loose</option><option>replacement</option><option>damaged</option><option>sample</option><option>other</option></select><input id="upF" class="in" placeholder="Invoice / DO no. or note (optional)"><button class="btn s" id="upGo" style="color:var(--bubblegum-d)">Unpack · take out of stock</button></div></details>' : '') +
     (s.at ? '<div class="sub" style="font-size:13px">Last photo by ' + esc(title(s.by)) + ' · ' + esc(String(s.at).slice(0, 16)) + '</div>' : '') +
     '<a class="btn" href="#scan">' + ic('scan', '#FFFDFA') + 'Scan next carton</a><a class="btn s" href="#batch/' + encodeURIComponent(c.batch) + '">Back to the batch</a>' +
     (!closed && !c.void && s.status !== 'packed' ? '<button class="btn s" id="vd" style="min-height:44px;font-size:14px;color:var(--bubblegum-d)">Void this sticker (damaged / not used)</button>' : '') +
@@ -3117,6 +3119,7 @@ async function cartonView(id, local) {
   const vd = $('#vd'); if (vd) vd.onclick = async () => { if (!confirm('Void carton ' + c.n + '? Throw this sticker away. To replace it, reprint carton ' + c.n + ' from the print page.')) return; vd.disabled = true; try { await api('voidCartons', S.tok, c.batch, [id]); toast('Carton ' + c.n + ' voided'); cartonView(id); } catch (e) { fail(e); vd.disabled = false; } };
   const rpGo = $('#rpGo'); if (rpGo) { const R = s.repack, sel = $('#rpS'), nn = $('#rpN'), tt = $('#rpT'), upd = () => { const o = R.opts[+sel.value], n = Math.floor(+nn.value) || 0, tot = n * R.pcs; tt.textContent = tot && tot % o.pcs === 0 ? n + ' x ' + R.ctype + ' = ' + tot + ' pcs → ' + (tot / o.pcs) + ' cartons of ' + o.pcs : (tot ? tot + ' pcs do not fill whole cartons of ' + o.pcs + '. Try another number.' : ''); }; sel.onchange = nn.oninput = upd; const ra = $('#rpAll'); if (ra) ra.onclick = () => { nn.value = R.avail.length; upd(); toast('All ' + R.avail.length + ' cartons selected. Pick the spec, then confirm.', 3000); }; upd();
     rpGo.onclick = async () => { const o = R.opts[+sel.value], n = Math.floor(+nn.value) || 0; if (!(n >= 1) || (n * R.pcs) % o.pcs) return toast('Pick a number of cartons that fills whole cartons'); if (!confirm('Repack ' + n + ' carton(s) of ' + R.ctype + ' into ' + (n * R.pcs / o.pcs) + ' x ' + o.ctype + ' (' + title(o.name) + ')?\n\nThe old carton(s) leave stock. You then print the new stickers and pack.')) return; rpGo.disabled = true; try { const r = await api('repackCarton', S.tok, id, n, o.sku, o.ctype); toast('New batch ' + r.batch); location.hash = '#batch/' + encodeURIComponent(r.batch); } catch (e) { fail(e); rpGo.disabled = false; } }; }
+  const upGo = $('#upGo'); if (upGo) upGo.onclick = async () => { const r = $('#upR').value, f = $('#upF').value.trim(); if (!confirm('Unpack ' + id + ' (' + r + ')? It leaves stock.')) return; upGo.disabled = true; try { await api('cartonUnpack', S.tok, id, r, f); toast('Unpacked · out of stock'); delete CC[id]; cartonView(id); } catch (e) { fail(e); upGo.disabled = false; } };
   const uv = $('#uv'); if (uv) uv.onclick = async () => { uv.disabled = true; try { await api('reopenCarton', S.tok, id); toast('Void undone'); cartonView(id); } catch (e) { fail(e); uv.disabled = false; } };
   app.querySelectorAll('img.pv').forEach(im => {
     const k = +im.dataset.k, key = id + '_' + k;
@@ -3252,7 +3255,7 @@ async function movesView() {
   const r = await api('transfers', S.tok);
   const locs = Array.from(new Set(['HQ Freezer', 'PowerPro Warehouse'].concat(r.locations)));
   const item = t => '<a class="card" href="#move/' + encodeURIComponent(t.id) + '" style="display:flex;flex-direction:column;gap:4px;text-decoration:none;color:inherit' + (t.status !== 'received' ? ';box-shadow:inset 4px 0 0 var(--lemon-d)' : t.missing.length ? ';box-shadow:inset 4px 0 0 var(--bubblegum-d)' : '') + '"><div class="row"><b style="font-size:15px">' + esc(t.from) + ' → ' + esc(t.to) + '</b><span class="spec" style="color:var(--muted)">' + esc(t.id) + '</span></div>' +
-    '<div class="sub" style="font-size:13px">' + ({ loading: 'LOADING · ' + t.count + ' scanned', sent: 'ON THE WAY · ' + t.received + '/' + (t.count) + ' received', received: 'RECEIVED ' + t.received + ' ctn' + (t.missing.length ? ' · <b style="color:var(--bubblegum-d)">' + t.missing.length + ' missing</b>' : '') })[t.status] + ' · ' + esc((t.sentAt || t.createdAt).slice(0, 16)) + '</div></a>';
+    '<div class="sub" style="font-size:13px">' + ({ loading: 'LOADING · ' + t.count + ' scanned', sent: 'ON THE WAY · ' + t.received + '/' + (t.count) + ' received', received: 'RECEIVED ' + t.received + ' ctn' + (t.unpacked && t.unpacked.length ? ' · ' + t.unpacked.length + ' unpacked (' + (t.received + t.unpacked.length) + ' sent)' : '') + (t.missing.length ? ' · <b style="color:var(--bubblegum-d)">' + t.missing.length + ' missing</b>' : '') })[t.status] + ' · ' + esc((t.sentAt || t.createdAt).slice(0, 16)) + '</div></a>';
   app.innerHTML = hdr('move stock', '#stock') + '<div class="wrap">' +
     '<form class="line" id="tf" style="display:flex;flex-direction:column;gap:10px"><div class="eb">New transfer</div>' +
       '<button class="btn" type="button" id="tpp">' + ic('truck', '#FFFDFA') + 'HQ → PowerPro Warehouse</button><div class="sub" style="font-size:12px">One tap starts a transfer to the warehouse. For other places, fill in below.</div>' +
@@ -3322,13 +3325,16 @@ async function moveView(id) {
     '<div class="spec" style="color:var(--muted)">' + esc(t.id) + ' · ' + esc(st) + '</div>' +
     '<div class="row"><div><div class="disp" style="font-size:36px">' + (t.status === 'loading' ? t.count : t.received) + (t.status === 'loading' ? '' : '<span style="font-size:20px;color:var(--muted)"> / ' + (t.status === 'received' ? t.received + t.missing.length : t.count) + '</span>') + '</div><div class="sub" style="font-size:13px">' + (t.status === 'loading' ? 'cartons loaded' : 'cartons received') + '</div></div></div>' +
     (t.lines.length ? '<div class="line tbl" style="padding:0">' + t.lines.map(l => '<div><span>' + esc(title(l.name)) + ' <span class="sub">' + esc(l.ctype) + '</span></span><b>' + (t.status === 'loading' ? l.n : l.recv + ' / ' + l.n) + '</b></div>').join('') + '</div>' : '<div class="card" style="color:var(--muted)">No cartons yet.</div>') +
+    (t.unpacked && t.unpacked.length ? '<div class="eb">Unpacked, not kept as cartons (' + t.unpacked.length + ')</div><div class="line tbl" style="padding:0">' + t.unpacked.map(u => '<div><span>' + esc(title(u.name || u.carton)) + ' <span class="sub">' + esc(u.carton) + '</span></span><b style="color:var(--muted)">void</b></div>').join('') + '</div>' + (t.unpacked[0].why ? '<div class="sub" style="font-size:12px">' + esc(t.unpacked[0].why) + '</div>' : '') : '') +
     (t.missing && t.missing.length ? '<div class="alert r"><b>Missing (' + t.missing.length + '):</b> ' + t.missing.map(esc).join(', ') + '<br>These cartons are still marked in transit. Found one? Scan it in below.</div><a class="btn" href="#scan/' + encodeURIComponent(t.id) + '">' + ic('scan', '#FFFDFA') + 'Scan a missing carton in</a>' : '') +
     xferTools(t) +
     (t.status === 'loading' ? '<a class="btn" href="#scan/' + encodeURIComponent(t.id) + '">' + ic('scan', '#FFFDFA') + 'Scan cartons to load</a>' +
       (t.lines.length ? '<details class="card"><summary style="cursor:pointer;font-size:14px">Loaded cartons (tap to remove one)</summary>' + t.lines.map(l => l.cartons.map(c => '<div class="row" style="font-size:13px;margin-top:6px"><span>' + esc(c.carton) + '</span><button class="ib" style="width:32px;height:32px" data-un="' + esc(c.carton) + '">' + ic('minus') + '</button></div>').join('')).join('') + '</details>' : '') +
       '<button class="btn w" id="tsd"' + (t.count ? '' : ' disabled') + '>' + ic('truck', '#fff') + 'Loaded · send ' + t.count + ' carton(s)</button><button class="btn s" id="tcx" style="color:#b3261e">Cancel this transfer</button>' : '') +
+    (t.status === 'sent' && t.lines.some(l => l.cartons.some(c => c.status === 'transit' && !c.here)) ? '<details class="card"><summary style="cursor:pointer;font-size:14px">Opened a carton instead of shelving it? Mark it unpacked</summary>' + t.lines.map(l => l.cartons.filter(c => c.status === 'transit' && !c.here).map(c => '<div class="row" style="font-size:13px;margin-top:6px"><span>' + esc(title(l.name)) + ' <span class="sub">' + esc(c.carton) + '</span></span><button class="btn s" style="width:auto;min-height:34px;font-size:12px" data-up="' + esc(c.carton) + '">Unpacked</button></div>').join('')).join('') + '</details>' : '') +
     (t.status === 'sent' ? '<a class="btn" href="#scan/' + encodeURIComponent(t.id) + '">' + ic('scan', '#FFFDFA') + 'Receive: scan cartons in</a><label class="lb">Note (optional)<input type="text" id="tnote" placeholder="e.g. 1 box wet"></label><button class="btn w" id="tcl">' + ic('check', '#fff') + 'Finish receiving</button>' : '') +
     (t.status === 'received' && t.pdf ? '<a class="btn s" target="_blank" rel="noopener" href="' + esc(t.pdf) + '">Transfer PDF (stock + carton IDs)</a>' : '') + (t.status === 'received' ? '<div class="sub" style="font-size:13px">Sent ' + esc(t.sentAt.slice(0, 16)) + ' by ' + esc(title(t.sentBy)) + ' · received ' + esc(t.receivedAt.slice(0, 16)) + ' by ' + esc(title(t.receivedBy)) + (t.note ? '<br>Note: ' + esc(t.note) : '') + '</div>' : '') + '</div>';
+  app.querySelectorAll('[data-up]').forEach(b => b.onclick = async () => { const r = prompt('Unpack ' + b.dataset.up + '\nReason (sold loose / replacement / damaged / sample / other), add an invoice or DO no. if any:', 'sold loose'); if (r == null) return; b.disabled = true; try { await api('cartonUnpack', S.tok, b.dataset.up, r.trim() || 'other', ''); toast('Unpacked · out of stock'); moveView(id); } catch (e) { fail(e); b.disabled = false; } });
   app.querySelectorAll('[data-un]').forEach(b => b.onclick = async () => { try { await api('transferUnscan', S.tok, id, b.dataset.un); moveView(id); } catch (e) { fail(e); } });
   const sd = $('#tsd'); if (sd) sd.onclick = async () => { if (!confirm('Send ' + t.count + ' carton(s) to ' + pp(t.to) + '?')) return; sd.disabled = true; try { await api('transferSend', S.tok, id); toast('Transfer sent'); moveView(id); } catch (e) { fail(e); sd.disabled = false; } };
   const cl = $('#tcl'); if (cl) cl.onclick = async () => { const left = t.count - t.received; if (left) { const w = prompt(left + ' carton(s) are NOT scanned in yet.\n\nTo finish anyway and report them missing, type MISSING. Otherwise tap Cancel and keep scanning.\n(A missing carton can still be scanned in later.)'); if (String(w || '').trim().toUpperCase() !== 'MISSING') return; } else if (!confirm('Finish receiving?')) return; cl.disabled = true; try { await api('transferClose', S.tok, id, $('#tnote').value); toast('Transfer received'); moveView(id); } catch (e) { fail(e); cl.disabled = false; } };
@@ -3438,6 +3444,91 @@ async function ordersView() {
   });
 }
 
+/* ---------------- orders (clean-up part 1, 8 Dec): one page for every order. Late · Today · Coming up · At PowerPro · Drafts. Each order shows one status line; tap opens it. ---------------- */
+async function ordersHub() {
+  app.innerHTML = hdr('orders', '#') + '<div class="wrap"><div class="card">Loading…</div></div>';
+  const [ords, drafts, r] = await Promise.all([api('ordersToPack', S.tok).catch(() => []), api('ordersNew', S.tok).catch(() => []), api('deliveries', S.tok).catch(() => ({ list: [], customers: [] }))]);
+  const today = todayIso(), tmr = (() => { const d = new Date(today + 'T00:00:00Z'); d.setUTCDate(d.getUTCDate() + 1); return d.toISOString().slice(0, 10); })();
+  const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+  const dd = iso => iso ? iso.slice(8, 10) + '/' + iso.slice(5, 7) : '';
+  const isDraft = {}; drafts.forEach(o => { if (o.draft) isDraft[o.invoice] = o; });
+  const live = ords.filter(o => !isDraft[o.invoice]);
+  /* open deliveries the order list no longer shows (older than 3 days, or made without an order) */
+  const known = {}; live.forEach(o => { if (o.delivery) known[o.delivery] = 1; });
+  const stray = r.list.filter(d => d.status === 'open' && !known[d.id] && !Object.keys(isDraft).some(k => k === d.invoice || k === d.ref));
+  const pill = (t, c) => '<div style="font-size:13px;font-weight:700;color:var(--' + c + ')">' + t + '</div>';
+  const stat = o => {
+    if (o.why) return pill(esc(o.why), 'lemon-d');
+    const s = o.ship;
+    if (o.status === 'new') return pill('New · opening it now', 'muted');
+    if (s && s.released) return pill('At PowerPro since ' + esc(dd(s.at.slice(0, 10)) + ' ' + s.at.slice(11, 16)) + ' · waiting for delivery', 'pistachio-d');
+    if (s && s.src === 'wh') return pill(s.whReady ? 'PowerPro has it all · goes to PowerPro automatically' : 'Ships from PowerPro', 'pistachio-d');
+    if (s && s.src === 'hq') return pill(o.packed ? 'Packed · take the dispatch photo and send' : 'Ships from HQ · ' + o.got + '/' + o.need + ' scanned', 'ink');
+    if (s && s.src === 'make') return pill('Not enough stock · on the To make list', 'bubblegum-d');
+    return pill(o.got + '/' + o.need + ' scanned', 'ink');
+  };
+  const payTag = p => p === 'paid' ? ' · <b style="color:var(--pistachio-d)">PAID</b>' : p === 'unpaid' ? ' · <b style="color:var(--bubblegum-d)">UNPAID</b>' : '';
+  const web = o => o.isWeb ? '<span style="background:var(--lilac-l);color:var(--lilac-d);border-radius:999px;padding:1px 8px;margin-right:6px;font-weight:700">WEBSITE</span>' : '';
+  const red = iso => iso && iso <= today;
+  const card = o => '<button class="card" data-inv="' + esc(o.invoice) + '" data-did="' + esc(o.delivery || '') + '" style="text-align:left;border:0;width:100%;display:flex;flex-direction:column;gap:4px;font:inherit;color:inherit;cursor:pointer' + (red(o.deliveryDate) ? ';box-shadow:inset 4px 0 0 #E5484D' : '') + '">' +
+    '<div class="row"><b style="font-size:15px">' + esc(o.customer) + '</b><span class="spec" style="color:var(--muted)">' + web(o) + esc(o.invoice) + '</span></div>' +
+    '<div style="font-size:13px">' + o.items.map(i => i.sample ? '<b>Sample box</b>' : esc(title(i.name)) + ' × ' + i.n).join(' · ') + '</div>' +
+    '<div class="sub" style="font-size:12.5px">' + (o.ddDmy ? 'Deliver ' + esc(o.ddDmy) : 'No delivery date') + payTag(o.pay) + '</div>' + stat(o) + '</button>';
+  const strayCard = d => '<a class="card" href="#send/' + encodeURIComponent(d.id) + '" style="text-decoration:none;display:flex;flex-direction:column;gap:4px' + (red(d.deliveryDate) ? ';box-shadow:inset 4px 0 0 #E5484D' : '') + '"><div class="row"><b style="font-size:15px">' + esc(d.customer) + '</b><span class="spec" style="color:var(--muted)">' + esc(d.invoice || d.ref || d.id) + '</span></div>' +
+    '<div class="sub" style="font-size:12.5px">' + (d.ddDmy ? 'Deliver ' + esc(d.ddDmy) : 'No delivery date') + ' · ' + d.count + ' carton(s) scanned</div>' + pill(red(d.deliveryDate) ? 'Past its date and still open · open it to send or close' : 'Open', red(d.deliveryDate) ? 'bubblegum-d' : 'muted') + '</a>';
+  const draftCard = o => '<div class="card" style="display:flex;flex-direction:column;gap:6px;opacity:.8"><div class="row"><b style="font-size:15px">' + esc(o.customer) + '</b><span class="spec" style="color:var(--muted)">' + web(o) + esc(o.invoice) + '</span></div>' +
+    '<div style="font-size:13px">' + o.lines.map(l => esc(title(l.name)) + ' × ' + l.n).join(' · ') + '</div>' +
+    '<div class="sub" style="font-size:12.5px">' + (o.ddDmy ? 'Deliver ' + esc(o.ddDmy) : 'No delivery date') + (o.toMake ? ' · ' + o.toMake + ' ctn to make' : ' · all in stock') + '</div>' +
+    pill(o.readyAt ? 'Asked Bukku to mark Ready ' + esc(dd(o.readyAt.slice(0, 10)) + ' ' + o.readyAt.slice(11, 16)) : 'Draft in Bukku · nothing reserved until it is Ready', 'muted') +
+    (o.mgr ? '<button class="btn s" data-rdy="' + esc(o.invoice) + '" style="min-height:40px;font-size:14px">' + (o.readyAt ? 'Ask again' : 'Mark Ready in Bukku') + '</button>' : '') + '</div>';
+  const sec = (label, n, color, html) => n ? '<div class="dhd" style="color:' + color + '"><span>' + label + '</span><span>' + n + '</span></div>' + html : '';
+  const atPP = live.filter(o => o.ship && o.ship.released), rest = live.filter(o => !(o.ship && o.ship.released));
+  const late = rest.filter(o => o.deliveryDate && o.deliveryDate < today), lateStray = stray.filter(d => d.deliveryDate && d.deliveryDate < today), now = rest.filter(o => o.deliveryDate === today);
+  const later = rest.filter(o => !o.deliveryDate || o.deliveryDate > today), otherStray = stray.filter(d => !(d.deliveryDate && d.deliveryDate < today));
+  const lab = o => !o.deliveryDate ? 'No delivery date' : o.deliveryDate === tmr ? 'Tomorrow · ' + dd(o.deliveryDate) : DAYS[new Date(o.deliveryDate + 'T00:00:00Z').getUTCDay()] + ' ' + dd(o.deliveryDate);
+  const byDay = list => { const g = []; list.forEach(o => { const l = lab(o); let x = g.find(y => y.l === l); if (!x) g.push(x = { l: l, os: [] }); x.os.push(o); }); return g.map(x => sec(esc(x.l), x.os.length, 'var(--muted)', x.os.map(card).join(''))).join(''); };
+  const lateAtPP = atPP.filter(o => o.deliveryDate && o.deliveryDate < today).length;
+  const dlist = drafts.filter(o => o.draft);
+  app.innerHTML = hdr('orders', '#') + '<div class="wrap">' +
+    sec('Late', late.length + lateStray.length, '#E5484D', late.map(card).join('') + lateStray.map(strayCard).join('')) +
+    sec('Today', now.length, '#E5484D', now.map(card).join('')) +
+    (later.length ? '<div class="eb">Coming up</div>' + byDay(later) : '') +
+    sec('At PowerPro · waiting for delivery' + (lateAtPP ? ' (' + lateAtPP + ' past date)' : ''), atPP.length, 'var(--pistachio-d)', atPP.map(card).join('')) +
+    sec('Drafts in Bukku', dlist.length, 'var(--muted)', dlist.map(draftCard).join('')) +
+    (otherStray.length ? sec('Other open deliveries', otherStray.length, 'var(--muted)', otherStray.map(strayCard).join('')) : '') +
+    (!late.length && !lateStray.length && !now.length && !later.length && !atPP.length && !dlist.length ? '<div class="card" style="color:var(--muted)">No open orders.</div>' : '') +
+    '<details class="card" style="padding:10px 14px"><summary style="cursor:pointer;font-size:14px;color:var(--muted)">More: delivery without an order · history</summary><div style="display:flex;flex-direction:column;gap:10px;margin-top:10px">' +
+    '<form id="nf" style="display:flex;flex-direction:column;gap:10px"><label class="lb">Customer<input type="text" id="cu" list="cul" required autocomplete="off" placeholder="e.g. Kirin Coffee"></label><datalist id="cul">' + r.customers.map(c => '<option value="' + esc(c) + '">').join('') + '</datalist>' +
+    '<label class="lb">Bukku invoice / DO no. (optional)<input type="text" id="rf" placeholder="e.g. IV-00123"></label><button class="btn s" id="nb">' + ic('plus') + 'Start a delivery without an order</button></form>' +
+    '<a class="btn s" href="#history">' + ic('clock') + 'Sent history</a><a class="btn s" href="#make">' + ic('box') + 'To make</a></div></details></div>';
+  app.querySelectorAll('[data-inv]').forEach(bt => bt.onclick = async () => {
+    if (bt.dataset.did) { location.hash = '#send/' + encodeURIComponent(bt.dataset.did); return; }
+    bt.disabled = true; try { const d = await api('deliveryFromOrder', S.tok, bt.dataset.inv); location.hash = '#send/' + encodeURIComponent(d.id); } catch (e) { fail(e); bt.disabled = false; }
+  });
+  app.querySelectorAll('[data-rdy]').forEach(bt => bt.onclick = async () => {
+    if (!confirm('Mark ' + bt.dataset.rdy + ' Ready in Bukku? The customer gets the invoice.')) return;
+    bt.disabled = true; try { await api('orderReady', S.tok, bt.dataset.rdy); toast('Sent to Bukku (Ready)', 3500); ordersHub(); } catch (e) { fail(e); bt.disabled = false; }
+  });
+  $('#nf').onsubmit = async e => { e.preventDefault(); $('#nb').disabled = true; try { const d = await api('deliveryNew', S.tok, $('#cu').value, $('#rf').value); location.hash = '#send/' + encodeURIComponent(d.id); } catch (er) { fail(er); $('#nb').disabled = false; } };
+}
+/* order page: the main action stays on top; rarely needed tools go under one fold at the bottom */
+function foldMore() {
+  const w = app.querySelector('.wrap'); if (!w) return;
+  const pick = [];
+  ['#wundo', '#wres', '#wsplit', '#wunsplit', '#ed', '#cx'].forEach(s => { const e = $(s); if (e) pick.push(e); });
+  const wr = $('#wrule'); if (wr) pick.push(wr.closest('label'));
+  const ddp = $('#ddp'); if (ddp) pick.push(ddp.closest('label'));
+  const bk = $('#bkon') || $('#bkoff'); if (bk) pick.push(bk.closest('.card'));
+  const man = $('#dman'), rel = /Released to PowerPro/.test(w.textContent);
+  if (man && rel) man.closest('details').open = true;   // at PowerPro: Delivered is the main action, keep it in view
+  else if (man) pick.push(man.closest('details'));
+  if (!pick.length) return;
+  const f = document.createElement('details'); f.className = 'card'; f.style.cssText = 'padding:10px 14px';
+  f.innerHTML = '<summary style="cursor:pointer;font-size:14px;color:var(--muted)">More options (date, split, edit, cancel, manager tools)</summary><div class="mo" style="display:flex;flex-direction:column;gap:10px;margin-top:10px"></div>';
+  const box = f.querySelector('.mo'); pick.forEach(e => { if (e && e.parentNode) box.appendChild(e); });
+  w.appendChild(f);
+}
+
 /* ---------------- pick & send ---------------- */
 async function deliveriesView() {
   app.innerHTML = hdr('pick &amp; send', '#') + '<div class="wrap"><div class="card">Loading…</div></div>';
@@ -3514,6 +3605,7 @@ async function deliveryView(id) {
       '<button class="btn s" id="ed" style="min-height:44px;font-size:14px">Edit customer / invoice no.</button>' +
       '<button class="btn s" id="cx" style="min-height:44px;font-size:14px;color:var(--bubblegum-d)">Cancel this delivery</button>' : (d.photo ? '<div class="eb">Dispatch photo</div><img class="dpv" alt="Dispatch photo" style="width:100%;max-height:260px;object-fit:cover;border-radius:16px;background:#eee;min-height:160px"><div class="sub" style="font-size:13px">by ' + esc(title(d.photoBy)) + ' · ' + esc(d.photoAt.slice(0, 16)) + '</div>' : '') + delivHtml + '<div id="rep"></div>') +
     '</div>';
+  foldMore();
   app.querySelectorAll('[data-un]').forEach(bt => bt.onclick = async () => { if (!confirm('Take ' + bt.dataset.un + ' out of this delivery? Put it back in the freezer.')) return; try { await api('unpick', S.tok, id, bt.dataset.un); deliveryView(id); } catch (e) { fail(e); } });
   const dpv = $('.dpv'); if (dpv) { const k = 'D_' + id + '_' + d.photoAt; const show = src => { dpv.src = src; dpv.style.minHeight = ''; dpv.onclick = e => { e.preventDefault(); e.stopPropagation(); showPhoto(src, d.customer + ' · dispatch'); }; };
     if (PV[k]) show(PV[k]); else api('deliveryPhotoData', S.tok, id).then(r => { PV[k] = r.data; show(r.data); }).catch(() => {}); }
