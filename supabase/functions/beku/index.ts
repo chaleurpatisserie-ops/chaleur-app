@@ -277,7 +277,44 @@ async function checkStatus(tok: unknown, locIn: unknown) {
   return { open: open ? open.id : "", last: last ? { id: last.id, at: String(last.doneAt).slice(0, 16), by: last.doneBy } : null, due: due, dueOn: dueOn, every: "month",
     loc: loc, recent: done.slice(0, 6).map((k) => ({ id: k.id, at: String(k.doneAt).slice(0, 16), by: k.doneBy, note: k.note || "" })) };
 }
-const READS: Record<string, (...a: any[]) => Promise<unknown>> = { stock, batches, batchGet, carton, deliveries, toMake, transfers, transferGet, checkStatus };
+/* 8 Dec: instant check for a scanned carton (transfer load/receive, stock check). Same rules as Apps Script transferScan / checkScan;
+   only for showing ✓ / ✗ at once. Apps Script still saves and has the last word. */
+const tc = (s: unknown) => String(s || "").toLowerCase().replace(/(^|[\s–-])([a-z])/g, (_m, a, c) => a + c.toUpperCase());
+async function scanCheck(tok: unknown, kind: unknown, id: unknown, cidIn: unknown) {
+  await user(tok); const cid = clean(cidIn, 40).toUpperCase();
+  const c = ((await sql`select * from cartons where carton = ${cid}`) as unknown as Row[])[0];
+  const b = c ? ((await sql`select * from batches where batch = ${c.batch}`) as unknown as Row[])[0] : null;
+  if (kind === "transfer") {
+    const t = ((await sql`select * from transfers where id = ${String(id)}`) as unknown as Row[])[0]; if (!t) return { ok: false, msg: "Transfer not found." };
+    if (!c) return { ok: false, msg: "Carton not found: " + cid };
+    const name = b ? tc(b.name) : "";
+    if (t.status === "loading") {
+      if (c.delivery === t.id) return { ok: true, msg: "Already loaded", name };
+      if (c.status !== "packed") return { ok: false, msg: cid + " is " + c.status + (c.delivery ? " (" + c.delivery + ")" : "") + ". Only packed cartons can move." };
+      if (locName(c.location).toUpperCase() !== String(t.from).toUpperCase()) return { ok: false, msg: cid + " is at " + locName(c.location) + ", not at " + t.from + "." };
+      if (b && String(b.bestBefore) < todayIso()) return { ok: false, msg: cid + " is past its best-before. Do not move it, take it out." };
+      return { ok: true, msg: "Loaded", name };
+    }
+    if (t.status === "sent" || t.status === "received") {
+      if (c.delivery !== t.id) return { ok: false, msg: cid + " is not in this transfer." };
+      if (c.status !== "transit") return { ok: true, msg: "Already received", name };
+      return { ok: true, msg: t.status === "sent" ? "Received" : "Received (it was reported missing)", name };
+    }
+    return { ok: false, msg: "This transfer is " + t.status + "." };
+  }
+  if (kind === "check") {
+    const k = ((await sql`select * from checks where id = ${String(id)}`) as unknown as Row[])[0];
+    if (!k) return { ok: false, msg: "Stock check not found." };
+    if (k.status !== "open") return { ok: false, msg: "This stock check is finished." };
+    const CAT: Row[] = (await cfg("catalog")) || [];
+    const exp = String(k.expected || "").split(" ").indexOf(cid) >= 0, verdict = exp ? "found" : !c ? "unknown" : "odd";
+    const name = b ? tc((CAT.find((x) => x.sku === b.sku) || {}).name || b.name) : "";
+    const msg = verdict === "found" ? "Counted" : verdict === "unknown" ? "Not a BEKU carton in the system" : "In the system as " + (c!.status === "sent" ? "SENT" + (c!.delivery ? " (" + c!.delivery + ")" : "") : String(c!.status).toUpperCase()) + ", should not be here";
+    return { ok: verdict === "found", verdict, msg, name, expired: !!(b && String(b.bestBefore) < todayIso()), bb: b ? dmy(String(b.bestBefore)) : "" };
+  }
+  throw new Error("Unknown scan.");
+}
+const READS: Record<string, (...a: any[]) => Promise<unknown>> = { stock, batches, batchGet, carton, deliveries, toMake, transfers, transferGet, checkStatus, scanCheck };
 /* shadow mode: the page sends whether the Supabase answer matched the Apps Script one */
 async function shadow(b: Row) {
   const u = await user(b.tok);
