@@ -6,7 +6,7 @@ import postgres from "npm:postgres@3.4.5";
 
 const sql = postgres(Deno.env.get("SUPABASE_DB_URL")!, { prepare: false, max: 3 });
 const ORIGINS = ["https://chaleurpatisserie-ops.github.io"];
-const TABS: Record<string, string> = { batches: "batch", cartons: "carton", deliveries: "id", transfers: "id", checks: "id", prints: "sheet_row", log: "sheet_row", speed: "sheet_row", sessions: "h", config: "k" };
+const TABS: Record<string, string> = { batches: "batch", cartons: "carton", deliveries: "id", transfers: "id", checks: "id", checkscans: "sheet_row", prints: "sheet_row", log: "sheet_row", speed: "sheet_row", sessions: "h", config: "k" };
 
 function cors(req: Request) {
   const o = req.headers.get("origin") || "";
@@ -62,7 +62,7 @@ const isWh = (l: unknown) => /warehouse/i.test(String(l || ""));
 const isMgr = (u: { role?: string }) => /owner|manager|office|admin|director/.test(String(u.role || ""));
 function needOf(d: Row) { try { return JSON.parse(d.need || "[]").filter((i: Row) => !i.sample); } catch { return []; } }
 const NUMS: Record<string, string[]> = { batches: ["pcs", "cartons"], cartons: ["n", "of"], deliveries: ["cartons"], prints: ["count"] };
-const tabs: Record<string, string> = { Batches: "batches", Cartons: "cartons", Deliveries: "deliveries", Prints: "prints", Transfers: "transfers", Checks: "checks" };
+const tabs: Record<string, string> = { Batches: "batches", Cartons: "cartons", Deliveries: "deliveries", Prints: "prints", Transfers: "transfers", Checks: "checks", CheckScans: "checkscans" };
 async function rows(tab: string): Promise<Row[]> {
   const t = tabs[tab];
   const r = await sql.unsafe(`select * from ${t} order by sheet_row nulls last`);  // sheet order, as Apps Script reads it
@@ -149,7 +149,7 @@ async function batchGet(tok: unknown, id: unknown) {
   const [B, C, P, CAT] = await Promise.all([rows("Batches"), rows("Cartons"), rows("Prints"), cfg("catalog")]);
   const b = B.find((x) => x.batch === id); if (!b) throw new Error("Batch not found.");
   const cs = C.filter((c) => c.batch === id).sort((a, c) => a.n - c.n).map((c) => ({ carton: c.carton, n: c.n, of: c.of, status: c.status, p1: !!c.photo1, p2: !!c.photo2, by: c.photoBy, at: c.photoAt, url: cartonUrl(c.carton) }));
-  const pr = P.filter((p) => p.batch === id).map((p) => ({ at: p.at, who: p.who, kind: p.kind, count: +p.count, cartons: p.cartons })).reverse();
+  const pr = P.filter((p) => p.batch === id).map((p) => ({ at: p.at, who: p.who, kind: p.kind, count: +p.count, cartons: /^\d+$/.test(String(p.cartons)) ? +p.cartons : p.cartons })).reverse();
   return Object.assign(batchInfo(CAT, b), { list: cs, prints: pr });
 }
 async function carton(idIn: unknown, tok: unknown) {
@@ -277,6 +277,26 @@ async function checkStatus(tok: unknown, locIn: unknown) {
   return { open: open ? open.id : "", last: last ? { id: last.id, at: String(last.doneAt).slice(0, 16), by: last.doneBy } : null, due: due, dueOn: dueOn, every: "month",
     loc: loc, recent: done.slice(0, 6).map((k) => ({ id: k.id, at: String(k.doneAt).slice(0, 16), by: k.doneBy, note: k.note || "" })) };
 }
+/* 9 Dec: stock check screen, same answer as Apps Script checkGet (scans copied from sheet tab CheckScans; 'removed' = taken back) */
+async function checkGet(tok: unknown, id: unknown) {
+  const u = await user(tok);
+  const [K, C, B, CAT, S] = await Promise.all([rows("Checks"), rows("Cartons"), rows("Batches"), cfg("catalog"), sql`select "check", carton, "by", at, verdict from checkscans where "check" = ${String(id)} order by sheet_row`]);
+  const k = K.find((x) => x.id === id); if (!k) throw new Error("Stock check not found.");
+  const scans = (S as unknown as Row[]).filter((s) => s.verdict !== "removed"), bs = bmapOf(B);
+  const nm = (sku: string) => ((CAT as Row[]).find((x) => x.sku === sku) || {}).name;
+  const exp = String(k.expected || "").split(" ").filter(Boolean), seen: Row = {}, odd: Row[] = [];
+  scans.forEach((s) => { seen[s.carton] = s; });
+  const byId: Record<string, Row> = {}; C.forEach((c) => { byId[c.carton] = c; });
+  const prod: Record<string, Row> = {}, P = (sku: string) => prod[sku] || (prod[sku] = { sku: sku, name: nm(sku) || sku, exp: 0, found: 0, ids: [] });
+  const missing: Row[] = [];
+  exp.forEach((cid) => { const c = byId[cid], b = c && bs[c.batch]; const p = P(b ? b.sku : "?"); p.exp++; p.ids.push({ c: cid, f: !!seen[cid] }); if (seen[cid]) p.found++; else missing.push({ carton: cid, name: p.name, status: c ? c.status : "?", bb: b ? dmy(String(b.bestBefore)) : "" }); });
+  const today = todayIso();
+  scans.forEach((s) => { if (exp.indexOf(s.carton) < 0) { const c = byId[s.carton], b = c && bs[c.batch]; odd.push({ carton: s.carton, name: b ? nm(b.sku) || b.name : "?", status: c ? c.status : "unknown", delivery: c ? c.delivery || "" : "", by: s.by }); } });
+  const expired = scans.map((s) => byId[s.carton]).filter((c) => c && bs[c.batch] && String(bs[c.batch].bestBefore) < today).map((c) => c.carton);
+  return { id: k.id, status: k.status, startedBy: k.startedBy, startedAt: String(k.startedAt), doneBy: k.doneBy, doneAt: String(k.doneAt || ""), expected: exp.length,
+    found: exp.length - missing.length, scanned: scans.length, products: Object.keys(prod).map((x) => prod[x]).sort((a, b) => String(a.sku).localeCompare(String(b.sku))),
+    missing: missing, odd: odd, expired: expired, resolved: k.resolved ? JSON.parse(k.resolved) : {}, mgr: isMgr(u), loc: locName(k.location) };
+}
 /* 8 Dec: instant check for a scanned carton (transfer load/receive, stock check). Same rules as Apps Script transferScan / checkScan;
    only for showing ✓ / ✗ at once. Apps Script still saves and has the last word. */
 const tc = (s: unknown) => String(s || "").toLowerCase().replace(/(^|[\s–-])([a-z])/g, (_m, a, c) => a + c.toUpperCase());
@@ -319,13 +339,15 @@ declare const EdgeRuntime: { waitUntil(p: Promise<unknown>): void } | undefined;
 const GAS = "https://script.google.com/macros/s/AKfycbx1HIh75rIgnuVmEtHNTVqRkf67HiIr4C_tcDciTJcvQ2RNZhT4EVIlmDwIL7AvcHM/exec";
 const COLS: Record<string, string[]> = {
   cartons: ["carton", "batch", "n", "of", "status", "photo1", "photo2", "photoBy", "photoAt", "location", "updatedAt", "delivery", "sticker"],
+  batches: ["batch", "sku", "code", "name", "ctype", "pcs", "cartons", "made", "bestBefore", "run", "status", "createdBy", "createdAt", "closedBy", "closedAt", "packed", "voided", "madeChanged"],
+  checks: ["id", "status", "location", "startedBy", "startedAt", "expected", "doneBy", "doneAt", "report", "note", "resolved"],
   transfers: ["id", "from", "to", "status", "createdBy", "createdAt", "sentBy", "sentAt", "receivedBy", "receivedAt", "missing", "note", "pdf", "photo", "photoBy", "photoAt", "stockPhoto", "stockPhotoBy", "stockPhotoAt"],
 };
 const stamp = () => new Date(Date.now() + 8 * 3600e3).toISOString().slice(0, 19).replace("T", " ");   // MYT, as Apps Script stamp_()
 function plain(tab: string, r: Row) { const o: Row = {}, num = NUMS[tab] || []; COLS[tab].forEach((c) => { const v = r[c]; o[c] = v === null || v === undefined ? "" : num.includes(c) ? (v === "" ? "" : Number(v)) : String(v); }); return o; }
 // deno-lint-ignore no-explicit-any
-async function setRow(tx: any, tab: "cartons" | "transfers", key: string, ch: Row, v: number) {
-  const r = (await tx`update ${tx(tab)} set ${tx(ch)}, src_v = ${v}, synced_at = now() where ${tx(tab === "cartons" ? "carton" : "id")} = ${key} returning *`)[0];
+async function setRow(tx: any, tab: "cartons" | "transfers" | "batches" | "checks", key: string, ch: Row, v: number) {
+  const r = (await tx`update ${tx(tab)} set ${tx(ch)}, src_v = ${v}, synced_at = now() where ${tx(tab === "cartons" ? "carton" : tab === "batches" ? "batch" : "id")} = ${key} returning *`)[0];
   await tx`insert into outbox (tab, key, row) values (${tab}, ${key}, ${tx.json(plain(tab, r))})`;
 }
 // deno-lint-ignore no-explicit-any
@@ -378,8 +400,58 @@ async function scanSave(tok: unknown, kind: unknown, idIn: unknown, cids: unknow
   try { EdgeRuntime?.waitUntil(ping); } catch { /* copy to the sheet still happens within 5 minutes */ }
   return { results: out, info: await transferGet(tok, id) };
 }
-const WRITES: Record<string, (...a: any[]) => Promise<unknown>> = { scanSave };
-const READS: Record<string, (...a: any[]) => Promise<unknown>> = { stock, batches, batchGet, carton, deliveries, toMake, transfers, transferGet, checkStatus, scanCheck };
+/* ping Apps Script to copy the outbox into the sheet now (it also runs every 5 minutes) */
+function pullSoon() {
+  const ping = fetch(GAS, { method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" }, body: JSON.stringify({ fn: "pull", args: [] }) }).then((r) => r.text()).catch(() => "");
+  try { EdgeRuntime?.waitUntil(ping); } catch { /* the 5-minute copy catches up */ }
+}
+/* 9 Dec: same rules and answers as Apps Script. Anything that sends a WhatsApp message (Lost / Damaged write-off) throws "GAS" so the page uses Apps Script. */
+async function checkResolve(tok: unknown, idIn: unknown, cidIn: unknown, kindIn: unknown) {
+  const u = await user(tok); if (!isMgr(u)) throw new Error("Only a manager can write off a carton.");
+  if (kindIn !== "found") throw new Error("GAS");
+  const id = String(idIn), cid = String(cidIn);
+  await sql.begin(async (tx) => {
+    const v = Date.now();
+    const k = ((await tx`select * from checks where id = ${id} for update`) as unknown as Row[])[0]; if (!k || k.status !== "done") throw new Error("Finish the stock check first.");
+    const c = ((await tx`select carton from cartons where carton = ${cid}`) as unknown as Row[])[0]; if (!c) throw new Error("Carton not found.");
+    const r = k.resolved ? JSON.parse(k.resolved) : {}; r[cid] = { kind: "found", by: u.name, at: stamp() };
+    await setRow(tx, "checks", id, { resolved: JSON.stringify(r) }, v);
+    await logRow(tx, u.name, "stock check found", id, cid, v);
+  });
+  pullSoon();
+  return await checkGet(tok, id);
+}
+async function voidCartons(tok: unknown, batchIn: unknown, ids: unknown) {
+  const u = await user(tok), batch = String(batchIn);
+  const set = (Array.isArray(ids) ? ids : []).map((x) => clean(x, 40).toUpperCase());
+  await sql.begin(async (tx) => {
+    const v = Date.now();
+    const b = ((await tx`select status from batches where batch = ${batch} for update`) as unknown as Row[])[0]; if (!b || b.status !== "open") throw new Error("This batch is not open.");
+    const cs = (await tx`select carton from cartons where batch = ${batch} and carton = any(${set}) and status not in ('packed', 'picked', 'sent', 'transit', 'void') order by sheet_row for update`) as unknown as Row[];
+    for (const c of cs) await setRow(tx, "cartons", c.carton, { status: "void", updatedAt: stamp() }, v);
+    await logRow(tx, u.name, "void", batch, cs.map((c) => c.carton).join(" "), v);
+  });
+  pullSoon();
+  return await batchGet(tok, batch);
+}
+async function cancelBatch(tok: unknown, idIn: unknown, reason: unknown) {
+  const u = await user(tok), id = String(idIn);
+  await sql.begin(async (tx) => {
+    const v = Date.now();
+    const b = ((await tx`select status from batches where batch = ${id} for update`) as unknown as Row[])[0]; if (!b) throw new Error("Batch not found.");
+    if (b.status !== "open") throw new Error("This batch is already " + b.status + ".");
+    const cs = (await tx`select carton, status from cartons where batch = ${id} order by sheet_row for update`) as unknown as Row[];
+    if (cs.some((c) => c.status === "packed" || c.status === "photo")) throw new Error("Some cartons already have photos. Void the wrong cartons one by one, or close the batch.");
+    for (const c of cs) await setRow(tx, "cartons", c.carton, { status: "void", updatedAt: stamp() }, v);
+    const at = stamp();
+    await setRow(tx, "batches", id, { status: "cancelled", closedBy: u.name, closedAt: at, packed: "0", voided: "all" }, v);
+    await logRow(tx, u.name, "cancel batch", id, clean(reason, 200), v);
+  });
+  pullSoon();
+  return { cancelled: true };
+}
+const WRITES: Record<string, (...a: any[]) => Promise<unknown>> = { scanSave, checkResolve, voidCartons, cancelBatch };
+const READS: Record<string, (...a: any[]) => Promise<unknown>> = { stock, batches, batchGet, carton, deliveries, toMake, transfers, transferGet, checkStatus, checkGet, scanCheck };
 /* shadow mode: the page sends whether the Supabase answer matched the Apps Script one */
 async function shadow(b: Row) {
   const u = await user(b.tok);
