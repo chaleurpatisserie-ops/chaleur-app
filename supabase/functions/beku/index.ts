@@ -339,13 +339,15 @@ declare const EdgeRuntime: { waitUntil(p: Promise<unknown>): void } | undefined;
 const GAS = "https://script.google.com/macros/s/AKfycbx1HIh75rIgnuVmEtHNTVqRkf67HiIr4C_tcDciTJcvQ2RNZhT4EVIlmDwIL7AvcHM/exec";
 const COLS: Record<string, string[]> = {
   cartons: ["carton", "batch", "n", "of", "status", "photo1", "photo2", "photoBy", "photoAt", "location", "updatedAt", "delivery", "sticker"],
+  batches: ["batch", "sku", "code", "name", "ctype", "pcs", "cartons", "made", "bestBefore", "run", "status", "createdBy", "createdAt", "closedBy", "closedAt", "packed", "voided", "madeChanged"],
+  checks: ["id", "status", "location", "startedBy", "startedAt", "expected", "doneBy", "doneAt", "report", "note", "resolved"],
   transfers: ["id", "from", "to", "status", "createdBy", "createdAt", "sentBy", "sentAt", "receivedBy", "receivedAt", "missing", "note", "pdf", "photo", "photoBy", "photoAt", "stockPhoto", "stockPhotoBy", "stockPhotoAt"],
 };
 const stamp = () => new Date(Date.now() + 8 * 3600e3).toISOString().slice(0, 19).replace("T", " ");   // MYT, as Apps Script stamp_()
 function plain(tab: string, r: Row) { const o: Row = {}, num = NUMS[tab] || []; COLS[tab].forEach((c) => { const v = r[c]; o[c] = v === null || v === undefined ? "" : num.includes(c) ? (v === "" ? "" : Number(v)) : String(v); }); return o; }
 // deno-lint-ignore no-explicit-any
-async function setRow(tx: any, tab: "cartons" | "transfers", key: string, ch: Row, v: number) {
-  const r = (await tx`update ${tx(tab)} set ${tx(ch)}, src_v = ${v}, synced_at = now() where ${tx(tab === "cartons" ? "carton" : "id")} = ${key} returning *`)[0];
+async function setRow(tx: any, tab: "cartons" | "transfers" | "batches" | "checks", key: string, ch: Row, v: number) {
+  const r = (await tx`update ${tx(tab)} set ${tx(ch)}, src_v = ${v}, synced_at = now() where ${tx(tab === "cartons" ? "carton" : tab === "batches" ? "batch" : "id")} = ${key} returning *`)[0];
   await tx`insert into outbox (tab, key, row) values (${tab}, ${key}, ${tx.json(plain(tab, r))})`;
 }
 // deno-lint-ignore no-explicit-any
@@ -398,7 +400,57 @@ async function scanSave(tok: unknown, kind: unknown, idIn: unknown, cids: unknow
   try { EdgeRuntime?.waitUntil(ping); } catch { /* copy to the sheet still happens within 5 minutes */ }
   return { results: out, info: await transferGet(tok, id) };
 }
-const WRITES: Record<string, (...a: any[]) => Promise<unknown>> = { scanSave };
+/* ping Apps Script to copy the outbox into the sheet now (it also runs every 5 minutes) */
+function pullSoon() {
+  const ping = fetch(GAS, { method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" }, body: JSON.stringify({ fn: "pull", args: [] }) }).then((r) => r.text()).catch(() => "");
+  try { EdgeRuntime?.waitUntil(ping); } catch { /* the 5-minute copy catches up */ }
+}
+/* 9 Dec: same rules and answers as Apps Script. Anything that sends a WhatsApp message (Lost / Damaged write-off) throws "GAS" so the page uses Apps Script. */
+async function checkResolve(tok: unknown, idIn: unknown, cidIn: unknown, kindIn: unknown) {
+  const u = await user(tok); if (!isMgr(u)) throw new Error("Only a manager can write off a carton.");
+  if (kindIn !== "found") throw new Error("GAS");
+  const id = String(idIn), cid = String(cidIn);
+  await sql.begin(async (tx) => {
+    const v = Date.now();
+    const k = ((await tx`select * from checks where id = ${id} for update`) as unknown as Row[])[0]; if (!k || k.status !== "done") throw new Error("Finish the stock check first.");
+    const c = ((await tx`select carton from cartons where carton = ${cid}`) as unknown as Row[])[0]; if (!c) throw new Error("Carton not found.");
+    const r = k.resolved ? JSON.parse(k.resolved) : {}; r[cid] = { kind: "found", by: u.name, at: stamp() };
+    await setRow(tx, "checks", id, { resolved: JSON.stringify(r) }, v);
+    await logRow(tx, u.name, "stock check found", id, cid, v);
+  });
+  pullSoon();
+  return await checkGet(tok, id);
+}
+async function voidCartons(tok: unknown, batchIn: unknown, ids: unknown) {
+  const u = await user(tok), batch = String(batchIn);
+  const set = (Array.isArray(ids) ? ids : []).map((x) => clean(x, 40).toUpperCase());
+  await sql.begin(async (tx) => {
+    const v = Date.now();
+    const b = ((await tx`select status from batches where batch = ${batch} for update`) as unknown as Row[])[0]; if (!b || b.status !== "open") throw new Error("This batch is not open.");
+    const cs = (await tx`select carton from cartons where batch = ${batch} and carton = any(${set}) and status not in ('packed', 'picked', 'sent', 'transit', 'void') order by sheet_row for update`) as unknown as Row[];
+    for (const c of cs) await setRow(tx, "cartons", c.carton, { status: "void", updatedAt: stamp() }, v);
+    await logRow(tx, u.name, "void", batch, cs.map((c) => c.carton).join(" "), v);
+  });
+  pullSoon();
+  return await batchGet(tok, batch);
+}
+async function cancelBatch(tok: unknown, idIn: unknown, reason: unknown) {
+  const u = await user(tok), id = String(idIn);
+  await sql.begin(async (tx) => {
+    const v = Date.now();
+    const b = ((await tx`select status from batches where batch = ${id} for update`) as unknown as Row[])[0]; if (!b) throw new Error("Batch not found.");
+    if (b.status !== "open") throw new Error("This batch is already " + b.status + ".");
+    const cs = (await tx`select carton, status from cartons where batch = ${id} order by sheet_row for update`) as unknown as Row[];
+    if (cs.some((c) => c.status === "packed" || c.status === "photo")) throw new Error("Some cartons already have photos. Void the wrong cartons one by one, or close the batch.");
+    for (const c of cs) await setRow(tx, "cartons", c.carton, { status: "void", updatedAt: stamp() }, v);
+    const at = stamp();
+    await setRow(tx, "batches", id, { status: "cancelled", closedBy: u.name, closedAt: at, packed: "0", voided: "all" }, v);
+    await logRow(tx, u.name, "cancel batch", id, clean(reason, 200), v);
+  });
+  pullSoon();
+  return { cancelled: true };
+}
+const WRITES: Record<string, (...a: any[]) => Promise<unknown>> = { scanSave, checkResolve, voidCartons, cancelBatch };
 const READS: Record<string, (...a: any[]) => Promise<unknown>> = { stock, batches, batchGet, carton, deliveries, toMake, transfers, transferGet, checkStatus, checkGet, scanCheck };
 /* shadow mode: the page sends whether the Supabase answer matched the Apps Script one */
 async function shadow(b: Row) {

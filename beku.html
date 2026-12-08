@@ -2459,7 +2459,9 @@ fetch('https://wjmxczrwkmgvyjapwkqc.supabase.co/functions/v1/beku', { method: 'P
   .then(r => r.json()).then(j => { if (!j.ok) return; const m = {}; (j.result || []).forEach(f => { if (SB_SHADOW[f] || SB_W[f]) m[f] = 1; }); SB_LIVE = m; try { localStorage.setItem('beku_sblive', JSON.stringify(m)); } catch (e) {} }).catch(() => {});
 /* step 3 (8 Dec): saves made in Supabase first (Apps Script copies them into the sheet within seconds). On when listed in config 'live';
    localStorage beku_sbw = '1' turns it on for one phone only, for testing. Any error: the save goes to Apps Script as before. */
-const SB_W = { scanSave: 1 };
+const SB_W = { scanSave: 1, checkResolve: 1, voidCartons: 1, cancelBatch: 1 };
+/* 9 Dec: a save that runs on Supabase when switched on (config 'live'), else on Apps Script. Same arguments, same answer. */
+function save(fn, ...args) { if (!sbW(fn)) return api(fn, ...args); for (const k in RC) delete RC[k]; rcSave(); return sbSave(fn, args, fn, args); }
 const sbW = f => !!(SB_LIVE[f] || localStorage.getItem('beku_sbw') === '1');
 function sbSave(fn, args, gasFn, gasArgs) {
   return sbWait().then(() => sbRead(fn, args)).then(x => { if (!x.j.ok) throw (x.j.error === 'GAS' ? 1 : 0); return x.j.result; })
@@ -2992,7 +2994,7 @@ function renderBatch(b) {
   const cb = $('#cb'); if (cb) cb.onclick = async () => {
     const why = prompt('Cancel batch ' + b.batch + '? All ' + b.list.length + ' stickers become VOID. Type the reason (e.g. wrong product):'); if (why === null) return;
     if (!why.trim()) return toast('Please type a reason.');
-    cb.disabled = true; try { await api('cancelBatch', S.tok, b.batch, why); toast('Batch cancelled. Throw all its stickers away.', 4000); batchView(b.batch); } catch (e) { fail(e); cb.disabled = false; } };
+    cb.disabled = true; try { await save('cancelBatch', S.tok, b.batch, why); toast('Batch cancelled. Throw all its stickers away.', 4000); batchView(b.batch); } catch (e) { fail(e); cb.disabled = false; } };
 }
 
 /* ---------------- scan ---------------- */
@@ -3217,7 +3219,7 @@ async function cartonView(id, local) {
     '<a class="btn" href="#scan">' + ic('scan', '#FFFDFA') + 'Scan next carton</a><a class="btn s" href="#batch/' + encodeURIComponent(c.batch) + '">Back to the batch</a>' +
     (!closed && !c.void && s.status !== 'packed' ? '<button class="btn s" id="vd" style="min-height:44px;font-size:14px;color:var(--bubblegum-d)">Void this sticker (damaged / not used)</button>' : '') +
     (!closed && c.void ? '<button class="btn s" id="uv" style="min-height:44px;font-size:14px">Undo void</button>' : '') + '</div>';
-  const vd = $('#vd'); if (vd) vd.onclick = async () => { if (!confirm('Void carton ' + c.n + '? Throw this sticker away. To replace it, reprint carton ' + c.n + ' from the print page.')) return; vd.disabled = true; try { await api('voidCartons', S.tok, c.batch, [id]); toast('Carton ' + c.n + ' voided'); cartonView(id); } catch (e) { fail(e); vd.disabled = false; } };
+  const vd = $('#vd'); if (vd) vd.onclick = async () => { if (!confirm('Void carton ' + c.n + '? Throw this sticker away. To replace it, reprint carton ' + c.n + ' from the print page.')) return; vd.disabled = true; try { await save('voidCartons', S.tok, c.batch, [id]); toast('Carton ' + c.n + ' voided'); cartonView(id); } catch (e) { fail(e); vd.disabled = false; } };
   const rpGo = $('#rpGo'); if (rpGo) { const R = s.repack, sel = $('#rpS'), nn = $('#rpN'), tt = $('#rpT'), upd = () => { const o = R.opts[+sel.value], n = Math.floor(+nn.value) || 0, tot = n * R.pcs; tt.textContent = tot && tot % o.pcs === 0 ? n + ' x ' + R.ctype + ' = ' + tot + ' pcs → ' + (tot / o.pcs) + ' cartons of ' + o.pcs : (tot ? tot + ' pcs do not fill whole cartons of ' + o.pcs + '. Try another number.' : ''); }; sel.onchange = nn.oninput = upd; const ra = $('#rpAll'); if (ra) ra.onclick = () => { nn.value = R.avail.length; upd(); toast('All ' + R.avail.length + ' cartons selected. Pick the spec, then confirm.', 3000); }; upd();
     rpGo.onclick = async () => { const o = R.opts[+sel.value], n = Math.floor(+nn.value) || 0; if (!(n >= 1) || (n * R.pcs) % o.pcs) return toast('Pick a number of cartons that fills whole cartons'); if (!confirm('Repack ' + n + ' carton(s) of ' + R.ctype + ' into ' + (n * R.pcs / o.pcs) + ' x ' + o.ctype + ' (' + title(o.name) + ')?\n\nThe old carton(s) leave stock. You then print the new stickers and pack.')) return; rpGo.disabled = true; try { const r = await api('repackCarton', S.tok, id, n, o.sku, o.ctype); toast('New batch ' + r.batch); location.hash = '#batch/' + encodeURIComponent(r.batch); } catch (e) { fail(e); rpGo.disabled = false; } }; }
   const upGo = $('#upGo'); if (upGo) upGo.onclick = async () => { const r = $('#upR').value, f = $('#upF').value.trim(); if (!confirm('Unpack ' + id + ' (' + r + ')? It leaves stock.')) return; upGo.disabled = true; try { await api('cartonUnpack', S.tok, id, r, f); toast('Unpacked · out of stock'); delete CC[id]; cartonView(id); } catch (e) { fail(e); upGo.disabled = false; } };
@@ -3353,7 +3355,7 @@ async function checkView(id) {
   app.querySelectorAll('[data-rs]').forEach(b => b.onclick = async () => {
     const kind = b.dataset.rs, c = b.dataset.c;
     if (kind !== 'found' && !confirm('Mark ' + c + ' as ' + kind.toUpperCase() + '?\n\nIt leaves the stock for good.')) return;
-    try { await api('checkResolve', S.tok, id, c, kind); checkView(id); } catch (e) { fail(e); }
+    try { await save('checkResolve', S.tok, id, c, kind); checkView(id); } catch (e) { fail(e); }
   });
 }
 async function countInto(chk, id, say) {
