@@ -2452,7 +2452,15 @@ const SB_SHADOW = { stock: 1, batches: 1, batchGet: 1, carton: 1, deliveries: 1,
    Apps Script is still asked in the background and the two answers are compared, so the log keeps checking switched screens too. */
 let SB_LIVE = (() => { try { return JSON.parse(localStorage.getItem('beku_sblive') || '{}'); } catch (e) { return {}; } })();
 fetch('https://wjmxczrwkmgvyjapwkqc.supabase.co/functions/v1/beku', { method: 'POST', credentials: 'omit', headers: { 'Content-Type': 'text/plain' }, body: JSON.stringify({ fn: 'live' }) })
-  .then(r => r.json()).then(j => { if (!j.ok) return; const m = {}; (j.result || []).forEach(f => { if (SB_SHADOW[f]) m[f] = 1; }); SB_LIVE = m; try { localStorage.setItem('beku_sblive', JSON.stringify(m)); } catch (e) {} }).catch(() => {});
+  .then(r => r.json()).then(j => { if (!j.ok) return; const m = {}; (j.result || []).forEach(f => { if (SB_SHADOW[f] || SB_W[f]) m[f] = 1; }); SB_LIVE = m; try { localStorage.setItem('beku_sblive', JSON.stringify(m)); } catch (e) {} }).catch(() => {});
+/* step 3 (8 Dec): saves made in Supabase first (Apps Script copies them into the sheet within seconds). On when listed in config 'live';
+   localStorage beku_sbw = '1' turns it on for one phone only, for testing. Any error: the save goes to Apps Script as before. */
+const SB_W = { scanSave: 1 };
+const sbW = f => !!(SB_LIVE[f] || localStorage.getItem('beku_sbw') === '1');
+function sbSave(fn, args, gasFn, gasArgs) {
+  return sbWait().then(() => sbRead(fn, args)).then(x => { if (!x.j.ok) throw (x.j.error === 'GAS' ? 1 : 0); return x.j.result; })
+    .catch(e => e === 1 ? api(gasFn, ...gasArgs) : api('pull').catch(() => {}).then(() => api(gasFn, ...gasArgs)));   // copy any half-done Supabase save into the sheet first
+}
 const SB_PEND = new Set();
 const sbWait = () => SB_PEND.size ? Promise.race([Promise.allSettled([...SB_PEND]), new Promise(r => setTimeout(r, 1500))]) : Promise.resolve();
 function sbLive(fn, args) {
@@ -3090,7 +3098,7 @@ async function scanView(target) {
     const pre = id => sbWait().then(() => sbRead('scanCheck', [S.tok, 'transfer', trf, id])).then(x => { if (!x.j.ok || /not found\.$/i.test(x.j.result.msg) && /^Transfer/.test(x.j.result.msg)) return null; const p = x.j.result; if (p.ok && okSet.has(id)) p.msg = /receiv/i.test(p.msg) ? 'Already received' : 'Already loaded'; if (p.ok) okSet.add(id);
       const sl = $('#sl'); if (sl) sl.innerHTML = p.ok ? '<b style="color:var(--pistachio-d);font-size:16px">✓ ' + esc(p.msg) + '</b><br>' + esc(id) + (p.name ? ' · ' + esc(p.name) : '') : '<span style="color:var(--bubblegum-d)"><b>Not scanned:</b> ' + esc(p.msg) + '</span>';
       snd(p.ok ? 'ok' : 'bad'); if (!p.ok) { toast(p.msg, 4000); if (navigator.vibrate) navigator.vibrate([60, 60, 60]); } return p; });
-    const many = ids => api('scanMany', S.tok, 'transfer', trf, ids).then(r => { cnt(r.info); renderXl(r.info); return r.results.map(x => (!x.ok && /not in this transfer/i.test(x.err || '') && r.info.status !== 'loading' && okSet.has(x.id)) ? { id: x.id, ok: true, msg: 'Already received' } : { id: x.id, ok: x.ok, msg: x.msg, err: x.err }); });
+    const many = ids => (sbW('scanSave') ? sbSave('scanSave', [S.tok, 'transfer', trf, ids], 'scanMany', [S.tok, 'transfer', trf, ids]) : api('scanMany', S.tok, 'transfer', trf, ids)).then(r => { cnt(r.info); renderXl(r.info); return r.results.map(x => (!x.ok && /not in this transfer/i.test(x.err || '') && r.info.status !== 'loading' && okSet.has(x.id)) ? { id: x.id, ok: true, msg: 'Already received' } : { id: x.id, ok: x.ok, msg: x.msg, err: x.err }); });
     startScanner($('#cam'), hit, { pre: pre, many: many }); return;
   }
   if (chk) {

@@ -1,4 +1,4 @@
-// BEKU packing: Supabase Edge Function "beku" (step 2a + 2b reads, 8 Dec 2026; part 2: deliveries, toMake, transfers, transferGet, checkStatus).
+// BEKU packing: Supabase Edge Function "beku" (step 2a + 2b reads, 8 Dec 2026; part 2: deliveries, toMake, transfers, transferGet, checkStatus; step 3: scanSave).
 // fn 'push': the app page forwards the signed change packet that Apps Script puts in each reply.
 // The HMAC key lives in table config (k = 'hmac'), written by Apps Script; nobody types it.
 // Deployed with "Verify JWT" off: the packet signature (and, for reads later, the app sign-in) is the check.
@@ -230,7 +230,7 @@ async function toMake(tok: unknown) {
 /* Log rows a transfer needs ('transfer receive' and 'void' with ref = transfer id), in sheet order */
 async function logFor(ids: string[]): Promise<Row[]> {
   if (!ids.length) return [];
-  return await sql`select action, ref, detail from log where ref = any(${ids}) and action in ('transfer receive', 'void') order by sheet_row` as unknown as Row[];
+  return await sql`select action, ref, detail from log where ref = any(${ids}) and action in ('transfer receive', 'void') order by (sheet_row < 0), abs(sheet_row)` as unknown as Row[];
 }
 function transferInfo(t: Row, cs: Row[], bs: Record<string, Row>) {
   const mine = cs.filter((c) => c.delivery === t.id), lines: Record<string, Row> = {};
@@ -314,6 +314,71 @@ async function scanCheck(tok: unknown, kind: unknown, id: unknown, cidIn: unknow
   }
   throw new Error("Unknown scan.");
 }
+/* ---------- step 3 (8 Dec 2026): saves made here first; Apps Script copies them into the sheet from table outbox ---------- */
+declare const EdgeRuntime: { waitUntil(p: Promise<unknown>): void } | undefined;
+const GAS = "https://script.google.com/macros/s/AKfycbx1HIh75rIgnuVmEtHNTVqRkf67HiIr4C_tcDciTJcvQ2RNZhT4EVIlmDwIL7AvcHM/exec";
+const COLS: Record<string, string[]> = {
+  cartons: ["carton", "batch", "n", "of", "status", "photo1", "photo2", "photoBy", "photoAt", "location", "updatedAt", "delivery", "sticker"],
+  transfers: ["id", "from", "to", "status", "createdBy", "createdAt", "sentBy", "sentAt", "receivedBy", "receivedAt", "missing", "note", "pdf", "photo", "photoBy", "photoAt", "stockPhoto", "stockPhotoBy", "stockPhotoAt"],
+};
+const stamp = () => new Date(Date.now() + 8 * 3600e3).toISOString().slice(0, 19).replace("T", " ");   // MYT, as Apps Script stamp_()
+function plain(tab: string, r: Row) { const o: Row = {}, num = NUMS[tab] || []; COLS[tab].forEach((c) => { const v = r[c]; o[c] = v === null || v === undefined ? "" : num.includes(c) ? (v === "" ? "" : Number(v)) : String(v); }); return o; }
+// deno-lint-ignore no-explicit-any
+async function setRow(tx: any, tab: "cartons" | "transfers", key: string, ch: Row, v: number) {
+  const r = (await tx`update ${tx(tab)} set ${tx(ch)}, src_v = ${v}, synced_at = now() where ${tx(tab === "cartons" ? "carton" : "id")} = ${key} returning *`)[0];
+  await tx`insert into outbox (tab, key, row) values (${tab}, ${key}, ${tx.json(plain(tab, r))})`;
+}
+// deno-lint-ignore no-explicit-any
+async function logRow(tx: any, who: string, action: string, ref: string, detail: string, v: number) {
+  const r = { at: stamp(), who, action, ref, detail };
+  const x = (await tx`insert into log (sheet_row, at, who, action, ref, detail, src_v) values (-nextval('log_tmp_seq'), ${r.at}, ${who}, ${action}, ${ref}, ${detail}, ${v}) returning sheet_row`)[0];
+  await tx`insert into outbox (tab, key, row) values ('log', ${String(x.sheet_row)}, ${tx.json(r)})`;
+}
+/* one carton into / out of a transfer: the same rules and messages as Apps Script transferScan */
+async function transferScanOne(u: { name: string }, id: string, cid: string) {
+  return await sql.begin(async (tx) => {
+    const v = Date.now();
+    const t = ((await tx`select * from transfers where id = ${id} for update`) as unknown as Row[])[0]; if (!t) throw new Error("Transfer not found.");
+    const c = ((await tx`select * from cartons where carton = ${cid} for update`) as unknown as Row[])[0]; if (!c) throw new Error("Carton not found: " + cid);
+    const b = ((await tx`select name, "bestBefore" from batches where batch = ${c.batch}`) as unknown as Row[])[0], name = b ? tc(b.name) : "";
+    if (t.status === "loading") {
+      if (c.delivery === id) return { msg: "Already loaded", name };
+      if (c.status !== "packed") throw new Error(cid + " is " + c.status + (c.delivery ? " (" + c.delivery + ")" : "") + ". Only packed cartons can move.");
+      if (locName(c.location).toUpperCase() !== String(t.from).toUpperCase()) throw new Error(cid + " is at " + locName(c.location) + ", not at " + t.from + ".");
+      if (b && String(b.bestBefore) < todayIso()) throw new Error(cid + " is past its best-before. Do not move it, take it out.");
+      await setRow(tx, "cartons", cid, { status: "transit", delivery: id, updatedAt: stamp() }, v);
+      return { msg: "Loaded", name };
+    }
+    if (t.status === "sent" || t.status === "received") {
+      if (c.delivery !== id) throw new Error(cid + " is not in this transfer.");
+      if (c.status !== "transit") return { msg: "Already received", name };
+      await setRow(tx, "cartons", cid, { status: "packed", location: t.to, delivery: "", updatedAt: stamp() }, v);
+      await logRow(tx, u.name, "transfer receive", id, cid, v);
+      if (t.status === "sent") return { msg: "Received", name };
+      await logRow(tx, u.name, "transfer late", id, cid, v);
+      await setRow(tx, "transfers", id, { missing: String(t.missing || "").split(/\s+/).filter((x) => x && x !== cid).join(" ") }, v);
+      return { msg: "Received (it was reported missing)", name };
+    }
+    throw new Error("This transfer is " + t.status + ".");
+  });
+}
+/* same answer as Apps Script scanMany(tok, 'transfer', id, cids) */
+async function scanSave(tok: unknown, kind: unknown, idIn: unknown, cids: unknown) {
+  const u = await user(tok); if (kind !== "transfer") throw new Error("Unknown scan.");
+  if (!Array.isArray(cids) || !cids.length) throw new Error("Nothing to save.");
+  const id = String(idIn), out: Row[] = [];
+  const t0 = ((await sql`select status from transfers where id = ${id}`) as unknown as Row[])[0];
+  if (t0 && t0.status !== "loading") throw new Error("GAS");   // receiving still saves through Apps Script for now (the page falls back on this)
+  for (const c0 of cids.slice(0, 40)) {
+    const cid = clean(c0, 40).toUpperCase();
+    try { const r = await transferScanOne(u, id, cid); out.push({ id: String(c0), ok: true, msg: r.msg, name: r.name, verdict: "", expired: false, bb: "" }); }
+    catch (e) { out.push({ id: String(c0), ok: false, err: String((e as Error)?.message || e) }); }
+  }
+  const ping = fetch(GAS, { method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" }, body: JSON.stringify({ fn: "pull", args: [] }) }).then((r) => r.text()).catch(() => "");
+  try { EdgeRuntime?.waitUntil(ping); } catch { /* copy to the sheet still happens within 5 minutes */ }
+  return { results: out, info: await transferGet(tok, id) };
+}
+const WRITES: Record<string, (...a: any[]) => Promise<unknown>> = { scanSave };
 const READS: Record<string, (...a: any[]) => Promise<unknown>> = { stock, batches, batchGet, carton, deliveries, toMake, transfers, transferGet, checkStatus, scanCheck };
 /* shadow mode: the page sends whether the Supabase answer matched the Apps Script one */
 async function shadow(b: Row) {
@@ -330,7 +395,8 @@ Deno.serve(async (req) => {
     if (b.fn === "push") res = { ok: true, result: await push(b) };
     else if (b.fn === "ping") res = { ok: true, result: "pong" };
     else if (b.fn === "shadow") res = { ok: true, result: await shadow(b) };
-    else if (b.fn === "live") res = { ok: true, result: ((await cfg("live")) || []).filter((f: string) => READS[f]) };   // screens switched to Supabase reads
+    else if (b.fn === "live") res = { ok: true, result: ((await cfg("live")) || []).filter((f: string) => READS[f] || WRITES[f]) };   // screens switched to Supabase reads
+    else if (WRITES[b.fn]) res = { ok: true, result: await WRITES[b.fn](...(Array.isArray(b.args) ? b.args : [])) };
     else if (READS[b.fn]) res = { ok: true, result: await READS[b.fn](...(Array.isArray(b.args) ? b.args : [])) };
     else throw new Error("Unknown action.");
   } catch (e) {
