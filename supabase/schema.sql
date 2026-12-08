@@ -66,3 +66,9 @@ alter table checks enable row level security;
 alter table prints enable row level security;
 alter table log enable row level security;
 alter table speed enable row level security;
+
+-- 8 Dec 2026: this project does not give service_role table rights by default
+-- (the first copy failed with 42501 permission denied), so grant them here.
+grant usage on schema public to service_role;
+grant select, insert, update, delete on all tables in schema public to service_role;
+alter default privileges in schema public grant select, insert, update, delete on tables to service_role;
