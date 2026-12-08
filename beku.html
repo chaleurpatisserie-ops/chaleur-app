@@ -2512,6 +2512,7 @@ async function route(force) {
     if (v === 'history') return historyView();
     if (v === 'make') return makeView();
     if (v === 'orders') return ordersHub();
+    if (v === 'keys') return keysView();
     if (v === 'move') return a ? moveView(decodeURIComponent(a)) : movesView();
     if (v === 'wh') return whView();
     if (v === 'report') return reportView(a ? decodeURIComponent(a) : '');
@@ -3529,6 +3530,17 @@ function foldMore() {
   w.appendChild(f);
 }
 
+/* ---- keys (managers): paste service keys straight into the backend. Values are never shown or sent back. ---- */
+async function keysView() {
+  app.innerHTML = hdr('keys', '#') + '<div class="wrap"><div class="card">Loading…</div></div>';
+  let k; try { k = await api0('keyStatus', S.tok); } catch (e) { app.innerHTML = hdr('keys', '#') + '<div class="wrap"><div class="alert r">' + esc(e.message) + '</div></div>'; return; }
+  const lab = { SB_URL: 'Supabase project URL', SB_KEY: 'Supabase secret key (sb_secret_…)', OPENAI_KEY: 'OpenAI key (Help button)' };
+  const last = k.sbLast ? '<div class="card" style="font-size:13px"><b>Last Supabase copy:</b> ' + esc(k.sbLast.at || '') + '<br>' + Object.keys(k.sbLast.tabs || {}).map(t => esc(t) + ': ' + esc(String(k.sbLast.tabs[t]))).join(' · ') + '</div>' : '';
+  app.innerHTML = hdr('keys', '#') + '<div class="wrap"><div class="sub" style="font-size:13px">Paste a key and tap Save. It goes straight to the backend and is never shown again here.</div>' +
+    k.keys.map(x => '<div class="card" style="display:flex;flex-direction:column;gap:8px"><div class="row"><b style="font-size:14px">' + esc(lab[x.name] || x.name) + '</b><span class="sub" style="font-size:12px;color:' + (x.set ? 'var(--pistachio-d)' : 'var(--bubblegum-d)') + '">' + (x.set ? '✓ saved' : 'not set') + '</span></div>' +
+      '<input class="in" type="' + (x.name === 'SB_URL' ? 'url' : 'password') + '" autocomplete="off" id="k_' + x.name + '" placeholder="' + (x.set ? 'Paste to replace' : 'Paste here') + '"' + (x.name === 'SB_URL' && !x.set ? ' value="https://wjmxczrwkmgvyjapwkqc.supabase.co"' : '') + '><button class="btn s" data-k="' + x.name + '">Save</button></div>').join('') + last + '</div>';
+  app.querySelectorAll('[data-k]').forEach(b => b.onclick = async () => { const n = b.dataset.k, i = $('#k_' + n), val = i.value.trim(); if (!val) return toast('Paste the key first'); b.disabled = true; try { await api0('keySet', S.tok, n, val); i.value = ''; toast('Saved'); keysView(); } catch (e) { fail(e); b.disabled = false; } });
+}
 /* ---------------- pick & send ---------------- */
 async function deliveriesView() {
   app.innerHTML = hdr('pick &amp; send', '#') + '<div class="wrap"><div class="card">Loading…</div></div>';
