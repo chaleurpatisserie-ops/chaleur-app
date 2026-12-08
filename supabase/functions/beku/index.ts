@@ -1,4 +1,4 @@
-// BEKU packing: Supabase Edge Function "beku" (step 2a + 2b reads, 8 Dec 2026).
+// BEKU packing: Supabase Edge Function "beku" (step 2a + 2b reads, 8 Dec 2026; part 2: deliveries, toMake, transfers, transferGet, checkStatus).
 // fn 'push': the app page forwards the signed change packet that Apps Script puts in each reply.
 // The HMAC key lives in table config (k = 'hmac'), written by Apps Script; nobody types it.
 // Deployed with "Verify JWT" off: the packet signature (and, for reads later, the app sign-in) is the check.
@@ -62,7 +62,7 @@ const isWh = (l: unknown) => /warehouse/i.test(String(l || ""));
 const isMgr = (u: { role?: string }) => /owner|manager|office|admin|director/.test(String(u.role || ""));
 function needOf(d: Row) { try { return JSON.parse(d.need || "[]").filter((i: Row) => !i.sample); } catch { return []; } }
 const NUMS: Record<string, string[]> = { batches: ["pcs", "cartons"], cartons: ["n", "of"], deliveries: ["cartons"], prints: ["count"] };
-const tabs: Record<string, string> = { Batches: "batches", Cartons: "cartons", Deliveries: "deliveries", Prints: "prints" };
+const tabs: Record<string, string> = { Batches: "batches", Cartons: "cartons", Deliveries: "deliveries", Prints: "prints", Transfers: "transfers", Checks: "checks" };
 async function rows(tab: string): Promise<Row[]> {
   const t = tabs[tab];
   const r = await sql.unsafe(`select * from ${t} order by sheet_row nulls last`);  // sheet order, as Apps Script reads it
@@ -178,7 +178,106 @@ async function carton(idIn: unknown, tok: unknown) {
   }
   return pub;
 }
-const READS: Record<string, (...a: any[]) => Promise<unknown>> = { stock, batches, batchGet, carton };
+/* ---------- step 2b part 2 (8 Dec 2026): Deliveries, Transfers, To make, Stock check status ---------- */
+const bmapOf = (B: Row[]) => { const bs: Record<string, Row> = {}; B.forEach((b) => { bs[b.batch] = b; }); return bs; };
+function deliveryInfo(d: Row, cs: Row[], bs: Record<string, Row>) {
+  const mine = cs.filter((c) => c.delivery === d.id && (c.status === "picked" || c.status === "sent"));
+  const lines: Record<string, Row> = {};
+  mine.forEach((c) => { const b = bs[c.batch] || {}; const k = b.sku + "|" + b.ctype; if (!lines[k]) lines[k] = { sku: b.sku, name: b.name, ctype: b.ctype, n: 0, cartons: [] }; lines[k].n++; lines[k].cartons.push({ carton: c.carton, batch: c.batch, bestBefore: dmy(String(b.bestBefore || "")) }); });
+  let need: Row[] = []; try { need = d.need ? JSON.parse(d.need) : []; } catch { need = []; }
+  const samples = need.filter((i) => i.sample).map((i) => ({ name: i.name, detail: i.detail || "" })); need = need.filter((i) => !i.sample);
+  need = need.map((i) => ({ name: i.name, sku: i.sku, n: +i.n || 0, got: mine.filter((c) => i.sku && (bs[c.batch] || {}).sku === i.sku).length }));
+  const extra = mine.filter((c) => need.length && !need.some((i) => i.sku && (bs[c.batch] || {}).sku === i.sku)).map((c) => c.carton);
+  const complete = need.length ? need.every((i) => i.got === i.n) && !extra.length : true;
+  return { id: d.id, customer: d.customer, ref: d.ref, invoice: d.invoice || "", deliveryDate: d.deliveryDate ? isoOf(d.deliveryDate) : "", ddDmy: d.deliveryDate && isoOf(d.deliveryDate) ? dmy(isoOf(d.deliveryDate)) : "", address: d.address || "",
+    status: d.status, createdBy: d.createdBy, createdAt: d.createdAt, sentBy: d.sentBy, sentAt: d.sentAt, note: d.note, count: mine.length, need: need, samples: samples, extra: extra, complete: complete, photo: !!d.photo, photoBy: d.photoBy || "", photoAt: d.photoAt ? String(d.photoAt) : "", confirmedBy: d.confirmedBy || "", confirmedAt: d.confirmedAt ? String(d.confirmedAt) : "", packedAt: d.packedAt ? String(d.packedAt) : "", deliveredBy: d.deliveredBy || "", deliveredAt: d.deliveredAt ? String(d.deliveredAt) : "", deliveredNote: d.deliveredNote || "", isOrder: !!d.need,
+    lines: Object.keys(lines).map((k) => lines[k]).sort((a, b) => String(a.sku).localeCompare(String(b.sku))) };
+}
+async function deliveries(tok: unknown) {
+  await user(tok);
+  const [B, cs, ds] = await Promise.all([rows("Batches"), rows("Cartons"), rows("Deliveries")]);
+  const bs = bmapOf(B), cut = addMonths(todayIso(), -1);
+  const list = ds.filter((d) => d.status === "open" || String(d.createdAt).slice(0, 10) >= cut).reverse().slice(0, 40).map((d) => deliveryInfo(d, cs, bs));
+  const cust: Record<string, number> = {}; ds.forEach((d) => { if (d.customer) cust[String(d.customer)] = 1; });
+  return { list: list, customers: Object.keys(cust).sort() };
+}
+function planAll(ds: Row[], cs: Row[], bs: Record<string, Row>) {
+  const today = todayIso(), supply: Record<string, number> = {};
+  cs.forEach((c) => { const b = bs[c.batch]; if (c.status === "packed" && b && b.status !== "cancelled" && String(b.bestBefore) >= today) supply[b.sku] = (supply[b.sku] || 0) + 1; });
+  const open = ds.filter((d) => d.status === "open" && d.confirmedAt && !d.bulk).sort((a, b) => (isoOf(a.deliveryDate) || "9").localeCompare(isoOf(b.deliveryDate) || "9") || String(a.confirmedAt).localeCompare(String(b.confirmedAt)));
+  const per: Record<string, Row[]> = {}, make: Record<string, Row> = {};
+  open.forEach((d) => {
+    let need: Row[] = []; try { need = d.need ? JSON.parse(d.need) : []; } catch { /* */ }
+    const got = (sku: string) => cs.filter((c) => c.delivery === d.id && c.status === "picked" && bs[c.batch] && bs[c.batch].sku === sku).length;
+    per[d.id] = need.filter((i) => !i.sample).map((i) => {
+      const left = Math.max(0, (+i.n || 0) - (i.sku ? got(i.sku) : 0));
+      const fromStock = i.sku ? Math.min(left, supply[i.sku] || 0) : 0; if (i.sku) supply[i.sku] = (supply[i.sku] || 0) - fromStock;
+      const toMake = left - fromStock;
+      if (toMake > 0) { const k = i.sku || i.name; const m = make[k] || (make[k] = { sku: i.sku, name: i.name, n: 0, orders: [] }); m.n += toMake; m.orders.push({ id: d.id, customer: d.customer, key: d.invoice || d.ref, date: isoOf(d.deliveryDate), n: toMake }); }
+      return { sku: i.sku, name: i.name, need: +i.n || 0, picked: (+i.n || 0) - left, fromStock: fromStock, toMake: toMake };
+    });
+  });
+  const samples = open.map((d) => { let need: Row[] = []; try { need = d.need ? JSON.parse(d.need) : []; } catch { /* */ } return need.filter((i) => i.sample).map((i) => ({ id: d.id, customer: d.customer, key: d.invoice || d.ref, date: isoOf(d.deliveryDate), detail: i.detail || "" })); }).reduce((a, b) => a.concat(b), [] as Row[]);
+  return { per: per, make: Object.keys(make).map((k) => make[k]).sort((a, b) => String(a.orders[0].date || "9").localeCompare(String(b.orders[0].date || "9"))), samples: samples, free: supply };
+}
+async function toMake(tok: unknown) {
+  await user(tok);
+  const [B, cs, ds] = await Promise.all([rows("Batches"), rows("Cartons"), rows("Deliveries")]);
+  const p = planAll(ds, cs, bmapOf(B));
+  return { make: p.make.map((m) => ({ sku: m.sku, name: m.name, n: m.n, first: m.orders[0].date || "", orders: m.orders.map((o: Row) => ({ customer: o.customer, key: o.key, id: o.id, date: o.date, dmy: o.date ? dmy(o.date) : "", n: o.n })) })),
+    samples: p.samples.map((s) => ({ customer: s.customer, key: s.key, id: s.id, dmy: s.date ? dmy(s.date) : "", detail: s.detail })), cartons: p.make.reduce((a, m) => a + m.n, 0) };
+}
+/* Log rows a transfer needs ('transfer receive' and 'void' with ref = transfer id), in sheet order */
+async function logFor(ids: string[]): Promise<Row[]> {
+  if (!ids.length) return [];
+  return await sql`select action, ref, detail from log where ref = any(${ids}) and action in ('transfer receive', 'void') order by sheet_row` as unknown as Row[];
+}
+function transferInfo(t: Row, cs: Row[], bs: Record<string, Row>) {
+  const mine = cs.filter((c) => c.delivery === t.id), lines: Record<string, Row> = {};
+  mine.forEach((c) => { const b = bs[c.batch] || {}; const k = b.sku + "|" + b.ctype; const l = lines[k] || (lines[k] = { name: b.name, ctype: b.ctype, n: 0, recv: 0, cartons: [] }); l.n++; if (c.status !== "transit" && locName(c.location) === t.to) l.recv++; l.cartons.push({ carton: c.carton, batch: c.batch, status: c.status, here: c.status !== "transit" && locName(c.location) === t.to }); });
+  const missing = t.status === "received" ? String(t.missing || "").split(" ").filter(Boolean) : [];
+  return { id: t.id, from: t.from, to: t.to, status: t.status, createdBy: t.createdBy, createdAt: String(t.createdAt), sentBy: t.sentBy, sentAt: String(t.sentAt || ""), receivedBy: t.receivedBy, receivedAt: String(t.receivedAt || ""), note: t.note || "",
+    count: mine.length, pdf: t.pdf || "", photo: !!t.photo, photoBy: t.photoBy || "", photoAt: String(t.photoAt || ""), stockPhoto: !!t.stockPhoto, stockPhotoBy: t.stockPhotoBy || "", stockPhotoAt: String(t.stockPhotoAt || ""), received: mine.filter((c) => c.status !== "transit" && locName(c.location) === t.to).length, missing: missing, lines: Object.keys(lines).map((k) => lines[k]) as Row[] } as Row;
+}
+function transferInfo2(t: Row, cs: Row[], bs: Record<string, Row>, L: Row[]) {
+  const got = L.filter((l) => l.action === "transfer receive" && l.ref === t.id).map((l) => String(l.detail));
+  const info = transferInfo(t, cs, bs);
+  got.forEach((cid) => { const c = cs.find((x) => x.carton === cid); if (!c) return; const b = bs[c.batch] || {}; let l = info.lines.find((x: Row) => x.name === b.name && x.ctype === b.ctype); if (!l) { l = { name: b.name, ctype: b.ctype, n: 0, recv: 0, cartons: [] }; info.lines.push(l); } l.n++; l.recv++; l.cartons.push({ carton: cid, batch: c.batch, status: c.status, here: true }); });
+  info.count += got.length; info.received = got.length;
+  const vd: Row[] = []; L.filter((l) => l.action === "void" && l.ref === t.id).forEach((l) => { const s = String(l.detail || ""), k = s.indexOf("|"), why = k >= 0 ? s.slice(k + 1).trim() : ""; (k >= 0 ? s.slice(0, k) : s).split(/\s+/).filter(Boolean).forEach((cid) => { const c = cs.find((x) => x.carton === cid), b = c ? bs[c.batch] || {} : {}; vd.push({ carton: cid, name: b.name || "", ctype: b.ctype || "", why: why }); }); });
+  info.unpacked = vd; info.note = String(t.note || ""); return info;
+}
+async function transfers(tok: unknown) {
+  await user(tok);
+  const [T, cs, B] = await Promise.all([rows("Transfers"), rows("Cartons"), rows("Batches")]);
+  const ts = T.filter((t) => t.status !== "cancelled"), locs: Record<string, number> = {}, bs = bmapOf(B);
+  cs.forEach((c) => { if (c.status === "packed" || c.status === "picked") locs[locName(c.location)] = 1; });
+  ts.forEach((t) => { locs[t.from] = 1; locs[t.to] = 1; });
+  const top = ts.slice().reverse().slice(0, 40), L = await logFor(top.filter((t) => t.status !== "loading").map((t) => String(t.id)));
+  return { list: top.map((t) => t.status === "loading" ? transferInfo(t, cs, bs) : transferInfo2(t, cs, bs, L)), locations: Object.keys(locs).filter(Boolean).sort() };
+}
+async function transferGet(tok: unknown, id: unknown) {
+  await user(tok);
+  const [T, cs, B] = await Promise.all([rows("Transfers"), rows("Cartons"), rows("Batches")]);
+  const t = T.find((x) => x.id === id); if (!t) throw new Error("Transfer not found.");
+  const bs = bmapOf(B), i = t.status === "loading" ? transferInfo(t, cs, bs) : transferInfo2(t, cs, bs, await logFor([String(t.id)]));
+  if (t.status === "received") i.missing = String(t.missing || "").split(" ").filter(Boolean);
+  return i;
+}
+const CHECK_DAY = 15, CHECK_FROM = "2026-12-15";
+function the15th(iso: string, add?: number) { const y = +iso.slice(0, 4), m = +iso.slice(5, 7) - 1 + (add || 0); return new Date(Date.UTC(y, m, CHECK_DAY)).toISOString().slice(0, 10); }
+async function checkStatus(tok: unknown, locIn: unknown) {
+  await user(tok); const loc = locName(clean(locIn || "", 60));
+  const ks = (await rows("Checks")).filter((k) => locName(k.location).toUpperCase() === loc.toUpperCase()), open = ks.find((k) => k.status === "open"), done = ks.filter((k) => k.status === "done").sort((a, b) => String(b.doneAt).localeCompare(String(a.doneAt)));
+  const last = done[0];
+  const today = todayIso(), cur = +today.slice(8, 10) >= CHECK_DAY ? the15th(today, 0) : the15th(today, -1);
+  let due = false, dueOn;
+  if (cur < CHECK_FROM) dueOn = CHECK_FROM;
+  else { const doneThis = done.some((k) => String(k.doneAt).slice(0, 10) >= cur); due = !open && !doneThis; dueOn = doneThis ? the15th(cur, 1) : cur; }
+  return { open: open ? open.id : "", last: last ? { id: last.id, at: String(last.doneAt).slice(0, 16), by: last.doneBy } : null, due: due, dueOn: dueOn, every: "month",
+    loc: loc, recent: done.slice(0, 6).map((k) => ({ id: k.id, at: String(k.doneAt).slice(0, 16), by: k.doneBy, note: k.note || "" })) };
+}
+const READS: Record<string, (...a: any[]) => Promise<unknown>> = { stock, batches, batchGet, carton, deliveries, toMake, transfers, transferGet, checkStatus };
 /* shadow mode: the page sends whether the Supabase answer matched the Apps Script one */
 async function shadow(b: Row) {
   const u = await user(b.tok);
@@ -194,6 +293,7 @@ Deno.serve(async (req) => {
     if (b.fn === "push") res = { ok: true, result: await push(b) };
     else if (b.fn === "ping") res = { ok: true, result: "pong" };
     else if (b.fn === "shadow") res = { ok: true, result: await shadow(b) };
+    else if (b.fn === "live") res = { ok: true, result: ((await cfg("live")) || []).filter((f: string) => READS[f]) };   // screens switched to Supabase reads
     else if (READS[b.fn]) res = { ok: true, result: await READS[b.fn](...(Array.isArray(b.args) ? b.args : [])) };
     else throw new Error("Unknown action.");
   } catch (e) {
