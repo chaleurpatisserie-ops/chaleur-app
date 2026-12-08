@@ -2454,8 +2454,9 @@ let SB_LIVE = (() => { try { return JSON.parse(localStorage.getItem('beku_sblive
 fetch('https://wjmxczrwkmgvyjapwkqc.supabase.co/functions/v1/beku', { method: 'POST', credentials: 'omit', headers: { 'Content-Type': 'text/plain' }, body: JSON.stringify({ fn: 'live' }) })
   .then(r => r.json()).then(j => { if (!j.ok) return; const m = {}; (j.result || []).forEach(f => { if (SB_SHADOW[f]) m[f] = 1; }); SB_LIVE = m; try { localStorage.setItem('beku_sblive', JSON.stringify(m)); } catch (e) {} }).catch(() => {});
 const SB_PEND = new Set();
+const sbWait = () => SB_PEND.size ? Promise.race([Promise.allSettled([...SB_PEND]), new Promise(r => setTimeout(r, 1500))]) : Promise.resolve();
 function sbLive(fn, args) {
-  const wait = SB_PEND.size ? Promise.race([Promise.allSettled([...SB_PEND]), new Promise(r => setTimeout(r, 1500))]) : Promise.resolve();
+  const wait = sbWait();
   const gasCall = () => { const t0 = Date.now(); return fetch(API, { method: 'POST', credentials: 'omit', redirect: 'follow', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ fn: fn, args: args }) }).then(r => r.json()).then(j => { if (j.sb) sbFwd(j.sb); return { j: j, ms: Date.now() - t0 }; }); };
   return wait.then(() => sbRead(fn, args)).then(x => {
     if (!x.j.ok) throw 0;   // any Supabase error: ask Apps Script instead
@@ -3086,7 +3087,7 @@ async function scanView(target) {
     const cnt = t => { const n = t.status === 'loading' ? t.count : t.received, c = $('#scnt'); if (c) c.innerHTML = n + ' <span style="font-size:18px;color:var(--muted)">' + (t.status === 'loading' ? 'loaded' : '/ ' + t.count + ' received') + '</span>'; };
     api('transferGet', S.tok, trf).then(cnt).catch(() => {});
     const okSet = new Set();
-    const pre = id => sbRead('scanCheck', [S.tok, 'transfer', trf, id]).then(x => { if (!x.j.ok) return null; const p = x.j.result; if (p.ok && okSet.has(id)) p.msg = /receiv/i.test(p.msg) ? 'Already received' : 'Already loaded'; if (p.ok) okSet.add(id);
+    const pre = id => sbWait().then(() => sbRead('scanCheck', [S.tok, 'transfer', trf, id])).then(x => { if (!x.j.ok || /not found\.$/i.test(x.j.result.msg) && /^Transfer/.test(x.j.result.msg)) return null; const p = x.j.result; if (p.ok && okSet.has(id)) p.msg = /receiv/i.test(p.msg) ? 'Already received' : 'Already loaded'; if (p.ok) okSet.add(id);
       const sl = $('#sl'); if (sl) sl.innerHTML = p.ok ? '<b style="color:var(--pistachio-d);font-size:16px">✓ ' + esc(p.msg) + '</b><br>' + esc(id) + (p.name ? ' · ' + esc(p.name) : '') : '<span style="color:var(--bubblegum-d)"><b>Not scanned:</b> ' + esc(p.msg) + '</span>';
       snd(p.ok ? 'ok' : 'bad'); if (!p.ok) { toast(p.msg, 4000); if (navigator.vibrate) navigator.vibrate([60, 60, 60]); } return p; });
     const many = ids => api('scanMany', S.tok, 'transfer', trf, ids).then(r => { cnt(r.info); renderXl(r.info); return r.results.map(x => (!x.ok && /not in this transfer/i.test(x.err || '') && r.info.status !== 'loading' && okSet.has(x.id)) ? { id: x.id, ok: true, msg: 'Already received' } : { id: x.id, ok: x.ok, msg: x.msg, err: x.err }); });
@@ -3100,7 +3101,7 @@ async function scanView(target) {
     $('#og').onclick = async () => { const v = idFrom($('#cid').value); if (!v) return toast('That is not a carton number.'); $('#cid').value = ''; await hit(v); };
     const cnt = s => { const c = $('#scnt'); if (c && s) c.innerHTML = s.found + ' <span style="font-size:18px;color:var(--muted)">/ ' + s.expected + ' found</span>'; };
     const okSet = new Set();
-    const pre = id => sbRead('scanCheck', [S.tok, 'check', chk, id]).then(x => { if (!x.j.ok) return null; const p = x.j.result; if (okSet.has(id)) { p.ok = true; p.verdict = 'dup'; p.msg = 'Already counted'; } else if (p.ok) okSet.add(id);
+    const pre = id => sbWait().then(() => sbRead('scanCheck', [S.tok, 'check', chk, id])).then(x => { if (!x.j.ok || /^Stock check not found/.test(x.j.result.msg)) return null; const p = x.j.result; if (okSet.has(id)) { p.ok = true; p.verdict = 'dup'; p.msg = 'Already counted'; } else if (p.ok) okSet.add(id);
       const col = p.verdict === 'found' ? 'var(--pistachio-d)' : p.verdict === 'dup' ? 'var(--muted)' : '#E5484D', sl = $('#sl');
       if (sl) sl.innerHTML = '<b style="color:' + col + ';font-size:16px">' + (p.verdict === 'found' ? '✓ ' : p.verdict === 'dup' ? '' : '⚠️ ') + esc(p.msg) + '</b><br>' + esc(id) + (p.name ? ' · ' + esc(p.name) : '') + (p.expired ? '<br><b style="color:#E5484D">EXPIRED (' + esc(p.bb) + ') – take it out</b>' : '');
       snd(p.verdict === 'found' ? 'ok' : p.verdict === 'dup' ? 'scan' : 'bad'); if (!p.ok) { toast(p.msg, 4000); if (navigator.vibrate) navigator.vibrate([60, 60, 60]); } return p; });
