@@ -293,6 +293,7 @@ Deno.serve(async (req) => {
     if (b.fn === "push") res = { ok: true, result: await push(b) };
     else if (b.fn === "ping") res = { ok: true, result: "pong" };
     else if (b.fn === "shadow") res = { ok: true, result: await shadow(b) };
+    else if (b.fn === "live") res = { ok: true, result: ((await cfg("live")) || []).filter((f: string) => READS[f]) };   // screens switched to Supabase reads
     else if (READS[b.fn]) res = { ok: true, result: await READS[b.fn](...(Array.isArray(b.args) ? b.args : [])) };
     else throw new Error("Unknown action.");
   } catch (e) {

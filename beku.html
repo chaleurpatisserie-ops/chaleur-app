@@ -2439,13 +2439,33 @@ function api(fn, ...args) {
   return api0(fn, ...args);
 }
 function api0(fn, ...args) {
+  if (SB_LIVE[fn]) return sbLive(fn, args);
   const t0 = Date.now(), sh = SB_SHADOW[fn] ? sbRead(fn, args) : null;
   return fetch(API, { method: 'POST', credentials: 'omit', redirect: 'follow', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ fn: fn, args: args }) })
     .then(r => r.json()).then(j => { if (j.sb) sbFwd(j.sb); if (!j.ok) { const e = new Error(j.error || 'Something went wrong.'); e.server = true; throw e; } if (sh) sbCompare(fn, args, j.result, Date.now() - t0, sh); return j.result; });
 }
 /* Supabase step 2b (8 Dec): side-by-side test. For these reads the page also asks Supabase, compares the two answers quietly and logs the result.
    The screen still shows the Apps Script answer. */
-const SB_SHADOW = { stock: 1, batches: 1, batchGet: 1, carton: 1 };
+const SB_SHADOW = { stock: 1, batches: 1, batchGet: 1, carton: 1, deliveries: 1, toMake: 1, transfers: 1, transferGet: 1, checkStatus: 1 };
+/* Switched screens (list kept in Supabase config 'live', so a screen is switched on or off without a page update).
+   A switched read waits for this phone's own unsent change packets (at most 1.5 s), asks Supabase, and falls back to Apps Script on any error.
+   Apps Script is still asked in the background and the two answers are compared, so the log keeps checking switched screens too. */
+let SB_LIVE = (() => { try { return JSON.parse(localStorage.getItem('beku_sblive') || '{}'); } catch (e) { return {}; } })();
+fetch('https://wjmxczrwkmgvyjapwkqc.supabase.co/functions/v1/beku', { method: 'POST', credentials: 'omit', headers: { 'Content-Type': 'text/plain' }, body: JSON.stringify({ fn: 'live' }) })
+  .then(r => r.json()).then(j => { if (!j.ok) return; const m = {}; (j.result || []).forEach(f => { if (SB_SHADOW[f]) m[f] = 1; }); SB_LIVE = m; try { localStorage.setItem('beku_sblive', JSON.stringify(m)); } catch (e) {} }).catch(() => {});
+const SB_PEND = new Set();
+function sbLive(fn, args) {
+  const wait = SB_PEND.size ? Promise.race([Promise.allSettled([...SB_PEND]), new Promise(r => setTimeout(r, 1500))]) : Promise.resolve();
+  const gasCall = () => { const t0 = Date.now(); return fetch(API, { method: 'POST', credentials: 'omit', redirect: 'follow', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ fn: fn, args: args }) }).then(r => r.json()).then(j => { if (j.sb) sbFwd(j.sb); return { j: j, ms: Date.now() - t0 }; }); };
+  return wait.then(() => sbRead(fn, args)).then(x => {
+    if (!x.j.ok) throw 0;   // any Supabase error: ask Apps Script instead
+    gasCall().then(g => { if (g.j.ok) sbCompare(fn, args, g.j.result, g.ms, Promise.resolve(x)); }).catch(() => {});
+    return x.j.result;
+  }).catch(e => {
+    if (e && e.server) throw e;
+    return gasCall().then(g => { if (!g.j.ok) { const er = new Error(g.j.error || 'Something went wrong.'); er.server = true; throw er; } return g.j.result; });
+  });
+}
 function sbRead(fn, args) { const t0 = Date.now(); return fetch(SB_FN, { method: 'POST', credentials: 'omit', headers: { 'Content-Type': 'text/plain' }, body: JSON.stringify({ fn: fn, args: args }) }).then(r => r.json()).then(j => ({ j: j, ms: Date.now() - t0 })).catch(e => ({ j: { ok: false, error: String(e && e.message || e) }, ms: Date.now() - t0 })); }
 function sbCompare(fn, args, gas, msGas, sh) { sh.then(x => {
   const a = JSON.stringify(gas), b = x.j.ok ? JSON.stringify(x.j.result) : 'ERROR ' + x.j.error, same = a === b;
@@ -2455,7 +2475,7 @@ function sbCompare(fn, args, gas, msGas, sh) { sh.then(x => {
 /* Supabase step 2a (8 Dec): the backend adds a signed packet of the rows a call changed; pass it on in the background so the Supabase copy is current at once.
    Nobody waits for it; if it fails, the 5-minute copy catches up. */
 const SB_FN = 'https://wjmxczrwkmgvyjapwkqc.supabase.co/functions/v1/beku';
-function sbFwd(pk) { try { fetch(SB_FN, { method: 'POST', credentials: 'omit', keepalive: JSON.stringify(pk).length < 60000, headers: { 'Content-Type': 'text/plain' }, body: JSON.stringify({ fn: 'push', p: pk.p, s: pk.s }) }).catch(() => {}); } catch (e) {} }
+function sbFwd(pk) { try { const pr = fetch(SB_FN, { method: 'POST', credentials: 'omit', keepalive: JSON.stringify(pk).length < 60000, headers: { 'Content-Type': 'text/plain' }, body: JSON.stringify({ fn: 'push', p: pk.p, s: pk.s }) }).catch(() => {}); SB_PEND.add(pr); pr.finally(() => SB_PEND.delete(pr)); } catch (e) {} }
 /* sounds: scan = short high beep when a QR is read, ok = two rising notes when the carton is loaded / added / counted, bad = low buzz */
 let AC = null;
 function snd(k) { try {
