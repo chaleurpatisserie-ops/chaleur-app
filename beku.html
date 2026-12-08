@@ -2419,8 +2419,9 @@ try { if (/\/office\.html/.test(document.referrer)) sessionStorage.setItem('beku
 function caBack() { try { return sessionStorage.getItem('beku_from') || 'index.html'; } catch (e) { return 'index.html'; } }
 /* speed: read calls answer at once from the last copy on this phone, then refresh in the background and redraw only if something changed */
 const RD = { whOverview: 1, stickerList: 1, ordersNew: 1, ordersToPack: 1, deliveries: 1, toMake: 1, checkStatus: 1, stock: 1, batches: 1, deliveryGet: 1, batchGet: 1, transfers: 1, transferGet: 1, prints: 1, checkGet: 1 };
-const RC = (() => { try { return JSON.parse(sessionStorage.getItem('beku_rc') || '{}'); } catch (e) { return {}; } })();
-let rcT = 0; const rcSave = () => { clearTimeout(rcT); rcT = setTimeout(() => { try { sessionStorage.setItem('beku_rc', JSON.stringify(RC)); } catch (e) { for (const k in RC) delete RC[k]; } }, 300); };
+/* 8 Dec: kept on the phone (not only this tab), so opening the app again shows the last screen at once while it refreshes */
+const RC = (() => { try { return JSON.parse(localStorage.getItem('beku_rc') || sessionStorage.getItem('beku_rc') || '{}'); } catch (e) { return {}; } })();
+let rcT = 0; const rcSave = () => { clearTimeout(rcT); rcT = setTimeout(() => { try { const js = JSON.stringify(RC); if (js.length > 3e6) throw 0; localStorage.setItem('beku_rc', js); } catch (e) { for (const k in RC) delete RC[k]; try { localStorage.removeItem('beku_rc'); } catch (x) {} } }, 300); };
 let bgT = 0;
 function bgRedraw() { clearTimeout(bgT); bgT = setTimeout(async () => {
   const a = document.activeElement; if (a && /INPUT|TEXTAREA|SELECT/.test(a.tagName)) return;
@@ -2431,7 +2432,7 @@ function api(fn, ...args) {
   if (RD[fn]) {
     const key = fn + JSON.stringify(args), hit = RC[key], h0 = location.hash;
     const net = api0(fn, ...args).then(r => { const js = JSON.stringify(r); if (!hit || hit.j !== js) { RC[key] = { j: js, t: Date.now() }; rcSave(); if (hit && !S.bg && location.hash === h0) bgRedraw(); } return r; });
-    if (hit && Date.now() - hit.t < 30 * 60000) { net.catch(() => {}); return Promise.resolve(JSON.parse(hit.j)); }
+    if (hit && Date.now() - hit.t < 12 * 3600000) { net.catch(() => {}); return Promise.resolve(JSON.parse(hit.j)); }
     return net;
   }
   if (!/^(catalog|login|logout|me|photoData|deliveryPhotoData|monthReport|deliveryHistory|loginCA|printLog)$/.test(fn)) { for (const k in RC) delete RC[k]; rcSave(); }
@@ -2451,7 +2452,7 @@ function snd(k) { try {
 ['touchstart', 'click'].forEach(ev => document.addEventListener(ev, () => { try { AC = AC || new (window.AudioContext || window.webkitAudioContext)(); if (AC.state === 'suspended') AC.resume(); } catch (e) {} }, { passive: true }));
 function toast(m, ms) { const t = document.createElement('div'); t.className = 'toast'; t.textContent = m; document.body.appendChild(t); setTimeout(() => t.remove(), ms || 2600); }
 function fail(e) { if (/sign in/i.test(e.message)) { signOut(true); return; } toast(e.message || 'Something went wrong.', 4000); }
-function signOut(silent) { if (S.tok) api('logout', S.tok).catch(() => {}); S.tok = ''; localStorage.removeItem('beku_tok'); if (silent) toast('Please sign in again.'); route(); }
+function signOut(silent) { if (S.tok) api('logout', S.tok).catch(() => {}); S.tok = ''; localStorage.removeItem('beku_tok'); for (const k in RC) delete RC[k]; try { localStorage.removeItem('beku_rc'); localStorage.removeItem('beku_bs'); } catch (e) {} if (silent) toast('Please sign in again.'); route(); }
 const TZ = 'Asia/Kuala_Lumpur';
 function nowParts() { const d = new Date(); return { today: d.toLocaleDateString('en-GB', { timeZone: TZ, weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' }).replace(',', ''), now: d.toLocaleTimeString('en-US', { timeZone: TZ, hour: 'numeric', minute: '2-digit' }).toLowerCase(), iso: d.toLocaleDateString('en-CA', { timeZone: TZ }) }; }
 setInterval(() => document.querySelectorAll('[data-clock]').forEach(e => { const p = nowParts(); e.textContent = p.today + ' · ' + p.now; }), 20000);
