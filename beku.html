@@ -2868,7 +2868,7 @@ async function printView(id) {
   const bt = !!navigator.bluetooth, isA = /Android/i.test(navigator.userAgent);
   const pdfName = b.batch + ' stickers.pdf';
   const isI = /iPhone|iPad|iPod/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
-  const here = location.origin + location.pathname + '#print/' + encodeURIComponent(id);
+  const here = location.origin + location.pathname + '#print/' + encodeURIComponent(id), nMin = list.length ? Math.min(...list.map(c => +c.n)) : 1, nMax = list.length ? Math.max(...list.map(c => +c.n)) : 1;
   const btBlock = bt ? '<button class="btn" id="pb">' + ic('print', '#FFFDFA') + 'Print ' + list.length + ' on the B4</button><div id="bs" class="sub" style="font-size:13px">Turn on the B4 + Bluetooth. <b>Close the NIIMBOT app first</b> (it holds the printer). Tap print, pick the B4 in the list.</div>'
     : '<div class="alert y" style="display:flex;flex-direction:column;gap:8px"><b>Direct printing needs another browser on this phone.</b>' +
       (isI ? '<span>iPhone: install the free <b>Bluefy</b> app (Safari cannot use Bluetooth). Copy the link, open Bluefy, paste it, sign in once. Then you can print straight to the B4.</span><a class="btn s" style="min-height:44px" href="https://apps.apple.com/app/id1492822055" target="_blank" rel="noopener">Get Bluefy (App Store)</a>'
@@ -2877,11 +2877,21 @@ async function printView(id) {
   const pdfBlock = '<button class="btn' + (bt ? ' s' : '') + '" id="pa">' + ic(bt ? 'share' : 'print', bt ? null : '#FFFDFA') + (bt ? 'Or download PDF for NIIMBOT' : 'Download PDF · ' + files.length + ' stickers') + '</button>' +
     '<div class="card txt" style="font-size:' + (bt ? '13' : '14') + 'px;line-height:1.7"><b>PDF in NIIMBOT</b><br>1. Tap <b>Download PDF</b>' + (isA ? '' : ', then <b>Save to Files</b>') + '.<br>2. Open <b>NIIMBOT</b> → new label <b>100×100</b>.<br>3. <b>Add</b> → swipe → <b>PDF Print</b> → pick <b>' + esc(pdfName) + '</b>.<br>4. Print. One page = one sticker.</div>';
   $('#pr').outerHTML = '<div style="display:flex;flex-direction:column;gap:10px">' + btBlock + (EAN[b.sku] ? '<a class="btn s" href="#barcode/' + encodeURIComponent(b.batch) + '">' + ic('print') + 'Barcode stickers (30×15)</a>' : '') + pdfBlock +
+    '<div class="card" style="display:flex;flex-direction:column;gap:8px"><b>Print some only</b><div class="sub" style="font-size:13px">Stopped halfway? Print from the next number. Same number in both boxes = one sticker.</div>' +
+    '<div style="display:flex;gap:8px"><label class="lb" style="flex:1">From carton<input type="number" inputmode="numeric" id="rf" min="' + nMin + '" max="' + nMax + '" value="' + nMin + '"></label><label class="lb" style="flex:1">To carton<input type="number" inputmode="numeric" id="rt" min="' + nMin + '" max="' + nMax + '" value="' + nMax + '"></label></div>' +
+    (bt ? '<button class="btn s" id="rb">' + ic('print') + '<span id="rbl">Print on the B4</span></button>' : '') + '<button class="btn s" id="rp">' + ic('share') + '<span id="rpl">Download PDF</span></button></div>' +
     '<a class="btn s" href="#batch/' + encodeURIComponent(id) + '">Done printing · go to packing</a>' +
-    '<div class="sub" style="font-size:13px">Reprint one carton: tap its sticker below.</div></div>';
+    '<div class="sub" style="font-size:13px">Print one sticker: tap it below.</div></div>';
+  /* 8 Dec (Alfred): reprint a range From–To (or one), and after a stop the From box is set to the next carton */
+  const pick = () => { const f = Math.round(+$('#rf').value), t = Math.round(+$('#rt').value), lo = Math.min(f, t), hi = Math.max(f, t); const ix = []; list.forEach((c, i) => { if (+c.n >= lo && +c.n <= hi) ix.push(i); }); return ix; };
+  const rlab = () => { const ix = pick(), w = ix.length ? (ix.length === 1 ? 'carton ' + list[ix[0]].n : ix.length + ' stickers · ' + list[ix[0]].n + ' to ' + list[ix[ix.length - 1]].n) : 'none'; if ($('#rbl')) $('#rbl').textContent = 'Print on the B4 · ' + w; $('#rpl').textContent = 'Download PDF · ' + w; };
+  $('#rf').oninput = rlab; $('#rt').oninput = rlab; rlab();
+  const resume = (ix, ok) => { if (ok || !BT_DONE || BT_DONE >= ix.length) return; const nx = list[ix[BT_DONE]].n; $('#rf').value = nx; $('#rt').value = list[ix[ix.length - 1]].n; rlab(); toast('Stopped after carton ' + list[ix[BT_DONE - 1]].n + '. "Print some only" is set to carry on from ' + nx + '.', 7000); };
+  if (bt) $('#rb').onclick = async () => { const ix = pick(); if (!ix.length) return toast('No carton in that range.'); const ok = await btPrint(ix.map(i => canvases[i]), $('#rb'), $('#bs')); if (BT_DONE) api('printLog', S.tok, b.batch, ix.slice(0, BT_DONE).map(i => list[i].n), 'reprint').catch(() => {}); resume(ix, ok); };
+  $('#rp').onclick = async () => { const ix = pick(); if (!ix.length) return toast('No carton in that range.'); if (await savePdf(ix.map(i => canvases[i]), b.batch + ' stickers ' + list[ix[0]].n + '-' + list[ix[ix.length - 1]].n + '.pdf')) api('printLog', S.tok, b.batch, ix.map(i => list[i].n), 'reprint').catch(() => {}); };
   $('#pa').onclick = async () => { if (b.prints && b.prints.length && !confirm('This batch was printed before. Download all ' + canvases.length + ' stickers again?')) return; if (await savePdf([...canvases], pdfName)) { api('printLog', S.tok, b.batch, list.map(c => c.n), 'all').catch(() => {}); b.prints = (b.prints || []).concat([{}]); } };
   const cpl = $('#cpl'); if (cpl) cpl.onclick = async () => { try { await navigator.clipboard.writeText(here); toast('Link copied'); } catch (e) { prompt('Copy this link:', here); } };
-  if (bt) $('#pb').onclick = async () => { if (b.prints && b.prints.length && !confirm('This batch was printed before. Print all ' + canvases.length + ' again?')) return; if (await btPrint(canvases, $('#pb'), $('#bs'))) { api('printLog', S.tok, b.batch, list.map(c => c.n), 'all').catch(() => {}); b.prints = (b.prints || []).concat([{}]); } };
+  if (bt) $('#pb').onclick = async () => { if (b.prints && b.prints.length && !confirm('This batch was printed before. Print all ' + canvases.length + ' again?')) return; const ix = list.map((c, i) => i), ok = await btPrint(canvases, $('#pb'), $('#bs')); if (ok) { api('printLog', S.tok, b.batch, list.map(c => c.n), 'all').catch(() => {}); b.prints = (b.prints || []).concat([{}]); } else { if (BT_DONE) api('printLog', S.tok, b.batch, list.slice(0, BT_DONE).map(c => c.n), 'reprint').catch(() => {}); resume(ix, ok); } };
   app.querySelectorAll('#th a').forEach((a, i) => { a.onclick = async e => { e.preventDefault(); if (!confirm('Reprint sticker for carton ' + list[i].n + '?')) return;
     if (bt && confirm('Print carton ' + list[i].n + ' straight to the B4 by Bluetooth? (Cancel = download PDF)')) { if (await btPrint([canvases[i]], $('#pb'), $('#bs'))) api('printLog', S.tok, b.batch, [list[i].n], 'reprint').catch(() => {}); return; }
     if (await savePdf([canvases[i]], list[i].carton + '.pdf')) api('printLog', S.tok, b.batch, [list[i].n], 'reprint').catch(() => {}); }; });
@@ -2898,7 +2908,7 @@ async function savePdf(canvases, name, wmm, hmm) {
 }
 
 /* ---------------- direct print to NIIMBOT B4 over Bluetooth (Android Chrome) ---------------- */
-let NB = null, NBC = null;
+let NB = null, NBC = null, BT_DONE = 0;   // BT_DONE: stickers finished in the last print run (to carry on after a stop)
 function bdens() { return 1; } /* fixed: Lightest (Alfred, 13 Nov) */
 /* pure black/white copy: no grey edges for the print head to smear */
 function bw(cv) {
@@ -2910,7 +2920,7 @@ function bw(cv) {
 function loadNB() { return NB ? Promise.resolve(NB) : new Promise((res, rej) => { const s = document.createElement('script'); s.src = 'beku/niimbluelib.min.js'; s.onload = () => { NB = window.niimbluelib; res(NB); }; s.onerror = () => rej(new Error('Could not load the printer module. Check internet.')); document.head.appendChild(s); }); }
 async function btPrint(canvases, btn, st) {
   const say = m => { if (st) st.textContent = m; };
-  btn.disabled = true;
+  btn.disabled = true; BT_DONE = 0;
   try {
     const nb = await loadNB();
     if (!NBC || !NBC.isConnected()) { say('Pick your NIIMBOT in the list…'); NBC = new nb.NiimbotBluetoothClient(); await NBC.connect(); }
@@ -2923,7 +2933,7 @@ async function btPrint(canvases, btn, st) {
       await pt.printInit();
       for (let i = 0; i < canvases.length; i++) {
         const enc = nb.ImageEncoder.encodeCanvas(bw(canvases[i]), nb.PageColorType ? nb.PageColorType.SingleColor : 0, meta ? meta.printDirection : 'top');
-        await pt.printPage(enc, 1); await pt.waitForPageFinished();
+        await pt.printPage(enc, 1); await pt.waitForPageFinished(); BT_DONE = i + 1;
         say('Printing ' + (i + 1) + ' / ' + canvases.length + '…');
       }
       await pt.waitForFinished();
