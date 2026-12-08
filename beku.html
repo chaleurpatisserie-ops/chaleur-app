@@ -3113,8 +3113,9 @@ async function scanView(target) {
   }
   if (chk) {
     app.innerHTML = hdr('stock check', '#check/' + encodeURIComponent(chk)) + '<div class="wrap"><div id="cam"><div class="card" style="color:var(--muted)">Starting camera…</div></div>' +
-      '<div id="sl" class="card txt" style="font-size:14px">Scan <b>every carton</b> in the freezer, one by one. Each one is counted once.</div><div id="scnt" class="disp" style="font-size:30px;margin:2px 4px 10px"></div><a class="btn" href="#check/' + encodeURIComponent(chk) + '">Done scanning · see result</a>' +
+      '<div id="cwh" class="sub" style="font-size:14px"></div><div id="sl" class="card txt" style="font-size:14px">Scan <b>every carton</b> in the freezer, one by one. Each one is counted once.</div><div id="scnt" class="disp" style="font-size:30px;margin:2px 4px 10px"></div><a class="btn" href="#check/' + encodeURIComponent(chk) + '">Done scanning · see result</a>' +
       '<label class="lb">Or type the carton number<input type="text" id="cid" placeholder="PG101-261113-A-07" autocapitalize="characters"></label><button class="btn s" id="og">Count carton</button></div>';
+    api('checkGet', S.tok, chk).then(k => { const w = $('#cwh'); if (w) w.innerHTML = 'Counting at <b>' + esc(pp(k.loc || 'HQ Freezer')) + '</b> · <a href="#check/' + encodeURIComponent(chk) + '">wrong place?</a>'; }).catch(() => {});
     const hit = async id => { await countInto(chk, id, m => { const sl = $('#sl'); if (sl) sl.innerHTML = m; }); return true; };
     $('#og').onclick = async () => { const v = idFrom($('#cid').value); if (!v) return toast('That is not a carton number.'); $('#cid').value = ''; await hit(v); };
     const cnt = s => { const c = $('#scnt'); if (c && s) c.innerHTML = s.found + ' <span style="font-size:18px;color:var(--muted)">/ ' + s.expected + ' found</span>'; };
@@ -3269,12 +3270,20 @@ function checkCard(cs, loc) {
     '<button class="btn' + (cs.due ? '' : ' s') + '" id="cks" data-loc="' + esc(loc) + '">' + ic('scan', cs.due ? '#FFFDFA' : null) + 'Start stock check</button>' +
     (cs.recent.length ? '<div class="sub" style="font-size:12.5px">Past checks: ' + cs.recent.map(r => '<a href="#check/' + encodeURIComponent(r.id) + '">' + esc(r.at.slice(0, 10)) + '</a>').join(' · ') + '</div>' : '') + '</div>';
 }
+const CHECK_LOCS = ['HQ Freezer', 'PowerPro Warehouse'];
 function dmyIso(i) { return i ? i.slice(8, 10) + '/' + i.slice(5, 7) + '/' + i.slice(0, 4) : ''; }
 function bindCheckCard() {
-  const b = $('#cks'); if (b) b.onclick = async () => {
-    const loc = b.dataset.loc || 'HQ Freezer';
-    if (!confirm('Start a stock check now?\n\nScan EVERY carton at ' + loc + '. Do not pick, send or move cartons until you finish.')) return;
-    b.disabled = true; try { const k = await api('checkStart', S.tok, loc); location.hash = '#check/' + encodeURIComponent(k.id); } catch (e) { fail(e); b.disabled = false; }
+  /* 9 Dec (Alfred): pick where you are counting first (a check was started for HQ while standing at PowerPro) */
+  const b = $('#cks'); if (b) b.onclick = () => {
+    const box = document.createElement('div'); box.style.cssText = 'display:flex;flex-direction:column;gap:8px';
+    box.innerHTML = '<b style="font-size:15px">Where are you counting now?</b>' + CHECK_LOCS.map(l => '<button class="btn s" data-cl="' + esc(l) + '">' + ic('scan') + esc(pp(l)) + '</button>').join('');
+    b.replaceWith(box);
+    box.querySelectorAll('[data-cl]').forEach(x => x.onclick = async () => {
+      const loc = x.dataset.cl;
+      if (!confirm('Start a stock check at ' + pp(loc) + '?\n\nScan EVERY carton at ' + pp(loc) + '. Do not pick, send or move cartons until you finish.')) return;
+      box.querySelectorAll('button').forEach(y => y.disabled = true);
+      try { const k = await api('checkStart', S.tok, loc); location.hash = '#check/' + encodeURIComponent(k.id); } catch (e) { fail(e); box.querySelectorAll('button').forEach(y => y.disabled = false); }
+    });
   };
 }
 async function checkView(id) {
@@ -3291,6 +3300,8 @@ async function checkView(id) {
     '<div class="row"><div><div class="disp" style="font-size:40px">' + k.found + '<span style="font-size:22px;color:var(--muted)"> / ' + k.expected + '</span></div><div class="sub" style="font-size:14px">cartons found</div></div>' +
       '<div style="text-align:right;font-size:13px">' + (k.missing.length ? '<b style="color:#E5484D">' + k.missing.length + ' not found yet</b>' : '<b style="color:var(--pistachio-d)">All found ✓</b>') + (k.odd.length ? '<br><b style="color:var(--lemon-d)">' + k.odd.length + ' should not be here</b>' : '') + '</div></div>' +
     '<div class="bar"><i style="width:' + pct + '%"></i></div>' +
+    (open ? '<div class="card" style="display:flex;flex-direction:column;gap:8px"><div class="row"><span class="sub" style="font-size:13px">Counting at</span><b style="font-size:16px">' + esc(pp(k.loc || 'HQ Freezer')) + '</b></div>' +
+      '<button class="btn s" id="cmv" style="min-height:44px;font-size:14px">Wrong place? Change location</button></div>' : '') +
     (open ? '<a class="btn" href="#scan/' + encodeURIComponent(k.id) + '">' + ic('scan', '#FFFDFA') + 'Scan cartons</a>' : '') +
     '<div class="line tbl" style="padding:0"><div style="font-weight:700"><span>Product</span><b>found / expected</b></div>' + (k.products.length ? k.products.map(p => '<div><span>' + esc(title(p.name)) + '</span><b style="color:' + (p.found === p.exp ? 'var(--pistachio-d)' : 'var(--ink)') + '">' + (p.found === p.exp ? '✓ ' : '') + p.found + ' / ' + p.exp + '</b></div>').join('') : '<div><span class="sub">No cartons expected in stock.</span><b></b></div>') + '</div>' +
     (k.expired.length ? '<div class="alert r"><b>Expired, take out of the freezer:</b> ' + k.expired.map(esc).join(', ') + '</div>' : '') +
@@ -3303,6 +3314,11 @@ async function checkView(id) {
     f.disabled = true;
     try { const r = await api('checkFinish', S.tok, id, $('#cnote').value); await checkView(id); $('#crep').innerHTML = '<div class="alert g"><b>Stock check finished.</b> ' + (r.queued ? 'Report posted to the BEKU ORDER group.' : 'Could not post to the group: send it below.') + '</div><div class="card txt" style="white-space:pre-line">' + esc(r.report) + '</div>' + (r.queued ? '' : '<a class="btn w" href="https://wa.me/?text=' + encodeURIComponent(r.report) + '" target="_blank" rel="noopener">' + ic('share', '#fff') + 'Send report on WhatsApp</a>'); $('#crep').style.cssText = 'display:flex;flex-direction:column;gap:10px'; }
     catch (e) { fail(e); f.disabled = false; }
+  };
+  const mv = $('#cmv'); if (mv) mv.onclick = async () => {
+    const to = CHECK_LOCS.find(l => l !== (k.loc || 'HQ Freezer')) || 'HQ Freezer';
+    if (!confirm('Change this stock check to ' + pp(to) + '?\n\nThe cartons you already scanned are kept and checked against ' + pp(to) + ' instead.')) return;
+    mv.disabled = true; try { await api('checkMove', S.tok, id, to); toast('Now counting at ' + pp(to)); checkView(id); } catch (e) { fail(e); mv.disabled = false; }
   };
   const cx = $('#ccx'); if (cx) cx.onclick = async () => { if (!confirm('Cancel this stock check? Nothing is changed in stock.')) return; try { await api('checkCancel', S.tok, id); location.hash = '#stock'; } catch (e) { fail(e); } };
   app.querySelectorAll('[data-rs]').forEach(b => b.onclick = async () => {
