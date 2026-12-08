@@ -6,7 +6,7 @@ import postgres from "npm:postgres@3.4.5";
 
 const sql = postgres(Deno.env.get("SUPABASE_DB_URL")!, { prepare: false, max: 3 });
 const ORIGINS = ["https://chaleurpatisserie-ops.github.io"];
-const TABS: Record<string, string> = { batches: "batch", cartons: "carton", deliveries: "id", transfers: "id", checks: "id", prints: "sheet_row", log: "sheet_row", speed: "sheet_row", sessions: "h", config: "k" };
+const TABS: Record<string, string> = { batches: "batch", cartons: "carton", deliveries: "id", transfers: "id", checks: "id", checkscans: "sheet_row", prints: "sheet_row", log: "sheet_row", speed: "sheet_row", sessions: "h", config: "k" };
 
 function cors(req: Request) {
   const o = req.headers.get("origin") || "";
@@ -62,7 +62,7 @@ const isWh = (l: unknown) => /warehouse/i.test(String(l || ""));
 const isMgr = (u: { role?: string }) => /owner|manager|office|admin|director/.test(String(u.role || ""));
 function needOf(d: Row) { try { return JSON.parse(d.need || "[]").filter((i: Row) => !i.sample); } catch { return []; } }
 const NUMS: Record<string, string[]> = { batches: ["pcs", "cartons"], cartons: ["n", "of"], deliveries: ["cartons"], prints: ["count"] };
-const tabs: Record<string, string> = { Batches: "batches", Cartons: "cartons", Deliveries: "deliveries", Prints: "prints", Transfers: "transfers", Checks: "checks" };
+const tabs: Record<string, string> = { Batches: "batches", Cartons: "cartons", Deliveries: "deliveries", Prints: "prints", Transfers: "transfers", Checks: "checks", CheckScans: "checkscans" };
 async function rows(tab: string): Promise<Row[]> {
   const t = tabs[tab];
   const r = await sql.unsafe(`select * from ${t} order by sheet_row nulls last`);  // sheet order, as Apps Script reads it
@@ -277,6 +277,26 @@ async function checkStatus(tok: unknown, locIn: unknown) {
   return { open: open ? open.id : "", last: last ? { id: last.id, at: String(last.doneAt).slice(0, 16), by: last.doneBy } : null, due: due, dueOn: dueOn, every: "month",
     loc: loc, recent: done.slice(0, 6).map((k) => ({ id: k.id, at: String(k.doneAt).slice(0, 16), by: k.doneBy, note: k.note || "" })) };
 }
+/* 9 Dec: stock check screen, same answer as Apps Script checkGet (scans copied from sheet tab CheckScans; 'removed' = taken back) */
+async function checkGet(tok: unknown, id: unknown) {
+  const u = await user(tok);
+  const [K, C, B, CAT, S] = await Promise.all([rows("Checks"), rows("Cartons"), rows("Batches"), cfg("catalog"), sql`select "check", carton, "by", at, verdict from checkscans where "check" = ${String(id)} order by sheet_row`]);
+  const k = K.find((x) => x.id === id); if (!k) throw new Error("Stock check not found.");
+  const scans = (S as unknown as Row[]).filter((s) => s.verdict !== "removed"), bs = bmapOf(B);
+  const nm = (sku: string) => ((CAT as Row[]).find((x) => x.sku === sku) || {}).name;
+  const exp = String(k.expected || "").split(" ").filter(Boolean), seen: Row = {}, odd: Row[] = [];
+  scans.forEach((s) => { seen[s.carton] = s; });
+  const byId: Record<string, Row> = {}; C.forEach((c) => { byId[c.carton] = c; });
+  const prod: Record<string, Row> = {}, P = (sku: string) => prod[sku] || (prod[sku] = { sku: sku, name: nm(sku) || sku, exp: 0, found: 0, ids: [] });
+  const missing: Row[] = [];
+  exp.forEach((cid) => { const c = byId[cid], b = c && bs[c.batch]; const p = P(b ? b.sku : "?"); p.exp++; p.ids.push({ c: cid, f: !!seen[cid] }); if (seen[cid]) p.found++; else missing.push({ carton: cid, name: p.name, status: c ? c.status : "?", bb: b ? dmy(String(b.bestBefore)) : "" }); });
+  const today = todayIso();
+  scans.forEach((s) => { if (exp.indexOf(s.carton) < 0) { const c = byId[s.carton], b = c && bs[c.batch]; odd.push({ carton: s.carton, name: b ? nm(b.sku) || b.name : "?", status: c ? c.status : "unknown", delivery: c ? c.delivery || "" : "", by: s.by }); } });
+  const expired = scans.map((s) => byId[s.carton]).filter((c) => c && bs[c.batch] && String(bs[c.batch].bestBefore) < today).map((c) => c.carton);
+  return { id: k.id, status: k.status, startedBy: k.startedBy, startedAt: String(k.startedAt), doneBy: k.doneBy, doneAt: String(k.doneAt || ""), expected: exp.length,
+    found: exp.length - missing.length, scanned: scans.length, products: Object.keys(prod).map((x) => prod[x]).sort((a, b) => String(a.sku).localeCompare(String(b.sku))),
+    missing: missing, odd: odd, expired: expired, resolved: k.resolved ? JSON.parse(k.resolved) : {}, mgr: isMgr(u), loc: locName(k.location) };
+}
 /* 8 Dec: instant check for a scanned carton (transfer load/receive, stock check). Same rules as Apps Script transferScan / checkScan;
    only for showing ✓ / ✗ at once. Apps Script still saves and has the last word. */
 const tc = (s: unknown) => String(s || "").toLowerCase().replace(/(^|[\s–-])([a-z])/g, (_m, a, c) => a + c.toUpperCase());
@@ -379,7 +399,7 @@ async function scanSave(tok: unknown, kind: unknown, idIn: unknown, cids: unknow
   return { results: out, info: await transferGet(tok, id) };
 }
 const WRITES: Record<string, (...a: any[]) => Promise<unknown>> = { scanSave };
-const READS: Record<string, (...a: any[]) => Promise<unknown>> = { stock, batches, batchGet, carton, deliveries, toMake, transfers, transferGet, checkStatus, scanCheck };
+const READS: Record<string, (...a: any[]) => Promise<unknown>> = { stock, batches, batchGet, carton, deliveries, toMake, transfers, transferGet, checkStatus, checkGet, scanCheck };
 /* shadow mode: the page sends whether the Supabase answer matched the Apps Script one */
 async function shadow(b: Row) {
   const u = await user(b.tok);
