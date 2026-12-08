@@ -32,3 +32,14 @@ begin
 end $f$;
 revoke execute on function sb_push(text, text, jsonb, bigint) from public, anon, authenticated;
 grant execute on function sb_push(text, text, jsonb, bigint) to service_role;
+
+-- step 2b (8 Dec 2026): sheet row on every table (reads list rows in sheet order); side-by-side test log
+alter table batches add column if not exists sheet_row int;
+alter table cartons add column if not exists sheet_row int;
+alter table deliveries add column if not exists sheet_row int;
+alter table transfers add column if not exists sheet_row int;
+alter table checks add column if not exists sheet_row int;
+create table if not exists shadow_log (id bigserial primary key, at timestamptz default now(), fn text, who text, same boolean, ms_gas int, ms_sb int, diff text);
+alter table shadow_log enable row level security;
+grant select, insert, update, delete on shadow_log to service_role;
+grant usage, select on sequence shadow_log_id_seq to service_role;

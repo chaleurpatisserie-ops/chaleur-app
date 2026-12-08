@@ -2439,9 +2439,19 @@ function api(fn, ...args) {
   return api0(fn, ...args);
 }
 function api0(fn, ...args) {
+  const t0 = Date.now(), sh = SB_SHADOW[fn] ? sbRead(fn, args) : null;
   return fetch(API, { method: 'POST', credentials: 'omit', redirect: 'follow', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ fn: fn, args: args }) })
-    .then(r => r.json()).then(j => { if (j.sb) sbFwd(j.sb); if (!j.ok) { const e = new Error(j.error || 'Something went wrong.'); e.server = true; throw e; } return j.result; });
+    .then(r => r.json()).then(j => { if (j.sb) sbFwd(j.sb); if (!j.ok) { const e = new Error(j.error || 'Something went wrong.'); e.server = true; throw e; } if (sh) sbCompare(fn, args, j.result, Date.now() - t0, sh); return j.result; });
 }
+/* Supabase step 2b (8 Dec): side-by-side test. For these reads the page also asks Supabase, compares the two answers quietly and logs the result.
+   The screen still shows the Apps Script answer. */
+const SB_SHADOW = { stock: 1 };
+function sbRead(fn, args) { const t0 = Date.now(); return fetch(SB_FN, { method: 'POST', credentials: 'omit', headers: { 'Content-Type': 'text/plain' }, body: JSON.stringify({ fn: fn, args: args }) }).then(r => r.json()).then(j => ({ j: j, ms: Date.now() - t0 })).catch(e => ({ j: { ok: false, error: String(e && e.message || e) }, ms: Date.now() - t0 })); }
+function sbCompare(fn, args, gas, msGas, sh) { sh.then(x => {
+  const a = JSON.stringify(gas), b = x.j.ok ? JSON.stringify(x.j.result) : 'ERROR ' + x.j.error, same = a === b;
+  let diff = ''; if (!same) { let i = 0; while (i < a.length && a[i] === b[i]) i++; diff = 'at ' + i + '\nGAS: ' + a.slice(Math.max(0, i - 300), i + 300) + '\nSB: ' + String(b).slice(Math.max(0, i - 300), i + 300); }
+  fetch(SB_FN, { method: 'POST', credentials: 'omit', headers: { 'Content-Type': 'text/plain' }, body: JSON.stringify({ fn: 'shadow', tok: args[0], f: fn, same: same, msGas: msGas, msSb: x.ms, diff: diff }) }).catch(() => {});
+}).catch(() => {}); }
 /* Supabase step 2a (8 Dec): the backend adds a signed packet of the rows a call changed; pass it on in the background so the Supabase copy is current at once.
    Nobody waits for it; if it fails, the 5-minute copy catches up. */
 const SB_FN = 'https://wjmxczrwkmgvyjapwkqc.supabase.co/functions/v1/beku';
