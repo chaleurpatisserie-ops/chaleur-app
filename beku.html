@@ -40,6 +40,8 @@ a{color:var(--ink)}
 .tile .st{font-size:12px;font-weight:700;letter-spacing:.08em}
 .tile small{font-size:13px}
 .tile{position:relative}.tile .bdg{position:absolute;top:10px;right:10px;min-width:28px;height:28px;border-radius:14px;background:#E5484D;color:#fff;font:700 15px 'DM Sans',sans-serif;display:flex;align-items:center;justify-content:center;padding:0 8px;box-shadow:0 0 0 3px var(--milk)}
+.nav{position:fixed;left:0;right:0;bottom:0;z-index:40;background:var(--milk);border-top:1px solid var(--hair);padding:4px 0 calc(4px + env(safe-area-inset-bottom))}.nav>div{display:grid;grid-template-columns:repeat(4,1fr);max-width:520px;margin:0 auto}.nav a{display:flex;flex-direction:column;align-items:center;gap:2px;padding:6px 0;font:600 12px 'DM Sans',sans-serif;color:var(--muted);text-decoration:none}.nav a.on{color:var(--ink)}.nav a.on svg{stroke-width:2.6}body.hasnav{padding-bottom:96px}body.hasnav .toast{bottom:84px}body.hasnav #hlpB{bottom:88px!important}
+.more{display:grid;grid-template-columns:repeat(auto-fit,minmax(110px,1fr));gap:8px}.more a{text-align:center;padding:10px 12px;border-radius:999px;background:var(--sugar);color:var(--ink);text-decoration:none;font:500 13.5px 'DM Sans',sans-serif}
 .dnote{display:flex;align-items:center;gap:10px;background:#E5484D;color:#fff;border-radius:16px;padding:12px 16px;text-decoration:none;font-weight:700;font-size:16px}.dnote small{display:block;font-weight:500;font-size:13px;opacity:.9}
 .dhd{display:flex;justify-content:space-between;align-items:center;font-weight:700;font-size:13px;letter-spacing:.06em;text-transform:uppercase;margin-top:6px}
 .tile[disabled]{opacity:.45}
@@ -2398,6 +2400,8 @@ const LOGO = '<svg height="24" xmlns="http://www.w3.org/2000/svg" viewBox="-10 -
 const FAM = { pistachio: ['--pistachio-l', '--pistachio-d', '--pistachio-m'], lemon: ['--lemon-l', '--lemon-d', '--lemon-m'], bubblegum: ['--bubblegum-l', '--bubblegum-d', '--bubblegum-m'], tangerine: ['--tangerine-l', '--tangerine-d', '--tangerine-m'], lilac: ['--lilac-l', '--lilac-d', '--lilac-m'], cocoa: ['--cocoa-l', '--cocoa-d', '--cocoa-m'], baby: ['--baby-l', '--baby-d', '--baby-m'] };
 const fc = (f, i) => 'var(' + (FAM[f] || FAM.pistachio)[i] + ')';
 const I = {
+  swap: '<path d="M4 8h15l-4-4"/><path d="M20 16H5l4 4"/>',
+  home: '<path d="M3 11l9-8 9 8"/><path d="M5 10v10h5v-6h4v6h5V10"/>',
   back: '<path d="M15 18l-6-6 6-6"/>', refresh: '<path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/>', box: '<path d="M3 7l9-4 9 4-9 4-9-4z"/><path d="M3 7v10l9 4 9-4V7"/><path d="M12 11v10"/>',
   scan: '<path d="M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3M7 12h10"/>', truck: '<path d="M3 6h11v10H3zM14 10h4l3 3v3h-7"/><circle cx="7" cy="18" r="2"/><circle cx="17" cy="18" r="2"/>',
   stack: '<path d="M4 6h16M4 12h16M4 18h16"/>', check: '<path d="M5 12l5 5 9-10"/>', print: '<path d="M6 9V3h12v6"/><rect x="3" y="9" width="18" height="8" rx="2"/><path d="M6 14h12v7H6z"/>',
@@ -2446,7 +2450,7 @@ function api0(fn, ...args) {
 }
 /* Supabase step 2b (8 Dec): side-by-side test. For these reads the page also asks Supabase, compares the two answers quietly and logs the result.
    The screen still shows the Apps Script answer. */
-const SB_SHADOW = { stock: 1, batches: 1, batchGet: 1, carton: 1, deliveries: 1, toMake: 1, transfers: 1, transferGet: 1, checkStatus: 1 };
+const SB_SHADOW = { stock: 1, batches: 1, batchGet: 1, carton: 1, deliveries: 1, toMake: 1, transfers: 1, transferGet: 1, checkStatus: 1, checkGet: 1 };
 /* Switched screens (list kept in Supabase config 'live', so a screen is switched on or off without a page update).
    A switched read waits for this phone's own unsent change packets (at most 1.5 s), asks Supabase, and falls back to Apps Script on any error.
    Apps Script is still asked in the background and the two answers are compared, so the log keeps checking switched screens too. */
@@ -2508,7 +2512,7 @@ function hdr(title, back) {
 function dmy(iso) { const [y, m, d] = iso.split('-'); return d + '/' + m + '/' + y; }
 function addMonths(iso, m) { const [y, mo, d] = iso.split('-').map(Number); const t = new Date(Date.UTC(y, mo - 1 + m, 1)); const last = new Date(Date.UTC(t.getUTCFullYear(), t.getUTCMonth() + 1, 0)).getUTCDate(); t.setUTCDate(Math.min(d, last)); return t.toISOString().slice(0, 10); }
 async function cat() { if (!S.cat) { try { S.cat = JSON.parse(localStorage.getItem('beku_cat') || 'null'); } catch (e) {} if (!S.cat) { S.cat = await api('catalog'); } api('catalog').then(c => { S.cat = c; localStorage.setItem('beku_cat', JSON.stringify(c)); }).catch(() => {}); } return S.cat; }
-const title = n => String(n).toLowerCase().replace(/(^|[\s–-])([a-z])/g, (m, a, b) => a + b.toUpperCase());
+const title = n => String(n).toLowerCase().replace(/(^|[\s–(-])([a-z])/g, (m, a, b) => a + b.toUpperCase());
 
 /* ---------------- offline photo queue (IndexedDB) ---------------- */
 const DB = { db: null };
@@ -2533,10 +2537,20 @@ function showPend(n) { const p = $('#pend'); if (n) { p.textContent = n + ' phot
 window.addEventListener('online', flush); setInterval(flush, 30000);
 
 /* ---------------- router ---------------- */
+/* 9 Dec (Alfred: "make it like a normal app"): one menu at the bottom of every screen */
+const NAV = [['#', 'home', 'Home', /^(|new|batch|close|prints|make|keys)$/], ['#orders', 'truck', 'Orders', /^(orders|send|history)$/], ['#scan', 'scan', 'Scan', /^(scan|carton)$/], ['#stock', 'stack', 'Stock', /^(stock|check|move|wh|report)$/]];
+function setNav(v) {
+  let n = document.getElementById('nav'); const show = !!S.tok && !/^(print|barcode)$/.test(v);
+  document.body.classList.toggle('hasnav', show);
+  if (!show) { if (n) n.remove(); return; }
+  if (!n) { n = document.createElement('nav'); n.id = 'nav'; n.className = 'nav'; document.body.appendChild(n); }
+  n.innerHTML = '<div>' + NAV.map(x => '<a href="' + x[0] + '"' + (x[3].test(v) ? ' class="on" aria-current="page"' : '') + '>' + ic(x[1]) + x[2] + '</a>').join('') + '</div>';
+}
 async function route(force) {
   const q = new URLSearchParams(location.search), c = q.get('c');
   const h = location.hash.replace(/^#\/?/, ''), [v, a] = h.split('/');
   if (!S.bg) window.scrollTo(0, 0);
+  try { setNav(c && !v ? 'carton' : v || ''); } catch (e) {}
   try {
     if (!S.tok && !S.caTried) { S.caTried = true; if (await caSignIn()) return route(); }
     if (c && !S.tok) return pub(c);
@@ -2607,20 +2621,21 @@ const todayIso = () => new Date().toLocaleDateString('sv-SE', { timeZone: TZ });
 async function home() {
   const first = title(S.name.split(' ')[0] || '');
   app.innerHTML = '<div class="top" style="justify-content:space-between"><a href="' + caBack() + '" aria-label="Switch to the Chaleur Atelier app" title="Switch to Chaleur Atelier" style="display:flex;align-items:center;gap:8px;text-decoration:none;color:var(--muted);font:500 12px DM Sans,sans-serif">' + LOGO + '<span style="border:1px solid currentColor;border-radius:999px;padding:2px 8px">⇄ CA</span></a><div style="display:flex;gap:8px;align-items:center"><button class="ib" style="width:auto;padding:0 14px;font:500 14px DM Sans" onclick="if(confirm(\'Sign out?\'))signOut()">' + esc(first) + '</button><button class="ib" aria-label="Refresh" onclick="route(true)">' + ic('refresh') + '</button></div></div>' +
-    '<div class="wrap"><div><h1 class="disp" style="margin:0;font-size:40px;line-height:1">hi ' + esc(first.toLowerCase()) + '.</h1><div style="font-size:15px;color:var(--muted)"><span data-clock>' + nowParts().today + ' · ' + nowParts().now + '</span> · HQ Freezer</div></div>' +
+    '<div class="wrap"><div><h1 class="disp" style="margin:0;font-size:40px;line-height:1">hi ' + esc(first.toLowerCase()) + '.</h1><div style="font-size:15px;color:var(--muted)"><span data-clock>' + nowParts().today + ' · ' + nowParts().now + '</span></div></div>' +
     '<div id="dn"></div><div class="tiles">' +
-    '<a class="tile" id="tord" href="#orders" style="background:var(--bubblegum-l);color:var(--bubblegum-d)">' + ic('check', null, 28) + '<div><div class="st">NEW ORDERS</div><div class="n">Orders</div><small>Check &amp; confirm</small></div></a>' +
-    '<a class="tile" href="#new" style="background:var(--pistachio-l);color:var(--pistachio-d)">' + ic('box', null, 28) + '<div><div class="st">STEP 1</div><div class="n">New batch</div><small>Print stickers</small></div></a>' +
-    '<a class="tile" href="#scan" style="background:var(--baby-l);color:var(--baby-d)">' + ic('scan', null, 28) + '<div><div class="st">STEP 2</div><div class="n">Scan carton</div><small>Photo while packing</small></div></a>' +
-    '<a class="tile" id="tsend" href="#send" style="background:var(--lilac-l);color:var(--lilac-d)">' + ic('truck', null, 28) + '<div><div class="st">STEP 3</div><div class="n">Pick &amp; send</div><small>Deliveries</small></div></a>' +
-    '<a class="tile" id="tstock" href="#stock" style="background:var(--cocoa-l);color:var(--cocoa-d)">' + ic('stack', null, 28) + '<div><div class="st">ANYTIME</div><div class="n">Stock</div><small>HQ Freezer</small></div></a>' +
-    '<a class="tile" id="tmake" href="#make" style="background:var(--lemon-l);color:var(--lemon-d)">' + ic('box', null, 28) + '<div><div class="st">KITCHEN</div><div class="n">To make</div><small>for confirmed orders</small></div></a></div>' +
-    '<a class="btn s" href="#prints" style="min-height:48px">' + ic('print') + 'Print history</a>' +
+    /* 9 Dec: one Orders tile (Orders and Pick & send opened the same page); Move stock on the home screen */
+    '<a class="tile" id="tsend" href="#orders" style="background:var(--bubblegum-l);color:var(--bubblegum-d)">' + ic('truck', null, 28) + '<div><div class="st">ORDERS</div><div class="n">Orders</div><small id="tords">Pick &amp; send</small></div></a>' +
+    '<a class="tile" id="tmake" href="#make" style="background:var(--lemon-l);color:var(--lemon-d)">' + ic('box', null, 28) + '<div><div class="st">KITCHEN</div><div class="n">To make</div><small>for orders</small></div></a>' +
+    '<a class="tile" href="#new" style="background:var(--pistachio-l);color:var(--pistachio-d)">' + ic('print', null, 28) + '<div><div class="st">PACK · 1</div><div class="n">New batch</div><small>Print stickers</small></div></a>' +
+    '<a class="tile" href="#scan" style="background:var(--baby-l);color:var(--baby-d)">' + ic('scan', null, 28) + '<div><div class="st">PACK · 2</div><div class="n">Scan carton</div><small>Photo while packing</small></div></a>' +
+    '<a class="tile" id="tstock" href="#stock" style="background:var(--cocoa-l);color:var(--cocoa-d)">' + ic('stack', null, 28) + '<div><div class="st">FREEZER</div><div class="n">Stock</div><small>HQ + PowerPro</small></div></a>' +
+    '<a class="tile" href="#move" style="background:var(--lilac-l);color:var(--lilac-d)">' + ic('swap', null, 28) + '<div><div class="st">TRANSFER</div><div class="n">Move stock</div><small>HQ ⇄ PowerPro</small></div></a></div>' +
+    '<div class="more"><a href="#prints">Print history</a><a href="#history">Sent history</a><a href="#report">Monthly report</a><a href="#wh">PowerPro</a></div>' +
     '<div class="eb">Open batches</div><div id="bl"><div class="card" style="color:var(--muted)">Loading…</div></div></div>';
   cat().catch(() => {});
-  api('ordersNew', S.tok).then(os => { const t = $('#tord'); if (t && os.length) t.insertAdjacentHTML('beforeend', '<span class="bdg">' + os.length + '</span>'); }).catch(() => {});
+  api('ordersNew', S.tok).then(os => { const t = $('#tords'), n = os.filter(o => o.draft).length; if (t && n) t.textContent = 'Pick & send · ' + n + ' draft' + (n > 1 ? 's' : ''); }).catch(() => {});
   api('toMake', S.tok).then(m => { const t = $('#tmake'); if (t && m.cartons) t.insertAdjacentHTML('beforeend', '<span class="bdg">' + m.cartons + '</span>'); }).catch(() => {});
-  api('checkStatus', S.tok).then(cs => { const t = $('#tstock'); if (t && (cs.due || cs.open)) t.insertAdjacentHTML('beforeend', '<span class="bdg" style="font-size:12px">' + (cs.open ? 'COUNTING' : 'CHECK DUE') + '</span>'); }).catch(() => {});
+  Promise.all(CHECK_LOCS.map(l => api('checkStatus', S.tok, l).catch(() => ({})))).then(a => { const cs = { due: a.some(x => x.due), open: a.some(x => x.open) }, t = $('#tstock'); if (t && (cs.due || cs.open)) t.insertAdjacentHTML('beforeend', '<span class="bdg" style="font-size:12px">' + (cs.open ? 'COUNTING' : 'CHECK DUE') + '</span>'); }).catch(() => {});
   api('ordersToPack', S.tok).then(os => {
     const t = todayIso(), today = os.filter(o => o.deliveryDate === t), late = os.filter(o => o.deliveryDate && o.deliveryDate < t), n = today.length + late.length;
     const dn = $('#dn'), ts = $('#tsend'); if (!dn || !ts) return;
@@ -2971,7 +2986,7 @@ function renderBatch(b) {
     '<div><div class="row"><span class="disp" style="font-size:32px">' + done + '<span style="font-size:18px;color:var(--muted)"> / ' + live.length + '</span></span><span class="sub" style="font-size:14px">cartons packed</span></div><div class="bar" style="margin-top:8px"><i style="width:' + Math.round(100 * done / Math.max(1, live.length)) + '%"></i></div></div>' +
     '<div class="grid" style="grid-template-columns:repeat(' + cols + ',1fr)">' + b.list.map(c => '<a class="cell ' + (['packed', 'picked', 'sent', 'transit'].indexOf(c.status) >= 0 ? 'ok' : c.status === 'photo' ? 'half' : c.status === 'void' ? 'void' : '') + '" href="#carton/' + encodeURIComponent(c.carton) + '">' + (['packed', 'picked', 'sent', 'transit'].indexOf(c.status) >= 0 ? ic('check', null, 14) : '') + String(c.n).padStart(2, '0') + '</a>').join('') + '</div>' +
     '<div class="sub" style="font-size:13px">Green = packed (photo in) · grey = not yet · dashed = void. Tap a number to open that carton.</div>' +
-    (b.status === 'open' ? '<div class="card txt" style="font-size:14px"><b>1</b> Stick the label on the side of the empty carton. <b>2</b> Pack ' + (b.pcs || '') + ' pcs. <b>3</b> Scan the QR. <b>4</b> One photo from the top: cakes in, lid open. The app writes the carton number on it.</div>' +
+    (b.status === 'open' ? '<div class="card txt" style="font-size:14px"><b>1</b> Stick the label on the side of the empty carton. <b>2</b> Pack ' + (/\bBOX\b/.test(b.pack || '') ? esc(String(b.pack).split(' × ').slice(0, 2).join(' × ').toLowerCase()) + ' (' + (b.pcs || '') + ' pcs)' : (b.pcs || '') + ' pcs') + '. <b>3</b> Scan the QR. <b>4</b> One photo from the top: cakes in, lid open. The app writes the carton number on it.</div>' +
       '<a class="btn" href="#scan">' + ic('scan', '#FFFDFA') + 'Scan a carton</a><a class="btn s" href="#print/' + encodeURIComponent(b.batch) + '">Reprint stickers</a><a class="btn s" href="#close/' + encodeURIComponent(b.batch) + '">' + ic('check') + 'Done packing</a>' +
       (done === 0 && !b.list.some(c => c.status === 'photo') ? '<button class="btn s" id="cb" style="min-height:44px;font-size:14px;color:var(--bubblegum-d)">Cancel this batch (wrong product / date)</button>' : '') : '') + '</div>';
   const cb = $('#cb'); if (cb) cb.onclick = async () => {
@@ -3248,16 +3263,16 @@ async function closeView(id) {
 /* ---------------- stock ---------------- */
 async function stockView() {
   app.innerHTML = hdr('stock', '#') + '<div class="wrap"><div class="card">Loading…</div></div>';
-  const [st, cs] = await Promise.all([api('stock', S.tok), api('checkStatus', S.tok).catch(() => null)]);
+  const [st, ...css] = await Promise.all([api('stock', S.tok)].concat(CHECK_LOCS.map(l => api('checkStatus', S.tok, l).catch(() => null))));
   const tot = st.reduce((a, p) => a + (p.remaining != null ? p.remaining : p.avail != null ? p.avail : p.inStock), 0), resT = st.reduce((a, p) => a + (p.reserved || 0), 0), pend = 0, trn = st.reduce((a, p) => a + (p.transit || 0), 0), byLoc = {};
   st.forEach(p => p.lots.forEach(l => { byLoc[l.loc] = (byLoc[l.loc] || 0) + (l.avail != null ? l.avail : l.inStock); }));
   const multi = Object.keys(byLoc).length > 1 || trn;
-  app.innerHTML = hdr('stock', '#') + '<div class="wrap">' + checkCard(cs) + '<div class="row"><div><div style="display:flex;gap:18px;align-items:flex-end"><div><div class="disp" style="font-size:28px">' + st.reduce((a, p) => a + (+p.inStock || 0), 0) + '</div><div class="sub" style="font-size:12.5px">total</div></div><div><div class="disp" style="font-size:28px;color:var(--lemon-d)">' + resT + '</div><div class="sub" style="font-size:12.5px">reserved for orders</div></div><div><div class="disp" style="font-size:28px">' + tot + '</div><div class="sub" style="font-size:12.5px">remaining</div></div></div>' + (pend ? '<div class="sub" style="font-size:12.5px;color:var(--lemon-d)"><b>' + pend + '</b> more pending delivery (released, going out soon)</div>' : '') + (multi ? '<div class="sub" style="font-size:12.5px">' + Object.keys(byLoc).map(k => esc(k) + ' ' + byLoc[k]).join(' · ') + (trn ? ' · in transit ' + trn : '') + '</div>' : '') + '</div><a class="btn s" href="#send" style="width:auto">' + ic('truck') + 'Pick &amp; send</a></div>' +
+  app.innerHTML = hdr('stock', '#') + '<div class="wrap"><div class="more"><a href="#move">Move stock</a><a href="#wh">PowerPro</a><a href="#report">Monthly report</a></div>' + checkCards(css) + '<div class="row"><div><div style="display:flex;gap:18px;align-items:flex-end"><div><div class="disp" style="font-size:28px">' + st.reduce((a, p) => a + (+p.inStock || 0), 0) + '</div><div class="sub" style="font-size:12.5px">total</div></div><div><div class="disp" style="font-size:28px;color:var(--lemon-d)">' + resT + '</div><div class="sub" style="font-size:12.5px">reserved for orders</div></div><div><div class="disp" style="font-size:28px">' + tot + '</div><div class="sub" style="font-size:12.5px">remaining</div></div></div>' + (pend ? '<div class="sub" style="font-size:12.5px;color:var(--lemon-d)"><b>' + pend + '</b> more pending delivery (released, going out soon)</div>' : '') + (multi ? '<div class="sub" style="font-size:12.5px">' + Object.keys(byLoc).map(k => esc(k) + ' ' + byLoc[k]).join(' · ') + (trn ? ' · in transit ' + trn : '') + '</div>' : '') + '</div></div>' +
     (st.length ? '<div class="card" style="padding:6px 10px;display:flex;flex-direction:column"><div style="display:flex;gap:10px;padding:6px 2px 2px;font-size:11.5px;font-weight:700;color:var(--muted)"><span style="flex:1">Product</span><span style="display:inline-grid;grid-template-columns:repeat(3,38px);gap:2px;text-align:center"><span>Total</span><span>Rsv</span><span>Left</span></span><span style="width:10px"></span></div>' + st.map(p => { const av = p.remaining != null ? p.remaining : p.avail != null ? p.avail : p.inStock; return '<details style="border-bottom:1px solid var(--line,#e6e0d8);padding:2px 0"><summary style="list-style:none;cursor:pointer;display:flex;align-items:center;gap:10px;padding:10px 2px"><span style="width:10px;height:10px;border-radius:50%;flex:none;background:' + fc(p.fam, 1) + '"></span><b style="flex:1;font-size:15px">' + esc(title(p.name)) + '</b><span style="text-align:right"><span style="display:inline-grid;grid-template-columns:repeat(3,38px);gap:2px;text-align:center;align-items:baseline"><b style="font-size:16px">' + p.inStock + '</b><b style="font-size:16px;color:' + (p.reserved ? 'var(--lemon-d)' : 'var(--muted)') + '">' + (p.reserved || 0) + '</b><span class="disp" style="font-size:22px;color:' + (av ? 'var(--ink)' : 'var(--bubblegum-d)') + '">' + av + '</span></span>' + (p.draftN ? '<div style="font-size:11.5px;font-weight:600;color:var(--muted)">+ ' + p.draftN + ' in draft</div>' : '') + (p.short ? '<div style="font-size:11.5px;font-weight:600;color:var(--bubblegum-d)">short ' + p.short + '</div>' : '') + '</span><span style="color:var(--muted);font-size:18px;flex:none">›</span></summary><div style="display:flex;flex-direction:column;gap:6px;padding:0 0 10px">' + '<div style="font-size:13px;background:var(--milk);border-radius:12px;padding:8px 10px"><b>' + p.inStock + ' in stock</b> = <b>' + av + ' remaining</b> + <b>' + p.reserved + ' reserved</b>' + (p.reserved ? ' (' + (p.pending ? p.pending + ' released, going out' : '') + (p.pending && p.resv ? ' · ' : '') + (p.resv ? p.resv + ' for confirmed orders, not released' : '') + ')' : '') + '</div>' + (p.orders && p.orders.length ? '<div style="font-size:13px;background:var(--milk);border-radius:12px;padding:8px 10px"><b>On order (not sent yet): ' + p.onOrder + '</b>' + (p.short ? ' · <span style="color:var(--bubblegum-d);font-weight:700">short ' + p.short + ', to make</span>' : ' · <span style="color:var(--pistachio-d)">covered ✓</span>') + p.orders.map(o => '<div class="row" style="font-size:12.5px;margin-top:4px"><span>' + esc(o.inv) + ' · ' + esc(o.cust) + (o.date ? ' · ' + esc(o.date) : '') + (o.draft ? ' · <b style="color:var(--lemon-d)">DRAFT</b>' : '') + (o.pay ? ' · <b>' + (o.pay === 'paid' ? 'PAID' : 'UNPAID') + '</b>' : '') + '</span><b>' + o.n + '</b></div>').join('') + '</div>' : '') +
       p.lots.map(l => '<div class="row" style="font-size:13px;color:var(--ink);background:var(--milk);border-radius:12px;padding:8px 10px"><span><b>' + esc(l.batch) + '</b> · ' + esc(l.ctype) + (multi ? ' · ' + esc(l.loc) : '') + '<br><span style="color:' + (l.expired ? 'var(--bubblegum-d)' : l.soon ? 'var(--lemon-d)' : 'var(--muted)') + '">' + (l.expired ? 'EXPIRED ' : l.soon ? 'Expires soon · ' : 'Best before ') + l.bbDmy + '</span></span><span style="text-align:right"><b>' + (l.avail != null ? l.avail : l.inStock) + '</b> in stock' + (l.pending ? '<br><span style="color:var(--lemon-d)">' + l.pending + ' pending delivery</span>' : '') + (l.picked ? '<br>' + l.picked + ' picked' : '') + '</span></div>').join('') + '</div></details>'; }).join('') + '</div>'
       : '<div class="card" style="color:var(--muted)">No packed cartons in stock yet.</div>') +
     '<div class="sub" style="font-size:12px">Tap an item to see its batches and dates (oldest best-before first). Send oldest first.</div>' +
-    '<div style="display:grid;grid-template-columns:1fr 1fr;gap:8px"><a class="btn s" href="#move">' + ic('truck') + 'Move stock</a><a class="btn s" href="#report">' + ic('stack') + 'Monthly report</a></div><a class="btn s" href="#wh">' + ic('truck') + 'PowerPro warehouse</a></div>';
+    '</div>';
   bindCheckCard();
 }
 
@@ -3271,6 +3286,19 @@ function checkCard(cs, loc) {
     (cs.recent.length ? '<div class="sub" style="font-size:12.5px">Past checks: ' + cs.recent.map(r => '<a href="#check/' + encodeURIComponent(r.id) + '">' + esc(r.at.slice(0, 10)) + '</a>').join(' · ') + '</div>' : '') + '</div>';
 }
 const CHECK_LOCS = ['HQ Freezer', 'PowerPro Warehouse'];
+/* 9 Dec: one card for both places (it used to show HQ only, so a finished PowerPro check read as "never done") */
+function checkCards(css) {
+  const L = CHECK_LOCS.map((l, i) => ({ loc: l, cs: css[i] })).filter(x => x.cs);
+  if (!L.length) return '';
+  const open = L.filter(x => x.cs.open);
+  if (open.length) return open.map(x => '<a class="dnote" href="#check/' + encodeURIComponent(x.cs.open) + '" style="background:var(--lemon-d)">' + ic('scan', '#fff', 26) + '<div>Stock check in progress · ' + esc(pp(x.loc)) + '<small>Tap to continue counting</small></div></a>').join('');
+  const due = L.some(x => x.cs.due), short = l => /warehouse/i.test(l) ? 'PowerPro' : 'HQ';
+  const recent = [].concat(...L.map(x => x.cs.recent.map(r => Object.assign({ loc: x.loc }, r)))).sort((a, b) => String(b.at).localeCompare(String(a.at))).slice(0, 6);
+  return '<div class="card" style="display:flex;flex-direction:column;gap:8px' + (due ? ';box-shadow:inset 4px 0 0 #E5484D' : '') + '"><div class="row"><b style="font-size:16px">Stock check</b>' + (due ? '<span style="color:#E5484D;font-weight:700;font-size:13px">DUE NOW</span>' : '<span class="sub" style="font-size:13px">once a month, on the 15th</span>') + '</div>' +
+    L.map(x => '<div class="row" style="font-size:13.5px;gap:8px"><b>' + short(x.loc) + '</b><span class="sub" style="font-size:13px;text-align:right">' + (x.cs.last ? 'last ' + esc(dmyIso(x.cs.last.at.slice(0, 10)).slice(0, 5)) + ' by ' + esc(title(x.cs.last.by)) : 'never counted') + ' · ' + (x.cs.due ? '<b style="color:#E5484D">due now</b>' : 'next ' + esc(dmyIso(x.cs.dueOn).slice(0, 5))) + '</span></div>').join('') +
+    '<button class="btn' + (due ? '' : ' s') + '" id="cks">' + ic('scan', due ? '#FFFDFA' : null) + 'Start stock check</button>' +
+    (recent.length ? '<div class="sub" style="font-size:12.5px">Past checks: ' + recent.map(r => '<a href="#check/' + encodeURIComponent(r.id) + '">' + esc(dmyIso(r.at.slice(0, 10)).slice(0, 5) + ' ' + short(r.loc)) + '</a>').join(' · ') + '</div>' : '') + '</div>';
+}
 function dmyIso(i) { return i ? i.slice(8, 10) + '/' + i.slice(5, 7) + '/' + i.slice(0, 4) : ''; }
 function bindCheckCard() {
   /* 9 Dec (Alfred): pick where you are counting first (a check was started for HQ while standing at PowerPro) */
@@ -3293,12 +3321,12 @@ async function checkView(id) {
   const pct = k.expected ? Math.round(100 * k.found / k.expected) : 100;
   const miss = k.missing.map(m => { const r = res[m.carton];
     return '<div class="row" style="font-size:13px;gap:8px"><span><b>' + esc(m.carton) + '</b><br><span class="sub">' + esc(title(m.name)) + (m.bb ? ' · BB ' + esc(m.bb) : '') + '</span></span>' +
-      (r ? '<b style="color:' + (r.kind === 'found' ? 'var(--pistachio-d)' : '#E5484D') + '">' + esc(r.kind.toUpperCase()) + '</b>' :
+      (!r && (m.status === 'sent' || m.status === 'void') ? '<b style="color:var(--muted)">' + (m.status === 'sent' ? 'DELIVERED' : 'UNPACKED') + '</b>' : r ? '<b style="color:' + (r.kind === 'found' ? 'var(--pistachio-d)' : '#E5484D') + '">' + esc(r.kind.toUpperCase()) + '</b>' :
         !open && k.mgr ? '<span style="display:flex;gap:6px"><button class="ib" style="width:auto;padding:0 10px;font:500 12px DM Sans" data-rs="found" data-c="' + esc(m.carton) + '">Found</button><button class="ib" style="width:auto;padding:0 10px;font:500 12px DM Sans;color:#E5484D" data-rs="lost" data-c="' + esc(m.carton) + '">Lost</button><button class="ib" style="width:auto;padding:0 10px;font:500 12px DM Sans;color:#E5484D" data-rs="damaged" data-c="' + esc(m.carton) + '">Damaged</button></span>' : '<span class="sub">missing</span>') + '</div>'; }).join('');
   app.innerHTML = hdr('stock check', '#stock') + '<div class="wrap">' +
     '<div class="spec" style="color:var(--muted)">' + esc(k.id) + ' · ' + esc(k.loc || 'HQ Freezer') + ' · ' + (open ? 'COUNTING · started ' + esc(k.startedAt.slice(11, 16)) + ' by ' + esc(title(k.startedBy)) : String(k.status).toUpperCase() + ' ' + esc(k.doneAt.slice(0, 16)) + ' by ' + esc(title(k.doneBy))) + '</div>' +
     '<div class="row"><div><div class="disp" style="font-size:40px">' + k.found + '<span style="font-size:22px;color:var(--muted)"> / ' + k.expected + '</span></div><div class="sub" style="font-size:14px">cartons found</div></div>' +
-      '<div style="text-align:right;font-size:13px">' + (k.missing.length ? '<b style="color:#E5484D">' + k.missing.length + ' not found yet</b>' : '<b style="color:var(--pistachio-d)">All found ✓</b>') + (k.odd.length ? '<br><b style="color:var(--lemon-d)">' + k.odd.length + ' should not be here</b>' : '') + '</div></div>' +
+      '<div style="text-align:right;font-size:13px">' + (k.missing.length ? '<b style="color:#E5484D">' + k.missing.length + (open ? ' not found yet' : ' missing') + '</b>' : '<b style="color:var(--pistachio-d)">All found ✓</b>') + (k.odd.length ? '<br><b style="color:var(--lemon-d)">' + k.odd.length + ' should not be here</b>' : '') + '</div></div>' +
     '<div class="bar"><i style="width:' + pct + '%"></i></div>' +
     (open ? '<div class="card" style="display:flex;flex-direction:column;gap:8px"><div class="row"><span class="sub" style="font-size:13px">Counting at</span><b style="font-size:16px">' + esc(pp(k.loc || 'HQ Freezer')) + '</b></div>' +
       '<button class="btn s" id="cmv" style="min-height:44px;font-size:14px">Wrong place? Change location</button></div>' : '') +
