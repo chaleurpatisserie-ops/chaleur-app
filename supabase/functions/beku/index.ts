@@ -149,7 +149,7 @@ async function batchGet(tok: unknown, id: unknown) {
   const [B, C, P, CAT] = await Promise.all([rows("Batches"), rows("Cartons"), rows("Prints"), cfg("catalog")]);
   const b = B.find((x) => x.batch === id); if (!b) throw new Error("Batch not found.");
   const cs = C.filter((c) => c.batch === id).sort((a, c) => a.n - c.n).map((c) => ({ carton: c.carton, n: c.n, of: c.of, status: c.status, p1: !!c.photo1, p2: !!c.photo2, by: c.photoBy, at: c.photoAt, url: cartonUrl(c.carton) }));
-  const pr = P.filter((p) => p.batch === id).map((p) => ({ at: p.at, who: p.who, kind: p.kind, count: +p.count, cartons: p.cartons })).reverse();
+  const pr = P.filter((p) => p.batch === id).map((p) => ({ at: p.at, who: p.who, kind: p.kind, count: +p.count, cartons: /^\d+$/.test(String(p.cartons)) ? +p.cartons : p.cartons })).reverse();
   return Object.assign(batchInfo(CAT, b), { list: cs, prints: pr });
 }
 async function carton(idIn: unknown, tok: unknown) {
