@@ -61,11 +61,13 @@ const locName = (l: unknown) => String(l || "") || "HQ Freezer";
 const isWh = (l: unknown) => /warehouse/i.test(String(l || ""));
 const isMgr = (u: { role?: string }) => /owner|manager|office|admin|director/.test(String(u.role || ""));
 function needOf(d: Row) { try { return JSON.parse(d.need || "[]").filter((i: Row) => !i.sample); } catch { return []; } }
-const tabs: Record<string, string> = { Batches: "batches", Cartons: "cartons", Deliveries: "deliveries" };
+const NUMS: Record<string, string[]> = { batches: ["pcs", "cartons"], cartons: ["n", "of"], deliveries: ["cartons"], prints: ["count"] };
+const tabs: Record<string, string> = { Batches: "batches", Cartons: "cartons", Deliveries: "deliveries", Prints: "prints" };
 async function rows(tab: string): Promise<Row[]> {
   const t = tabs[tab];
   const r = await sql.unsafe(`select * from ${t} order by sheet_row nulls last`);  // sheet order, as Apps Script reads it
-  return r as unknown as Row[];
+  const num = NUMS[t] || [];   // number columns come back as text from Postgres; the sheet gives numbers (empty cell = '')
+  return (r as unknown as Row[]).map((x) => { num.forEach((c) => { x[c] = x[c] === null || x[c] === undefined ? "" : Number(x[c]); }); return x; });
 }
 async function cfg(k: string) { const r = await sql`select v from config where k = ${k}`; return r.length ? JSON.parse(r[0].v) : null; }
 async function sesKey(tok: string) {
@@ -122,7 +124,61 @@ async function stock(tok: unknown) {
   list.sort((a, b) => String(a.code).localeCompare(String(b.code)));
   return list;
 }
-const READS: Record<string, (...a: any[]) => Promise<unknown>> = { stock };
+
+const SITE = "https://chaleurpatisserie-ops.github.io/chaleur-app/";
+const cartonUrl = (id: string) => SITE + "b.html?c=" + encodeURIComponent(id);
+const clean = (s: unknown, n?: number) => String(s ?? "").replace(/[\u0000-\u001f]/g, " ").trim().slice(0, n || 200);
+const norm = (s: unknown) => String(s || "").toUpperCase().replace(/[–—-]/g, " ").replace(/[^A-Z0-9 ]/g, " ").replace(/\s+/g, " ").trim();
+const baseName = (n: unknown) => norm(n).replace(/\s*(INDIVIDUAL|RETAIL)\s*/g, " ").replace(/\s+/g, " ").trim();
+function product(CATALOG: Row[], sku: string) { const p = CATALOG.find((x) => x.sku === sku); if (!p) throw new Error("Unknown product."); return p; }
+function batchInfo(CATALOG: Row[], b: Row) {
+  const p = product(CATALOG, b.sku), ct = p.ct.find((c: Row) => c.t === b.ctype) || p.ct[0];
+  return { batch: b.batch, sku: b.sku, code: b.code, name: b.name, fam: p.fam, ctype: b.ctype, pcs: b.pcs, cartons: +b.cartons, made: String(b.made), bestBefore: String(b.bestBefore),
+    madeDmy: dmy(String(b.made)), bbDmy: dmy(String(b.bestBefore)), pack: ct.pack, net: ct.net, status: b.status, createdBy: b.createdBy, createdAt: b.createdAt, closedBy: b.closedBy, closedAt: b.closedAt, madeChanged: b.madeChanged === "yes" };
+}
+async function batches(tok: unknown) {
+  await user(tok);
+  const [B, cs, CAT] = await Promise.all([rows("Batches"), rows("Cartons"), cfg("catalog")]);
+  const cut = addMonths(todayIso(), -1).slice(0, 10);
+  return B.filter((b) => b.status === "open" || (b.status === "closed" && String(b.closedAt).slice(0, 10) >= cut))
+    .sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt))).slice(0, 30)
+    .map((b) => { const mine = cs.filter((c) => c.batch === b.batch); return Object.assign(batchInfo(CAT, b), { done: mine.filter((c) => ["packed", "picked", "sent", "transit"].indexOf(c.status) >= 0).length, voidN: mine.filter((c) => c.status === "void").length }); });
+}
+async function batchGet(tok: unknown, id: unknown) {
+  await user(tok);
+  const [B, C, P, CAT] = await Promise.all([rows("Batches"), rows("Cartons"), rows("Prints"), cfg("catalog")]);
+  const b = B.find((x) => x.batch === id); if (!b) throw new Error("Batch not found.");
+  const cs = C.filter((c) => c.batch === id).sort((a, c) => a.n - c.n).map((c) => ({ carton: c.carton, n: c.n, of: c.of, status: c.status, p1: !!c.photo1, p2: !!c.photo2, by: c.photoBy, at: c.photoAt, url: cartonUrl(c.carton) }));
+  const pr = P.filter((p) => p.batch === id).map((p) => ({ at: p.at, who: p.who, kind: p.kind, count: +p.count, cartons: p.cartons })).reverse();
+  return Object.assign(batchInfo(CAT, b), { list: cs, prints: pr });
+}
+async function carton(idIn: unknown, tok: unknown) {
+  const id = clean(idIn, 40).toUpperCase();
+  const [B, C, CATALOG] = await Promise.all([rows("Batches"), rows("Cartons"), cfg("catalog")]);
+  const c = C.find((x) => x.carton === id); if (!c) throw new Error("Carton not found.");
+  const b = B.find((x) => x.batch === c.batch)!, info = batchInfo(CATALOG, b), p = product(CATALOG, b.sku);
+  const pub: Row = { carton: c.carton, n: c.n, of: c.of, batch: b.batch, sku: p.sku, name: p.name, fam: p.fam, pack: info.pack, net: info.net, made: info.madeDmy, bestBefore: info.bbDmy,
+    ing: p.ing, contains: p.contains, may: p.may, handles: p.handles || "", serve: p.serve, ambient: !!p.ambient, void: c.status === "void" };
+  if (tok) {
+    try {
+      const u = await user(tok);
+      pub.staff = { status: c.status, p1: !!c.photo1, p2: !!c.photo2, by: c.photoBy, at: c.photoAt, batchStatus: b.status, location: c.location, delivery: c.delivery || "", user: u.name };
+      if (isMgr(u) && c.status === "packed" && !c.delivery) {
+        const same = C.filter((x) => x.batch === b.batch && x.status === "packed" && !x.delivery && (x.location || "") === (c.location || ""));
+        const opts: Row[] = [];
+        CATALOG.forEach((p2: Row) => {
+          if (p2.private && p2.sku !== p.sku) return;
+          if (baseName(p2.name) !== baseName(p.name)) return;
+          p2.ct.forEach((t: Row) => { if (p2.sku === p.sku && t.t === b.ctype) return; opts.push({ sku: p2.sku, ctype: t.t, pcs: t.pcs, name: p2.name, pack: t.pack }); });
+        });
+        pub.staff.repack = { avail: same.map((x) => x.carton), pcs: +b.pcs || 0, ctype: b.ctype, opts: opts };
+      }
+      if (isMgr(u) && ((c.status === "packed" && !c.delivery) || c.status === "transit")) pub.staff.unpack = true;
+    } catch (e) { pub.staffError = (e as Error).message; }
+  }
+  return pub;
+}
+const READS: Record<string, (...a: any[]) => Promise<unknown>> = { stock, batches, batchGet, carton };
 /* shadow mode: the page sends whether the Supabase answer matched the Apps Script one */
 async function shadow(b: Row) {
   const u = await user(b.tok);

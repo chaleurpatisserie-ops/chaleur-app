@@ -2445,12 +2445,12 @@ function api0(fn, ...args) {
 }
 /* Supabase step 2b (8 Dec): side-by-side test. For these reads the page also asks Supabase, compares the two answers quietly and logs the result.
    The screen still shows the Apps Script answer. */
-const SB_SHADOW = { stock: 1 };
+const SB_SHADOW = { stock: 1, batches: 1, batchGet: 1, carton: 1 };
 function sbRead(fn, args) { const t0 = Date.now(); return fetch(SB_FN, { method: 'POST', credentials: 'omit', headers: { 'Content-Type': 'text/plain' }, body: JSON.stringify({ fn: fn, args: args }) }).then(r => r.json()).then(j => ({ j: j, ms: Date.now() - t0 })).catch(e => ({ j: { ok: false, error: String(e && e.message || e) }, ms: Date.now() - t0 })); }
 function sbCompare(fn, args, gas, msGas, sh) { sh.then(x => {
   const a = JSON.stringify(gas), b = x.j.ok ? JSON.stringify(x.j.result) : 'ERROR ' + x.j.error, same = a === b;
   let diff = ''; if (!same) { let i = 0; while (i < a.length && a[i] === b[i]) i++; diff = 'at ' + i + '\nGAS: ' + a.slice(Math.max(0, i - 300), i + 300) + '\nSB: ' + String(b).slice(Math.max(0, i - 300), i + 300); }
-  fetch(SB_FN, { method: 'POST', credentials: 'omit', headers: { 'Content-Type': 'text/plain' }, body: JSON.stringify({ fn: 'shadow', tok: args[0], f: fn, same: same, msGas: msGas, msSb: x.ms, diff: diff }) }).catch(() => {});
+  fetch(SB_FN, { method: 'POST', credentials: 'omit', headers: { 'Content-Type': 'text/plain' }, body: JSON.stringify({ fn: 'shadow', tok: args.find(a => /^b1\./.test(String(a))) || '', f: fn, same: same, msGas: msGas, msSb: x.ms, diff: diff }) }).catch(() => {});
 }).catch(() => {}); }
 /* Supabase step 2a (8 Dec): the backend adds a signed packet of the rows a call changed; pass it on in the background so the Supabase copy is current at once.
    Nobody waits for it; if it fails, the 5-minute copy catches up. */
