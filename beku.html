@@ -2440,8 +2440,12 @@ function api(fn, ...args) {
 }
 function api0(fn, ...args) {
   return fetch(API, { method: 'POST', credentials: 'omit', redirect: 'follow', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ fn: fn, args: args }) })
-    .then(r => r.json()).then(j => { if (!j.ok) { const e = new Error(j.error || 'Something went wrong.'); e.server = true; throw e; } return j.result; });
+    .then(r => r.json()).then(j => { if (j.sb) sbFwd(j.sb); if (!j.ok) { const e = new Error(j.error || 'Something went wrong.'); e.server = true; throw e; } return j.result; });
 }
+/* Supabase step 2a (8 Dec): the backend adds a signed packet of the rows a call changed; pass it on in the background so the Supabase copy is current at once.
+   Nobody waits for it; if it fails, the 5-minute copy catches up. */
+const SB_FN = 'https://wjmxczrwkmgvyjapwkqc.supabase.co/functions/v1/beku';
+function sbFwd(pk) { try { fetch(SB_FN, { method: 'POST', credentials: 'omit', keepalive: JSON.stringify(pk).length < 60000, headers: { 'Content-Type': 'text/plain' }, body: JSON.stringify({ fn: 'push', p: pk.p, s: pk.s }) }).catch(() => {}); } catch (e) {} }
 /* sounds: scan = short high beep when a QR is read, ok = two rising notes when the carton is loaded / added / counted, bad = low buzz */
 let AC = null;
 function snd(k) { try {
