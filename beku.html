@@ -3001,7 +3001,7 @@ function renderBatch(b) {
 let stream = null;
 function stopCam() { if (stream) { stream.getTracks().forEach(t => t.stop()); stream = null; } }
 window.addEventListener('hashchange', stopCam);
-function idFrom(txt) { const m = /[?&]c=([^&#]+)/.exec(txt); const v = decodeURIComponent(m ? m[1] : txt).trim().toUpperCase(); return /^[A-Z]+\d+-\d{6}-[A-Z]-\d{2,3}$/.test(v) ? v : ''; }
+function idFrom(txt) { const m = /[?&]c=([^&#]+)/.exec(txt); const v = decodeURIComponent(m ? m[1] : txt).trim().toUpperCase(); return /^[A-Z][A-Z0-9]*-\d{6}-[A-Z]-\d{2,3}$/.test(v) ? v : ''; }   // 9 Dec: cookie cartons start SSB209FFPL- (letters after the number)
 let JQ = null;
 function loadJQ() { return JQ ? Promise.resolve(JQ) : new Promise((res, rej) => { const sc = document.createElement('script'); sc.src = 'beku/jsqr.js'; sc.onload = () => { JQ = window.jsQR; res(JQ); }; sc.onerror = () => rej(new Error('Could not load the scanner. Check internet.')); document.head.appendChild(sc); }); }
 /* Focus helpers: ask for continuous autofocus; tap the picture to refocus (phones that cannot choose a point still re-run autofocus). */
