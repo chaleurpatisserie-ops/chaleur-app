@@ -442,7 +442,7 @@ async function checkStatus(tok: unknown, locIn: unknown) {
 /* 9 Dec: stock check screen, same answer as Apps Script checkGet (scans copied from sheet tab CheckScans; 'removed' = taken back) */
 async function checkGet(tok: unknown, id: unknown) {
   const u = await user(tok);
-  const [K, C, B, CAT, S] = await Promise.all([rows("Checks"), rows("Cartons"), rows("Batches"), cfg("catalog"), sql`select "check", carton, "by", at, verdict from checkscans where "check" = ${String(id)} order by sheet_row`]);
+  const [K, C, B, CAT, S] = await Promise.all([rows("Checks"), rows("Cartons"), rows("Batches"), cfg("catalog"), sql`select "check", carton, "by", at, verdict from checkscans where "check" = ${String(id)} order by (sheet_row < 0), abs(sheet_row)`]);
   const k = K.find((x) => x.id === id); if (!k) throw new Error("Stock check not found.");
   const scans = (S as unknown as Row[]).filter((s) => s.verdict !== "removed"), bs = bmapOf(B);
   const nm = (sku: string) => ((CAT as Row[]).find((x) => x.sku === sku) || {}).name;
@@ -546,13 +546,45 @@ async function transferScanOne(u: { name: string }, id: string, cid: string) {
     throw new Error("This transfer is " + t.status + ".");
   });
 }
-/* same answer as Apps Script scanMany(tok, 'transfer', id, cids) */
+/* 11 Dec: one stock check scan, same rules and answer as Apps Script checkScan. The scan row gets a temporary negative sheet_row;
+   Apps Script V94 appends it to tab CheckScans and sends the real row back ('cs:<tmp>' in sb_pulled). */
+async function checkScanOne(u: { name: string }, id: string, cid: string) {
+  const CAT: Row[] = (await cfg("catalog")) || [];
+  return await sql.begin(async (tx) => {
+    const v = Date.now();
+    const k = ((await tx`select * from checks where id = ${id} for update`) as unknown as Row[])[0]; if (!k) throw new Error("Stock check not found.");
+    if (k.status !== "open") throw new Error("This stock check is finished.");
+    const c = ((await tx`select * from cartons where carton = ${cid}`) as unknown as Row[])[0];
+    const b = c ? ((await tx`select sku, name, "bestBefore" from batches where batch = ${c.batch}`) as unknown as Row[])[0] : null;
+    const exp = String(k.expected || "").split(" ").indexOf(cid) >= 0;
+    const name = b ? tc((CAT.find((x) => x.sku === b.sku) || {}).name || b.name) : "";
+    const already = ((await tx`select 1 from checkscans where "check" = ${id} and carton = ${cid} and verdict is distinct from 'removed' limit 1`) as unknown as Row[]).length > 0;
+    const verdict = exp ? "found" : !c ? "unknown" : "odd";
+    if (!already) {
+      const r = { check: id, carton: cid, by: u.name, at: stamp(), verdict };
+      const x = (await tx`insert into checkscans (sheet_row, "check", carton, "by", at, verdict, src_v) values (-nextval('log_tmp_seq'), ${id}, ${cid}, ${u.name}, ${r.at}, ${verdict}, ${v}) returning sheet_row`)[0];
+      await tx`insert into outbox (tab, key, row) values ('checkscans', ${String(x.sheet_row)}, ${tx.json(r)})`;
+    }
+    const msg = already ? "Already counted" : verdict === "found" ? "Counted" : verdict === "unknown" ? "Not a BEKU carton in the system" : "In the system as " + (c!.status === "sent" ? "SENT" + (c!.delivery ? " (" + c!.delivery + ")" : "") : String(c!.status).toUpperCase()) + ", should not be here";
+    return { msg, name, verdict: already ? "dup" : verdict, expired: !!(b && String(b.bestBefore) < todayIso()), bb: b ? dmy(String(b.bestBefore)) : "" };
+  });
+}
+/* same answer as Apps Script scanMany(tok, kind, id, cids). kind 'transfer' = loading only (older pages); 'receive' = loading or receiving; 'check' = stock check */
 async function scanSave(tok: unknown, kind: unknown, idIn: unknown, cids: unknown) {
-  const u = await user(tok); if (kind !== "transfer") throw new Error("Unknown scan.");
+  const u = await user(tok); if (kind !== "transfer" && kind !== "receive" && kind !== "check") throw new Error("Unknown scan.");
   if (!Array.isArray(cids) || !cids.length) throw new Error("Nothing to save.");
   const id = String(idIn), out: Row[] = [];
+  if (kind === "check") {
+    for (const c0 of cids.slice(0, 40)) {
+      const cid = clean(c0, 40).toUpperCase();
+      try { const r = await checkScanOne(u, id, cid); out.push({ id: String(c0), ok: true, msg: r.msg, name: r.name, verdict: r.verdict, expired: r.expired, bb: r.bb }); }
+      catch (e) { out.push({ id: String(c0), ok: false, err: String((e as Error)?.message || e) }); }
+    }
+    pullSoon();
+    return { results: out, info: await checkGet(tok, id) };
+  }
   const t0 = ((await sql`select status from transfers where id = ${id}`) as unknown as Row[])[0];
-  if (t0 && t0.status !== "loading") throw new Error("GAS");   // receiving still saves through Apps Script for now (the page falls back on this)
+  if (kind === "transfer" && t0 && t0.status !== "loading") throw new Error("GAS");   // an older page: receiving through Apps Script
   for (const c0 of cids.slice(0, 40)) {
     const cid = clean(c0, 40).toUpperCase();
     try { const r = await transferScanOne(u, id, cid); out.push({ id: String(c0), ok: true, msg: r.msg, name: r.name, verdict: "", expired: false, bb: "" }); }
