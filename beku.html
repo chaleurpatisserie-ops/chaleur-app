@@ -3677,8 +3677,15 @@ async function keysView() {
   const last = k.sbLast ? '<div class="card" style="font-size:13px"><b>Last Supabase copy:</b> ' + esc(k.sbLast.at || '') + '<br>' + Object.keys(k.sbLast.tabs || {}).map(t => esc(t) + ': ' + esc(String(k.sbLast.tabs[t]))).join(' · ') + '</div>' : '';
   app.innerHTML = hdr('keys', '#') + '<div class="wrap"><div class="sub" style="font-size:13px">Paste a key and tap Save. It goes straight to the backend and is never shown again here.</div>' +
     k.keys.map(x => '<div class="card" style="display:flex;flex-direction:column;gap:8px"><div class="row"><b style="font-size:14px">' + esc(lab[x.name] || x.name) + '</b><span class="sub" style="font-size:12px;color:' + (x.set ? 'var(--pistachio-d)' : 'var(--bubblegum-d)') + '">' + (x.set ? '✓ saved' : 'not set') + '</span></div>' +
-      '<input class="in" type="' + (x.name === 'SB_URL' ? 'url' : 'password') + '" autocomplete="off" id="k_' + x.name + '" placeholder="' + (x.set ? 'Paste to replace' : 'Paste here') + '"' + (x.name === 'SB_URL' && !x.set ? ' value="https://wjmxczrwkmgvyjapwkqc.supabase.co"' : '') + '><button class="btn s" data-k="' + x.name + '">Save</button></div>').join('') + last + '</div>';
+      '<input class="in" type="' + (x.name === 'SB_URL' ? 'url' : 'password') + '" autocomplete="off" id="k_' + x.name + '" placeholder="' + (x.set ? 'Paste to replace' : 'Paste here') + '"' + (x.name === 'SB_URL' && !x.set ? ' value="https://wjmxczrwkmgvyjapwkqc.supabase.co"' : '') + '><button class="btn s" data-k="' + x.name + '">Save</button></div>').join('') +
+    /* 11 Dec: the WhatsApp bot's OpenAI key (delivery photo reader). Goes to the bot sheet 'Key setup'; the bot takes it within 5 minutes. */
+    (k.bot ? '<div class="card" style="display:flex;flex-direction:column;gap:8px"><div class="row"><b style="font-size:14px">WhatsApp bot OpenAI key (photo reader)</b><span class="sub" style="font-size:12px">' + (k.bot.pending ? 'waiting for the bot (up to 5 min)' : esc(k.bot.status || 'not set')) + '</span></div>' +
+      '<button class="btn s" id="botcp"' + (k.keys.some(x => x.name === 'OPENAI_KEY' && x.set) ? '' : ' disabled') + '>Copy the OpenAI key above to the bot</button>' +
+      '<input class="in" type="password" autocomplete="off" id="k_bot" placeholder="or paste a different key (sk-…)"><button class="btn s" id="botsv">Save to bot</button></div>' : '') + last + '</div>';
   app.querySelectorAll('[data-k]').forEach(b => b.onclick = async () => { const n = b.dataset.k, i = $('#k_' + n), val = i.value.trim(); if (!val) return toast('Paste the key first'); b.disabled = true; try { await api0('keySet', S.tok, n, val); i.value = ''; toast('Saved'); keysView(); } catch (e) { fail(e); b.disabled = false; } });
+  const botGo = async (b, val) => { b.disabled = true; try { await api0('botKey', S.tok, val); const i = $('#k_bot'); if (i) i.value = ''; toast('Sent to the bot. It saves it within 5 minutes.'); keysView(); } catch (e) { fail(e); b.disabled = false; } };
+  if ($('#botcp')) $('#botcp').onclick = e => botGo(e.target, '');
+  if ($('#botsv')) $('#botsv').onclick = e => { const v = $('#k_bot').value.trim(); if (!v) return toast('Paste the key first'); botGo(e.target, v); };
 }
 /* ---------------- pick & send ---------------- */
 async function deliveriesView() {
