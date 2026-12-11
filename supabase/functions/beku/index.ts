@@ -504,11 +504,12 @@ const COLS: Record<string, string[]> = {
   batches: ["batch", "sku", "code", "name", "ctype", "pcs", "cartons", "made", "bestBefore", "run", "status", "createdBy", "createdAt", "closedBy", "closedAt", "packed", "voided", "madeChanged"],
   checks: ["id", "status", "location", "startedBy", "startedAt", "expected", "doneBy", "doneAt", "report", "note", "resolved"],
   transfers: ["id", "from", "to", "status", "createdBy", "createdAt", "sentBy", "sentAt", "receivedBy", "receivedAt", "missing", "note", "pdf", "photo", "photoBy", "photoAt", "stockPhoto", "stockPhotoBy", "stockPhotoAt"],
+  deliveries: ["id", "customer", "ref", "status", "cartons", "createdBy", "createdAt", "sentBy", "sentAt", "note", "invoice", "deliveryDate", "address", "group", "need", "photo", "photoBy", "photoAt", "confirmedBy", "confirmedAt", "plan", "packedAt", "deliveredBy", "deliveredAt", "deliveredNote", "source", "releasedAt", "proof", "dateOk", "bulk", "parent"],
 };
 const stamp = () => new Date(Date.now() + 8 * 3600e3).toISOString().slice(0, 19).replace("T", " ");   // MYT, as Apps Script stamp_()
 function plain(tab: string, r: Row) { const o: Row = {}, num = NUMS[tab] || []; COLS[tab].forEach((c) => { const v = r[c]; o[c] = v === null || v === undefined ? "" : num.includes(c) ? (v === "" ? "" : Number(v)) : String(v); }); return o; }
 // deno-lint-ignore no-explicit-any
-async function setRow(tx: any, tab: "cartons" | "transfers" | "batches" | "checks", key: string, ch: Row, v: number) {
+async function setRow(tx: any, tab: "cartons" | "transfers" | "batches" | "checks" | "deliveries", key: string, ch: Row, v: number) {
   const r = (await tx`update ${tx(tab)} set ${tx(ch)}, src_v = ${v}, synced_at = now() where ${tx(tab === "cartons" ? "carton" : tab === "batches" ? "batch" : "id")} = ${key} returning *`)[0];
   await tx`insert into outbox (tab, key, row) values (${tab}, ${key}, ${tx.json(plain(tab, r))})`;
 }
@@ -756,7 +757,8 @@ async function monthReport(tok: unknown, ymIn: unknown) {
     deliveryList: dl, unpacked: unpacked, voids: voids, checks: checks, transfers: trs,
     byLoc: Object.keys(loc).sort().map((l) => ({ loc: l, n: Object.keys(loc[l]).reduce((a, k) => a + loc[l][k], 0), items: arr(loc[l]) })) };
 }
-const WRITES: Record<string, (...a: any[]) => Promise<unknown>> = { scanSave, checkResolve, voidCartons, cancelBatch, pick, unpick, newBatch, cartonUnpack, closeBatch, transferNew, transferCancel, transferUnscan, transferSend, transferClose };
+const WRITES: Record<string, (...a: any[]) => Promise<unknown>> = { scanSave, checkResolve, voidCartons, cancelBatch, pick, unpick, newBatch, cartonUnpack, closeBatch, transferNew, transferCancel, transferUnscan, transferSend, transferClose,
+  deliverySend, deliveryConfirm, orderConfirm, dateSet, dateConfirm, readyQueue, orderReady, deliveryDelivered, releaseUndo, orderSource };
 /* 11 Dec (Alfred: "move all to supabase ... everything within 0.2 s"): new batch and unpack saved here first, same rules and messages as Apps Script. */
 // deno-lint-ignore no-explicit-any
 async function insRows(tx: any, tab: "cartons" | "batches" | "transfers", list: Row[], v: number) {
@@ -944,6 +946,188 @@ async function stickerList(tok: unknown) {
 }
 const READS: Record<string, (...a: any[]) => Promise<unknown>> = { stock, batches, batchGet, carton, deliveries, toMake, transfers, transferGet, checkStatus, checkGet, scanCheck, ordersToPack, ordersNew, deliveryGet, whOverview, monthReport, catalog, prints, deliveryHistory, stickerList };
 /* shadow mode: the page sends whether the Supabase answer matched the Apps Script one */
+/* 11 Dec (Alfred: "move all to supabase ... everything within 0.2 s"): order / delivery buttons saved here first, same rules and messages as Apps Script.
+   WhatsApp messages and the PowerPro release go to the outbox as jobs ('notify' = Apps Script notify_ with these arguments, 'release' = release_),
+   which Apps Script runs right after copying the rows into the sheet. A new delivery for an order is still made by Apps Script (same numbering as the order sync). */
+// deno-lint-ignore no-explicit-any
+async function delLock(tx: any, id: string): Promise<Row> { const d = ((await tx`select * from deliveries where id = ${id} for update`) as unknown as Row[])[0]; if (!d) throw new UserErr("Delivery not found."); return d; }
+const refOf = (d: Row) => String(d.invoice || d.ref || "");
+async function deliverySend(tok: unknown, idIn: unknown, force: unknown) {
+  const u = await user(tok), id = String(idIn);
+  const r = await sql.begin(async (tx) => {
+    const v = Date.now(), d = await delLock(tx, id);
+    if (d.status !== "open") throw new UserErr("This delivery is already " + d.status + ".");
+    await tx`select carton from cartons where delivery = ${id} and status = 'picked' for update`;   // no pick / unpick in between
+    const C = await rows("Cartons"), B = await rows("Batches"), bs = bmapOf(B);
+    const cs = C.filter((c) => c.delivery === id && c.status === "picked");
+    const hasSample = String(d.need || "").indexOf('"sample":true') >= 0;
+    if (!cs.length && !hasSample) throw new UserErr("No cartons scanned yet.");
+    if (!d.photo) throw new UserErr("Take the dispatch photo first.");
+    if (d.need && !d.confirmedAt) throw new UserErr("Confirm the order first.");
+    const pre = deliveryInfo(d, C, bs);
+    if (!pre.complete && !force) return { short: pre.need.filter((i: Row) => i.got !== i.n).map((i: Row) => tc(i.name) + ": " + i.got + " of " + i.n).concat(pre.extra.length ? [pre.extra.length + " carton(s) not in the order"] : []) } as Row;
+    const at = stamp(), ch: Row = { status: "sent", cartons: cs.length, sentBy: u.name, sentAt: at }; if (!d.packedAt) ch.packedAt = at;
+    for (const c of cs) await setRow(tx, "cartons", c.carton, { status: "sent", location: d.customer, updatedAt: at }, v);
+    await setRow(tx, "deliveries", id, ch, v);
+    const C2 = C.map((c) => c.delivery === id && c.status === "picked" ? Object.assign({}, c, { status: "sent", location: d.customer }) : c);
+    const info = deliveryInfo(Object.assign({}, d, ch), C2, bs);
+    const bl: Record<string, string> = {}; info.lines.forEach((l: Row) => l.cartons.forEach((c: Row) => { bl[c.batch] = c.bestBefore; }));
+    const uniq = (a: string[]) => a.filter((x, i) => a.indexOf(x) === i);
+    const CAT: Row[] = (await cfg("catalog")) || [];
+    const text = ["📦 *ORDER PACKED & SENT* – " + (refOf(d) || id), "Customer: *" + d.customer + "*" + (info.ddDmy ? "\nDelivery date: " + info.ddDmy : "")]
+      .concat([""], info.lines.map((l: Row) => "• *" + tc(l.name) + "* × " + l.n + " " + l.ctype + uniq(l.cartons.map((c: Row) => c.batch)).map((bt) => { const cc = l.cartons.filter((c: Row) => c.batch === bt); return "\n   batch " + bt + " (BB " + cc[0].bestBefore + ") – carton " + cc.map((c: Row) => c.carton.split("-").pop()).join(", "); }).join("")))
+      .concat(info.samples.map((x: Row) => "• *Sample box* (4 pcs)" + (x.detail ? ": " + x.detail : "")))
+      .concat(info.need.length && !info.complete ? ["", "⚠️ Not matching the order: " + info.need.filter((i: Row) => i.got !== i.n).map((i: Row) => tc(i.name) + " " + i.got + "/" + i.n).concat(info.extra.length ? [info.extra.length + " extra carton(s)"] : []).join(", ")] : [])
+      .concat(["", (cs.length ? "Total " + cs.length + " carton" + (cs.length > 1 ? "s" : "") : "Sample box only") + " · by " + tc(u.name) + " · " + at.slice(0, 16), "Ref " + id]).join("\n");
+    const cust = ["Hi! Your beku° order" + (refOf(d) ? " *" + refOf(d) + "*" : "") + " is on the way 🚚", ""]
+      .concat(info.lines.map((l: Row) => "• " + tc(l.name) + " × " + l.n + " " + l.ctype))
+      .concat(info.samples.map((x: Row) => "• Sample box" + (x.detail ? ": " + x.detail : "")))
+      .concat(["", (info.ddDmy ? "Delivery date: " + info.ddDmy + "\n" : "") + "Photo: your cartons at dispatch" + (info.lines.length && info.lines.every((l: Row) => (CAT.find((x) => x.name === l.name) || {}).ambient) ? " (store in a cool, dry place)." : " (keep frozen at -18°C on arrival)."), "Thank you! – beku°"]).join("\n");
+    await jobRow(tx, { job: "notify", a: ["delivery", refOf(d) || id, d.customer, text, cs.map((c) => c.carton).join(" "), Object.keys(bl).join(" "), d.photo, d.group ? cust : "", d.group || ""] });
+    await logRow(tx, u.name, "send delivery", id, cs.length + " cartons", v);
+    return { text } as Row;
+  });
+  if (r.short) return r;
+  pullSoon();
+  return { sent: true, info: await deliveryGet(tok, id), report: r.text, queued: true, wa: "https://wa.me/?text=" + encodeURIComponent(r.text) };
+}
+// deno-lint-ignore no-explicit-any
+async function confirmTx(tx: any, u: { name: string }, id: string) {
+  const v = Date.now(), d = await delLock(tx, id);
+  if (d.status !== "open") throw new UserErr("This delivery is already " + d.status + ".");
+  const [D, C, B] = await Promise.all([rows("Deliveries"), rows("Cartons"), rows("Batches")]), bs = bmapOf(B);
+  if (d.confirmedAt) return deliveryInfo(d, C, bs);
+  const at = stamp(), ch: Row = { confirmedBy: u.name, confirmedAt: at }; if (!d.dateOk && isoOf(d.deliveryDate)) ch.dateOk = "auto " + at;
+  const D2 = D.map((x) => x.id === id ? Object.assign({}, x, ch) : x), plan: Row[] = planAll(D2, C, bs).per[id] || [];
+  ch.plan = JSON.stringify(plan);
+  await setRow(tx, "deliveries", id, ch, v);
+  const d2 = Object.assign({}, d, ch), info = deliveryInfo(d2, C, bs);
+  const text = ["✅ *ORDER CONFIRMED* – " + (refOf(d) || id), "Customer: *" + d.customer + "*" + (info.ddDmy ? "\nDelivery date: " + info.ddDmy : ""), ""]
+    .concat(plan.map((p) => "• " + tc(p.name) + " × " + p.need + " ctn" + (p.toMake ? " — " + (p.fromStock + p.picked) + " from stock, *" + p.toMake + " to make*" : " — from stock")))
+    .concat(info.samples.map((x: Row) => "• Sample box (4 pcs)" + (x.detail ? ": " + x.detail : "")))
+    .concat(["", "Confirmed by " + tc(u.name) + " · " + at.slice(0, 16)]).join("\n");
+  await jobRow(tx, { job: "notify", a: ["confirm", refOf(d) || id, d.customer, text, "", ""] });
+  await logRow(tx, u.name, "confirm order", id, refOf(d), v);
+  return info;
+}
+async function deliveryConfirm(tok: unknown, idIn: unknown) {
+  const u = await user(tok), id = String(idIn);
+  const info = await sql.begin((tx) => confirmTx(tx, u, id));
+  pullSoon(); return info;
+}
+async function orderConfirm(tok: unknown, keyIn: unknown) {
+  const u = await user(tok), key = clean(keyIn, 40);
+  const [ORD0, D] = await Promise.all([cfg("orders"), rows("Deliveries")]), ORD: Row[] = ORD0 || [];
+  const dr = ORD.find((x) => x.invoice === key || (x.web && x.web === key)); if (dr && dr.draft) throw new UserErr("This invoice is still a draft in Bukku. A manager confirms it with Mark Ready.");
+  let d = D.find((x) => x.parent && x.status !== "cancelled" && String(x.ref) === key);
+  if (!d) {
+    const o = ORD.find((x) => x.invoice === key || (x.web && x.web === key)); if (!o) throw new UserErr("Order " + key + " not found in the order list.");
+    d = D.find((x) => x.status !== "cancelled" && (String(x.invoice || x.ref) === o.invoice || (o.web && String(x.invoice || x.ref) === o.web)));
+  }
+  if (!d) throw new Error("GAS");   // no delivery yet: Apps Script makes it (same numbering as the order sync) and confirms
+  const id = String(d.id);
+  await sql.begin((tx) => confirmTx(tx, u, id));
+  pullSoon();
+  const [D2, C, B] = await Promise.all([rows("Deliveries"), rows("Cartons"), rows("Batches")]);
+  const plan: Row[] = planAll(D2, C, bmapOf(B)).per[id] || [];
+  return { id: id, toMake: plan.reduce((a, p) => a + (+p.toMake || 0), 0), fromStock: plan.reduce((a, p) => a + (+p.fromStock || 0) + (+p.picked || 0), 0) };
+}
+async function dateSet(tok: unknown, idIn: unknown, dateIn: unknown) {
+  const u = await user(tok), id = String(idIn);
+  const date = await sql.begin(async (tx) => {
+    const v = Date.now(), d = await delLock(tx, id);
+    if (d.releasedAt || d.status !== "open") throw new UserErr("Already released / sent.");
+    const date = isoOf(dateIn); if (!date) throw new UserErr("Pick a valid date.");
+    const old = isoOf(d.deliveryDate);
+    await setRow(tx, "deliveries", id, { deliveryDate: date, dateOk: "manual " + stamp() }, v);
+    await logRow(tx, u.name, "date set", id, refOf(d) + " " + old + " → " + date, v);
+    if (!d.parent && old !== date && /^(INV-\d+|BKW-)/i.test(refOf(d))) await jobRow(tx, { job: "notify", a: ["date", refOf(d), d.customer, date] });
+    await jobRow(tx, { job: "release" });
+    return date;
+  });
+  pullSoon();
+  return { id: id, deliveryDate: date, dateOk: true };
+}
+async function dateConfirm(tok: unknown, idIn: unknown, on: unknown) {
+  const u = await user(tok), id = String(idIn);
+  const ok = await sql.begin(async (tx) => {
+    const v = Date.now(), d = await delLock(tx, id);
+    if (d.releasedAt) throw new UserErr("Already released to PowerPro.");
+    const val = on === false ? "" : stamp();
+    await setRow(tx, "deliveries", id, { dateOk: val }, v);
+    await logRow(tx, u.name, on === false ? "date unconfirmed" : "date confirmed", id, d.deliveryDate ? String(d.deliveryDate) : "", v);
+    await jobRow(tx, { job: "release" });
+    return !!val;
+  });
+  pullSoon();
+  return { id: id, dateOk: ok };
+}
+async function readyQueue(tok: unknown, idIn: unknown) {
+  const u = await user(tok); if (!isMgr(u)) throw new UserErr("Managers only.");
+  const id = String(idIn);
+  await sql.begin(async (tx) => {
+    const v = Date.now(), d = await delLock(tx, id);
+    if (d.status !== "open" || d.releasedAt) throw new UserErr("This order is already released or sent.");
+    const inv = refOf(d); if (!/^INV-\d+/i.test(inv)) throw new UserErr("Only Bukku invoices (INV-…) can be marked Ready.");
+    await jobRow(tx, { job: "notify", a: ["ready", inv, d.customer, "Mark invoice " + inv + " as Ready in Bukku (stock checked and confirmed in the packing app by " + u.name + ")."] });
+    await logRow(tx, u.name, "ready queued", id, inv, v);
+  });
+  pullSoon();
+  return { ok: true, at: stamp().slice(0, 16) };
+}
+async function orderReady(tok: unknown, invIn: unknown) {
+  const u = await user(tok); if (!isMgr(u)) throw new UserErr("Managers only.");
+  const invoice = String(invIn), o = ((await cfg("orders")) || []).find((x: Row) => x.invoice === invoice); if (!o) throw new UserErr("Order " + invoice + " not found.");
+  if (!o.draft) throw new UserErr("This invoice is not a draft any more.");
+  if (!/^INV-\d+/i.test(invoice)) throw new UserErr("Only Bukku invoices (INV-…) can be marked Ready.");
+  await sql.begin(async (tx) => {
+    await jobRow(tx, { job: "notify", a: ["ready", invoice, o.customer, "Mark invoice " + invoice + " as Ready in Bukku (stock checked and confirmed in the packing app by " + u.name + ")."] });
+    await logRow(tx, u.name, "ready queued", invoice, invoice, Date.now());
+  });
+  pullSoon();
+  return { ok: true, at: stamp().slice(0, 16) };
+}
+async function deliveryDelivered(tok: unknown, idIn: unknown, note: unknown) {
+  const u = await user(tok), id = String(idIn);
+  await sql.begin(async (tx) => {
+    const v = Date.now(), d = await delLock(tx, id);
+    if (d.status !== "sent") throw new UserErr("Mark it sent first.");
+    if (d.deliveredAt) return;
+    const at = stamp(), nt = clean(note || "", 300);
+    await setRow(tx, "deliveries", id, { deliveredBy: u.name, deliveredAt: at, deliveredNote: nt }, v);
+    const text = ["🏁 *DELIVERED* – " + (refOf(d) || id), "Customer: *" + d.customer + "*", "Delivered by " + tc(u.name) + " · " + at.slice(0, 16)].concat(nt ? ["Note: " + nt] : []).join("\n");
+    await jobRow(tx, { job: "notify", a: ["delivered", refOf(d) || id, d.customer, text, "", "", "", "", d.group || ""] });
+    await logRow(tx, u.name, "delivered", id, nt, v);
+  });
+  pullSoon();
+  return await deliveryGet(tok, id);
+}
+async function releaseUndo(tok: unknown, idIn: unknown) {
+  const u = await user(tok); if (!isMgr(u)) throw new UserErr("Managers only.");
+  const id = String(idIn);
+  await sql.begin(async (tx) => {
+    const v = Date.now(), d = await delLock(tx, id);
+    if (!d.releasedAt || d.status !== "open") throw new UserErr("This order is not waiting at PowerPro.");
+    await setRow(tx, "deliveries", id, { releasedAt: "", source: "", dateOk: "" }, v);
+    await logRow(tx, u.name, "release undone", id, refOf(d) + " date " + isoOf(d.deliveryDate), v);
+    await jobRow(tx, { job: "relcache" });
+  });
+  pullSoon();
+  return { ok: true };
+}
+async function orderSource(tok: unknown, idIn: unknown, srcIn: unknown) {
+  const u = await user(tok), id = String(idIn);
+  const src = /^(wh|hq|make)$/.test(String(srcIn)) ? String(srcIn) : "";
+  await sql.begin(async (tx) => {
+    const v = Date.now(), d = await delLock(tx, id);
+    if (d.releasedAt) throw new UserErr("Already released to PowerPro.");
+    await setRow(tx, "deliveries", id, { source: src }, v);
+    await logRow(tx, u.name, "order source", id, src || "auto", v);
+    await jobRow(tx, { job: "release" });
+  });
+  pullSoon();
+  return { id: id, source: src };
+}
 async function shadow(b: Row) {
   const u = await user(b.tok);
   await sql`insert into shadow_log (fn, who, same, ms_gas, ms_sb, diff) values (${String(b.f).slice(0, 40)}, ${u.name}, ${!!b.same}, ${Math.round(+b.msGas || 0)}, ${Math.round(+b.msSb || 0)}, ${String(b.diff || "").slice(0, 20000)})`;

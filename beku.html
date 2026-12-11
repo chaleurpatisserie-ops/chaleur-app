@@ -2460,7 +2460,7 @@ fetch('https://wjmxczrwkmgvyjapwkqc.supabase.co/functions/v1/beku', { method: 'P
   .then(r => r.json()).then(j => { if (!j.ok) return; const m = {}; (j.result || []).forEach(f => { if (SB_SHADOW[f] || SB_W[f]) m[f] = 1; }); SB_LIVE = m; try { localStorage.setItem('beku_sblive', JSON.stringify(m)); } catch (e) {} }).catch(() => {});
 /* step 3 (8 Dec): saves made in Supabase first (Apps Script copies them into the sheet within seconds). On when listed in config 'live';
    localStorage beku_sbw = '1' turns it on for one phone only, for testing. Any error: the save goes to Apps Script as before. */
-const SB_W = { scanSave: 1, checkResolve: 1, voidCartons: 1, cancelBatch: 1, pick: 1, unpick: 1, receiveSave: 1, checkSave: 1, newBatch: 1, cartonUnpack: 1, closeBatch: 1, transferNew: 1, transferCancel: 1, transferUnscan: 1, transferSend: 1, transferClose: 1 };   // 11 Dec: receiveSave / checkSave are switches only (receiving and stock check scans through scanSave)
+const SB_W = { scanSave: 1, checkResolve: 1, voidCartons: 1, cancelBatch: 1, pick: 1, unpick: 1, receiveSave: 1, checkSave: 1, newBatch: 1, cartonUnpack: 1, closeBatch: 1, transferNew: 1, transferCancel: 1, transferUnscan: 1, transferSend: 1, transferClose: 1, deliverySend: 1, deliveryConfirm: 1, orderConfirm: 1, dateSet: 1, dateConfirm: 1, readyQueue: 1, orderReady: 1, deliveryDelivered: 1, releaseUndo: 1, orderSource: 1 };   // 11 Dec: receiveSave / checkSave are switches only (receiving and stock check scans through scanSave)
 let SB_DIRTY = false;
 /* 9 Dec: a save that runs on Supabase when switched on (config 'live'), else on Apps Script. Same arguments, same answer. */
 function save(fn, ...args) { if (!sbW(fn)) return api(fn, ...args); for (const k in RC) delete RC[k]; rcSave(); return sbSave(fn, args, fn, args); }
@@ -3496,13 +3496,13 @@ async function whView() {
   bindCheckCard();
   $('#wpdf').onclick = async e => { e.target.disabled = true; try { const r = await api('stockPdf', S.tok, w.loc); window.open(r.url, '_blank'); } catch (er) { fail(er); } e.target.disabled = false; };
   const sd = $('#stkdone'); if (sd) sd.onclick = async () => { const ids = Array.from(app.querySelectorAll('.stk:checked')).map(x => x.value); if (!ids.length) return toast('Tick the cartons first.'); try { await api('stickerDone', S.tok, ids); toast('Saved'); whView(); } catch (e) { fail(e); } };
-  app.querySelectorAll('.osrc').forEach(x => x.onchange = async () => { try { await api('orderSource', S.tok, x.dataset.id, x.value); toast('Saved'); whView(); } catch (e) { fail(e); } });
+  app.querySelectorAll('.osrc').forEach(x => x.onchange = async () => { try { await save('orderSource', S.tok, x.dataset.id, x.value); toast('Saved'); whView(); } catch (e) { fail(e); } });
   app.querySelectorAll('.osend').forEach(x => x.onclick = async () => { x.disabled = true; try { const r = await api('sendFromWh', S.tok, x.dataset.id); if (r.ok) toast(r.live ? 'Sent to PowerPro' : 'Release saved as a draft (messages are off)'); else alert(r.why); whView(); } catch (e) { fail(e); x.disabled = false; } });
   app.querySelectorAll('.osplit').forEach(x => x.onclick = async () => { if (!confirm('Split this order into 2 deliveries (PowerPro part + HQ part)?\n\nNothing leaves until both parts are ready.')) return; x.disabled = true; try { await api('orderSplit', S.tok, x.dataset.id); toast('Split into 2'); whView(); } catch (e) { fail(e); x.disabled = false; } });
   app.querySelectorAll('.ounsplit').forEach(x => x.onclick = async () => { if (!confirm('Undo the split and go back to one order?')) return; try { await api('orderUnsplit', S.tok, x.dataset.p); toast('Back to one order'); whView(); } catch (e) { fail(e); } });
   app.querySelectorAll('.orule').forEach(x => x.onchange = async () => { try { await api('ruleSet', S.tok, x.dataset.c, x.value); toast('Saved'); whView(); } catch (e) { fail(e); whView(); } });
-  app.querySelectorAll('.odd').forEach(x => x.onchange = async () => { if (!x.value) return; try { await api('dateSet', S.tok, x.dataset.id, x.value); toast('Date saved · confirmed'); whView(); } catch (e) { fail(e); } });
-  app.querySelectorAll('.odt').forEach(x => x.onclick = async () => { try { await api('dateConfirm', S.tok, x.dataset.id, x.dataset.on === '1'); toast('Saved'); whView(); } catch (e) { fail(e); } });
+  app.querySelectorAll('.odd').forEach(x => x.onchange = async () => { if (!x.value) return; try { await save('dateSet', S.tok, x.dataset.id, x.value); toast('Date saved · confirmed'); whView(); } catch (e) { fail(e); } });
+  app.querySelectorAll('.odt').forEach(x => x.onclick = async () => { try { await save('dateConfirm', S.tok, x.dataset.id, x.dataset.on === '1'); toast('Saved'); whView(); } catch (e) { fail(e); } });
   app.querySelectorAll('[data-bk]').forEach(x => x.onclick = async () => { const on = x.dataset.on === '1'; if (on && !confirm('Bulk order: the customer will confirm later how many go on which date?\n\nThe whole order stops reserving stock and goes on To make. You add each delivery as the customer confirms it.')) return; try { await api('bulkSet', S.tok, x.dataset.bk, on); toast('Saved'); whView(); } catch (e) { fail(e); } });
   app.querySelectorAll('[data-lc]').forEach(x => x.onclick = async () => { if (!confirm('Cancel this lot?')) return; try { await api('lotCancel', S.tok, x.dataset.lc); toast('Cancelled'); whView(); } catch (e) { fail(e); } });
   app.querySelectorAll('.lotf').forEach(f => f.querySelector('.lotgo').onclick = async e => { const items = Array.from(f.querySelectorAll('.lotn')).map(i => ({ sku: i.dataset.s, n: +i.value || 0 })).filter(i => i.n > 0); e.target.disabled = true; try { await api('lotAdd', S.tok, f.dataset.p, f.querySelector('.lotd').value, items); toast('Lot added'); whView(); } catch (er) { fail(er); e.target.disabled = false; } });
@@ -3575,11 +3575,11 @@ async function ordersView() {
   app.querySelectorAll('[data-rdy]').forEach(bt => bt.onclick = async () => {
     if (!confirm('Mark ' + bt.dataset.rdy + ' Ready in Bukku? The customer gets the invoice.')) return;
     bt.disabled = true;
-    try { await api('orderReady', S.tok, bt.dataset.rdy); toast('Sent to Bukku (Ready)', 3500); ordersView(); } catch (e) { fail(e); bt.disabled = false; }
+    try { await save('orderReady', S.tok, bt.dataset.rdy); toast('Sent to Bukku (Ready)', 3500); ordersView(); } catch (e) { fail(e); bt.disabled = false; }
   });
   app.querySelectorAll('[data-ok]').forEach(bt => bt.onclick = async () => {
     bt.disabled = true; bt.textContent = 'Confirming…';
-    try { const r = await api('orderConfirm', S.tok, bt.dataset.ok); toast(r.toMake ? 'Confirmed · ' + r.toMake + ' carton(s) added to To make' : 'Confirmed · all from stock', 3500); ordersView(); }
+    try { const r = await save('orderConfirm', S.tok, bt.dataset.ok); toast(r.toMake ? 'Confirmed · ' + r.toMake + ' carton(s) added to To make' : 'Confirmed · all from stock', 3500); ordersView(); }
     catch (e) { fail(e); bt.disabled = false; bt.textContent = 'Confirm order'; }
   });
 }
@@ -3647,7 +3647,7 @@ async function ordersHub() {
   });
   app.querySelectorAll('[data-rdy]').forEach(bt => bt.onclick = async () => {
     if (!confirm('Mark ' + bt.dataset.rdy + ' Ready in Bukku? The customer gets the invoice.')) return;
-    bt.disabled = true; try { await api('orderReady', S.tok, bt.dataset.rdy); toast('Sent to Bukku (Ready)', 3500); ordersHub(); } catch (e) { fail(e); bt.disabled = false; }
+    bt.disabled = true; try { await save('orderReady', S.tok, bt.dataset.rdy); toast('Sent to Bukku (Ready)', 3500); ordersHub(); } catch (e) { fail(e); bt.disabled = false; }
   });
   $('#nf').onsubmit = async e => { e.preventDefault(); $('#nb').disabled = true; try { const d = await api('deliveryNew', S.tok, $('#cu').value, $('#rf').value); location.hash = '#send/' + encodeURIComponent(d.id); } catch (er) { fail(er); $('#nb').disabled = false; } };
 }
@@ -3772,15 +3772,15 @@ async function deliveryView(id) {
     toast('Uploading photo…', 8000);
     try { const data = await compress(f); await api('deliveryPhoto', S.tok, id, data); PV['D_' + id + '_up'] = data; toast('Dispatch photo saved'); deliveryView(id); } catch (e) { fail(e); }
   }; });
-  const ddp = $('#ddp'); if (ddp) ddp.onchange = async () => { if (!ddp.value) return; try { await api('dateSet', S.tok, id, ddp.value); toast('Date saved · confirmed'); deliveryView(id); } catch (e) { fail(e); } };
+  const ddp = $('#ddp'); if (ddp) ddp.onchange = async () => { if (!ddp.value) return; try { await save('dateSet', S.tok, id, ddp.value); toast('Date saved · confirmed'); deliveryView(id); } catch (e) { fail(e); } };
   /* 10 Dec (Alfred: all the pictures): one box per photo, each loaded on its own so the first shows quickly */
   /* 11 Dec (Alfred): photos as a 4 × 2 grid of thumbnails in their own scroll box; tap one to see it full screen (tap again to close) */
   const pView = src => { const o = document.createElement('div'); o.style.cssText = 'position:fixed;inset:0;z-index:90;background:rgba(0,0,0,.92);display:flex;align-items:center;justify-content:center;padding:12px'; o.innerHTML = '<img src="' + src + '" style="max-width:100%;max-height:100%;border-radius:8px">'; o.onclick = () => o.remove(); document.body.appendChild(o); };
   if ($('#prfimg')) { const g = $('#prfimg'), f = g.querySelector('[data-pi]'); if (f && f.offsetHeight) g.style.maxHeight = (2 * f.offsetHeight + 6) + 'px'; }   // two rows show; more photos scroll inside the box
   if ($('#prfimg')) $('#prfimg').querySelectorAll('[data-pi]').forEach(el => api('proofData', S.tok, id, +el.dataset.pi).then(r => { if (r.data) { el.innerHTML = '<img src="' + r.data + '" style="width:100%;height:100%;object-fit:cover">'; el.onclick = () => pView(r.data); } else el.innerHTML = '<a href="' + esc(r.url) + '" target="_blank" rel="noopener">Open</a>'; }).catch(() => { el.textContent = '–'; }));
   const dman = $('#dman'); if (dman) dman.onclick = async () => { if (!confirm('This order already left and was not scanned.\n\nMark it delivered and take the cartons from stock now? This cannot be undone.')) return; dman.disabled = true; try { const r = await api('deliveryManual', S.tok, id); toast('Delivered · ' + r.cartons.length + ' carton(s) taken from stock' + (r.short.length ? ' · ' + r.short.join(', ') : ''), 5000); location.hash = '#send'; } catch (e) { dman.disabled = false; fail(e); } };
-  const wundo = $('#wundo'); if (wundo) wundo.onclick = async () => { if (!confirm('Take this release back? Tell PowerPro to ignore the earlier message. Then pick the date and the order releases again.')) return; wundo.disabled = true; try { await api('releaseUndo', S.tok, id); toast('Release taken back'); deliveryView(id); } catch (e) { wundo.disabled = false; fail(e); } };
-  const rdy = $('#rdy'); if (rdy) rdy.onclick = async () => { if (!confirm('Mark this invoice Ready in Bukku? The customer may be sent the invoice.')) return; rdy.disabled = true; try { await api('readyQueue', S.tok, id); toast('Sent to Bukku (Ready)'); deliveryView(id); } catch (e) { rdy.disabled = false; fail(e); } };
+  const wundo = $('#wundo'); if (wundo) wundo.onclick = async () => { if (!confirm('Take this release back? Tell PowerPro to ignore the earlier message. Then pick the date and the order releases again.')) return; wundo.disabled = true; try { await save('releaseUndo', S.tok, id); toast('Release taken back'); deliveryView(id); } catch (e) { wundo.disabled = false; fail(e); } };
+  const rdy = $('#rdy'); if (rdy) rdy.onclick = async () => { if (!confirm('Mark this invoice Ready in Bukku? The customer may be sent the invoice.')) return; rdy.disabled = true; try { await save('readyQueue', S.tok, id); toast('Sent to Bukku (Ready)'); deliveryView(id); } catch (e) { rdy.disabled = false; fail(e); } };
   const bkon = $('#bkon'); if (bkon) bkon.onclick = async () => { if (!confirm('Split this order by delivery date?\n\nThe whole order stops reserving stock until you add each date.')) return; bkon.disabled = true; try { await api('bulkSet', S.tok, id, true); toast('Saved'); deliveryView(id); } catch (e) { bkon.disabled = false; fail(e); } };
   const bkoff = $('#bkoff'); if (bkoff) bkoff.onclick = async () => { try { await api('bulkSet', S.tok, id, false); toast('Back to one delivery'); deliveryView(id); } catch (e) { fail(e); } };
   app.querySelectorAll('[data-lc]').forEach(x => x.onclick = async () => { if (!confirm('Cancel this delivery date?')) return; try { await api('lotCancel', S.tok, x.dataset.lc); toast('Cancelled'); deliveryView(id); } catch (e) { fail(e); } });
@@ -3790,14 +3790,14 @@ async function deliveryView(id) {
   const wsp = $('#wsplit'); if (wsp) wsp.onclick = async () => { if (!confirm('Split this order into 2 deliveries (PowerPro part + HQ part)?\n\nNothing leaves until both parts are ready.')) return; wsp.disabled = true; try { await api('orderSplit', S.tok, id); toast('Split into 2'); location.hash = '#send'; } catch (e) { fail(e); wsp.disabled = false; } };
   const wus = $('#wunsplit'); if (wus) wus.onclick = async () => { if (!confirm('Undo the split and go back to one order?')) return; try { await api('orderUnsplit', S.tok, W.split); toast('Back to one order'); location.hash = '#send'; } catch (e) { fail(e); } };
   const wr = $('#wrule'); if (wr) wr.onchange = async () => { try { await api('ruleSet', S.tok, d.customer, wr.value); toast('Saved'); deliveryView(id); } catch (e) { fail(e); deliveryView(id); } };
-  const cfb = $('#cf'); if (cfb) cfb.onclick = async () => { if (!confirm('Confirm order ' + (d.invoice || d.ref) + ' for ' + d.customer + '?')) return; cfb.disabled = true; try { await api('deliveryConfirm', S.tok, id); toast('Order confirmed'); deliveryView(id); } catch (e) { fail(e); cfb.disabled = false; } };
-  const dvb = $('#dv'); if (dvb) dvb.onclick = async () => { if (!confirm('Mark ' + d.customer + ' as delivered?')) return; dvb.disabled = true; try { await api('deliveryDelivered', S.tok, id, $('#dvn').value); toast('Marked delivered'); deliveryView(id); } catch (e) { fail(e); dvb.disabled = false; } };
+  const cfb = $('#cf'); if (cfb) cfb.onclick = async () => { if (!confirm('Confirm order ' + (d.invoice || d.ref) + ' for ' + d.customer + '?')) return; cfb.disabled = true; try { await save('deliveryConfirm', S.tok, id); toast('Order confirmed'); deliveryView(id); } catch (e) { fail(e); cfb.disabled = false; } };
+  const dvb = $('#dv'); if (dvb) dvb.onclick = async () => { if (!confirm('Mark ' + d.customer + ' as delivered?')) return; dvb.disabled = true; try { await save('deliveryDelivered', S.tok, id, $('#dvn').value); toast('Marked delivered'); deliveryView(id); } catch (e) { fail(e); dvb.disabled = false; } };
   const ed = $('#ed'); if (ed) ed.onclick = async () => { const cu = prompt('Customer:', d.customer); if (cu === null) return; const rf = prompt('Bukku invoice / DO no.:', d.ref || ''); if (rf === null) return; try { await api('deliveryEdit', S.tok, id, cu, rf); deliveryView(id); } catch (e) { fail(e); } };
   const cx = $('#cx'); if (cx) cx.onclick = async () => { if (!confirm('Cancel this delivery? Scanned cartons go back to stock.')) return; try { await api('deliveryCancel', S.tok, id); location.hash = '#send'; } catch (e) { fail(e); } };
   const sd = $('#sd'); if (sd) sd.onclick = async () => {
     if (!confirm('Mark ' + (d.count ? d.count + ' carton(s)' : '') + (d.count && d.samples && d.samples.length ? ' + ' : '') + (d.samples && d.samples.length ? 'the sample box' : '') + ' as sent to ' + d.customer + '?')) return; sd.disabled = true;
-    try { let r = await api('deliverySend', S.tok, id);
-      if (r.short) { if (!confirm('This does not match the order:\n\n' + r.short.join('\n') + '\n\nOK = send anyway. Cancel = go back and scan.')) { sd.disabled = false; return; } r = await api('deliverySend', S.tok, id, true); }
+    try { let r = await save('deliverySend', S.tok, id);
+      if (r.short) { if (!confirm('This does not match the order:\n\n' + r.short.join('\n') + '\n\nOK = send anyway. Cancel = go back and scan.')) { sd.disabled = false; return; } r = await save('deliverySend', S.tok, id, true); }
       await deliveryView(id); $('#rep').innerHTML = '<div class="alert g"><b>Sent.</b> Stock updated. ' + (r.queued ? 'Report posted to the BEKU ORDER group.' : 'Could not post to the group: send it below.') + '</div><div class="card txt" style="white-space:pre-line">' + esc(r.report) + '</div>' + (r.queued ? '' : '<a class="btn w" href="' + r.wa + '" target="_blank" rel="noopener">' + ic('share', '#fff') + 'Send report on WhatsApp</a>'); $('#rep').style.cssText = 'display:flex;flex-direction:column;gap:10px'; }
     catch (e) { fail(e); sd.disabled = false; }
   };
