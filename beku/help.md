@@ -1,6 +1,6 @@
 # BEKU Packing app: help guide
 
-Last updated: 11 Dec 2026 (PR 63).
+Last updated: 11 Dec 2026 (PR 64).
 
 This file is the knowledge of the "?" help chat in the app. The helper reads it live (refreshed every 10 minutes), so editing this file updates the helper without any deploy.
 RULE: every change to the app updates this file in the same pull request. A topic marked [manager] is shown to managers only. Keep answers short and in plain words, and name buttons exactly as the app shows them.
@@ -25,7 +25,7 @@ Open Orders and tap the card "Invoices & payments" at the top. It lists:
 Each row shows the customer, a green "View <name> WhatsApp group" card, the delivery state and the payment state.
 
 ## Check a draft invoice [manager]
-Open it from Invoices to check. Check the items, the pack (carton of 12, or carton of 6 individual) and the quantities against what the customer asked for in the group. Prices can't be changed here. To change an item, tap its name, type a few letters and pick the product (pictures are shown). "+ Add item" adds a line, and ✕ removes one. Save the changes and the bot rebuilds the Bukku draft. When it is right, tap the button to mark it correct (Ready). Invoices made by hand in Bukku can only be marked Ready here; change their items in Bukku itself.
+Open it from Invoices to check. A TO CHECK ribbon means it still needs checking; SENT means it was marked Ready and sent to the customer. Check the items, the pack (carton of 12, or carton of 6 individual) and the quantities against what the customer asked for in the group. Prices can't be changed here. To change an item, tap its name, type a few letters and pick the product (pictures are shown). "+ Add item" adds a line, and ✕ removes one. Save the changes and the bot rebuilds the Bukku draft. When it is right, tap the button to mark it correct (Ready). Invoices made by hand in Bukku can only be marked Ready here; change their items in Bukku itself.
 
 ## Mark an invoice paid
 Open Orders > Invoices & payments and tap the unpaid invoice.
@@ -122,45 +122,84 @@ Settings (managers) on Home is where a manager pastes service keys (Supabase, Op
 In this help chat, tap "Report a problem". A manager sees your question and the page you were on.
 
 # FAQ
-The help chat shows these as tappable questions, by category. Lines: "### Category" then "- question". Everything below this heading is for the chat buttons only.
+The help chat shows these as tappable questions. "### Big topic" is a coloured card; "#### Smaller topic" and "##### Smaller again" open inside it; "- question" lines sit under the last heading. Everything below this heading is for the chat buttons only.
 
 ### Orders & invoices
+#### Confirming orders
 - How do I confirm an order now?
-- Where do I check the bot's draft invoices?
-- How do I change an item or quantity on a draft invoice?
 - Why is my order "Waiting for the invoice check"?
+- An old order didn't confirm by itself. What do I do?
+#### Checking draft invoices
+##### Finding them
+- Where do I check the bot's draft invoices?
+- What do the TO CHECK and SENT ribbons mean?
+##### Changing them
+- How do I change an item or quantity on a draft invoice?
+- How do I add or remove an item?
+- Can I change the price?
+#### Hand-made invoices
 - An invoice was made by hand in Bukku. How do I send it?
 
 ### Payments
+#### Marking paid
 - How do I mark an invoice paid?
 - Which reference number do I type?
+- What must the receipt show?
+#### When the bot says no
 - What does "Waiting for the money to reach the bank" mean?
 - Why did the bot refuse a payment?
+#### Chasing payment
 - Which invoices are delivered but not paid?
-
-### Delivery & PowerPro
-- When does an order go to PowerPro?
-- How do I send an order from HQ?
-- The order was delivered but nobody scanned it. What do I do?
-- How do I take back a PowerPro release?
 - How do I open the customer's WhatsApp group?
 
+### Delivery & PowerPro
+#### PowerPro
+- When does an order go to PowerPro?
+- How does an order close after PowerPro delivers?
+- How do I take back a PowerPro release?
+#### From HQ
+- How do I send an order from HQ?
+- What dispatch photo do I take?
+#### Problems
+- The order was delivered but nobody scanned it. What do I do?
+- A sample set was taken. How do I close the order?
+
 ### Packing & scanning
+#### Packing a batch
+##### Before packing
+- How do I print stickers for a new batch?
+##### While packing
 - How do I pack a batch?
+- A carton has no tick. Why?
+#### Scanning
 - The camera won't read the QR. What can I do?
+- Can I scan many cartons at once?
+- What do the sounds mean?
+#### Mistakes
 - A carton was packed in the wrong spec. How do I fix it?
 - How do I void a sticker?
+#### Orange stickers
 - How many orange stickers does a carton need?
 
 ### Stock & To make
+#### Stock page
 - What do the numbers on the Stock page mean?
+- Why doesn't a draft order keep stock?
+#### To make
 - What is par and how much should the kitchen make?
+- What does URGENT mean on To make?
+#### Stock changes
 - How do I unpack a carton (sold loose or damaged)?
 - How do I do the monthly stock check?
+- A carton is past its best-before. What now?
 
 ### Moving stock
+#### Sending
 - How do I move stock from HQ to PowerPro?
 - I loaded the wrong carton. How do I remove it?
+- How do I cancel a transfer?
+#### Receiving
+- How do I receive a transfer?
 - Some cartons are missing when receiving. What do I do?
 
 ### Account & app

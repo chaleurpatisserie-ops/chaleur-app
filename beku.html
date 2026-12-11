@@ -2608,7 +2608,13 @@ window.addEventListener('hashchange', () => route());
     '.hcat{font-size:12px;font-weight:700;color:var(--muted,#888);text-transform:uppercase;letter-spacing:.04em;margin:8px 0 2px}' +
     '.hchips{display:flex;flex-wrap:wrap;gap:6px}' +
     '.hchip{border:1px solid var(--line,#ddd);background:#fff;border-radius:999px;padding:7px 12px;font:inherit;font-size:13.5px;text-align:left;cursor:pointer;color:var(--ink,#222)}' +
-    '.hcbtn{border:1px solid var(--line,#ddd);background:#fff;border-radius:999px;padding:6px 12px;font:inherit;font-size:13px;cursor:pointer}' +
+    '.hcard{border-radius:14px;overflow:hidden}' +
+    '.hct{display:flex;align-items:center;gap:10px;width:100%;border:0;background:none;padding:13px 12px;font:inherit;font-size:15.5px;text-align:left;cursor:pointer}' +
+    '.hin{display:flex;flex-direction:column;gap:6px}' +
+    '.hsub{background:rgba(255,255,255,.7);border-radius:10px}' +
+    '.hst{display:flex;align-items:center;gap:8px;width:100%;border:0;background:none;padding:10px 10px;font:inherit;font-size:14.5px;text-align:left;cursor:pointer;color:var(--ink,#222)}' +
+    '.hsub .hin{padding:0 8px 8px}' +
+    '.hcbtn{white-space:nowrap;border:1px solid var(--line,#ddd);background:#fff;border-radius:999px;padding:6px 12px;font:inherit;font-size:13px;cursor:pointer}' +
     '#hlpF{display:flex;gap:8px;padding:10px 12px 18px;border-top:1px solid var(--line,#eee);align-items:flex-end}' +
     '#hlpQ{flex:1;box-sizing:border-box;font-size:15px;padding:9px 12px;border:1px solid var(--line,#ccc);border-radius:18px;resize:none;max-height:110px;font-family:inherit}' +
     '#hlpGo{width:44px;height:44px;border-radius:50%;border:0;background:var(--pistachio-d,#22c55e);color:#fff;font-size:20px;cursor:pointer;flex:none}';
@@ -2626,21 +2632,37 @@ window.addEventListener('hashchange', () => route());
   const loadFaq = async () => {
     if (FAQ) return FAQ;
     try { const t = await fetch('beku/help.md?t=' + Math.floor(Date.now() / 600000)).then(r => r.ok ? r.text() : ''); const part = (t.split(/\n# FAQ\b/)[1] || ''); const out = []; let cur = null;
-      part.split('\n').forEach(l => { const m = l.match(/^###\s+(.+)/); if (m) { cur = { c: m[1].trim(), qs: [] }; out.push(cur); } else if (cur && /^-\s+/.test(l)) cur.qs.push(l.replace(/^-\s+/, '').trim()); });
-      FAQ = out.filter(x => x.qs.length); } catch (e) { FAQ = []; }
+      const stack = [];   // ### big topic, #### smaller, ##### smaller again; "- question" sits under the last heading
+      part.split('\n').forEach(l => { const m = l.match(/^(#{3,6})\s+(.+)/);
+        if (m) { const d = m[1].length - 3; cur = { c: m[2].trim(), qs: [], kids: [] }; stack.length = d; if (d && stack[d - 1]) stack[d - 1].kids.push(cur); else if (!d) out.push(cur); else return; stack[d] = cur; }
+        else if (cur && /^-\s+/.test(l)) cur.qs.push(l.replace(/^-\s+/, '').trim()); });
+      const cnt = g => g.qs.length + g.kids.reduce((a, k) => a + cnt(k), 0); const prune = g => { g.kids = g.kids.filter(k => cnt(prune(k))); g.n = cnt(g); return g; };
+      FAQ = out.map(prune).filter(x => x.n); } catch (e) { FAQ = []; }
     return FAQ;
   };
-  const faqHtml = () => (FAQ || []).map(g => '<div class="hcat">' + esc(g.c) + '</div><div class="hchips">' + g.qs.map(x => '<button type="button" class="hchip" data-q="' + esc(x) + '">' + esc(x) + '</button>').join('') + '</div>').join('');
-  const draw = () => {
+  /* Alfred 11 Dec 8:26 PM: each big topic is its own coloured card, closed until tapped; it opens into smaller topics, then the questions */
+  const HC = ['bubblegum', 'tangerine', 'pistachio', 'baby', 'cocoa', 'lilac', 'lemon'], HI = [['order', '🧾'], ['pay', '💰'], ['deliver', '🚚'], ['pack', '📦'], ['stock &', '📊'], ['mov', '🔁'], ['account', '👤']];
+  const hIcon = c => (HI.find(x => c.toLowerCase().indexOf(x[0]) >= 0) || [0, '❓'])[1];
+  const OPEN = {};
+  const chev = (op, col) => '<span style="font-size:17px;color:' + col + ';display:inline-block;transform:rotate(' + (op ? 90 : 0) + 'deg);transition:transform .15s">›</span>';
+  const qHtml = qs => qs.length ? '<div class="hchips">' + qs.map(x => '<button type="button" class="hchip" data-q="' + esc(x) + '">' + esc(x) + '</button>').join('') + '</div>' : '';
+  const sub = (g, path, c) => { const op = !!OPEN[path];
+    return '<div class="hsub" style="border-left:3px solid var(--' + c + '-m,#bbb)"><button type="button" class="hst" data-cat="' + esc(path) + '"><span style="flex:1;font-weight:700">' + esc(g.c) + '</span><span style="font-size:12px;color:var(--muted,#888)">' + g.n + '</span>' + chev(op, 'var(--' + c + '-d,#333)') + '</button>' +
+      (op ? '<div class="hin">' + g.kids.map(k => sub(k, path + '>' + k.c, c)).join('') + qHtml(g.qs) + '</div>' : '') + '</div>'; };
+  const faqHtml = () => '<div style="display:flex;flex-direction:column;gap:8px;margin-top:6px">' + (FAQ || []).map((g, i) => { const c = HC[i % HC.length], op = !!OPEN[g.c];
+    return '<div class="hcard" style="background:var(--' + c + '-l,#f6f2ff);border-left:6px solid var(--' + c + '-d,#888)"><button type="button" class="hct" data-cat="' + esc(g.c) + '"><span style="font-size:20px">' + hIcon(g.c) + '</span><b style="flex:1;color:var(--' + c + '-d,#333)">' + esc(g.c) + '</b><span style="font-size:12.5px;color:var(--muted,#888)">' + g.n + ' questions</span>' + chev(op, 'var(--' + c + '-d,#333)') + '</button>' +
+      (op ? '<div class="hin" style="padding:0 10px 10px">' + g.kids.map(k => sub(k, g.c + '>' + k.c, c)).join('') + qHtml(g.qs) + '</div>' : '') + '</div>'; }).join('') + '</div>';
+  const draw = keepScroll => {
     const m = q('hlpM'); let h = '';
     if (!H.length) h += '<div class="hb bot">Hi ' + esc(title(S.name || '')) + '! Ask me anything about the app, or tap a common question.</div>' + faqHtml();
     H.forEach(x => { h += '<div class="hb me">' + esc(x.q) + '</div>' + (x.a == null ? '<div class="hb bot wait">Thinking…</div>' : '<div class="hb bot">' + esc(x.a) + '</div>'); });
     if (H.length && !busy) h += '<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:4px"><button type="button" class="hcbtn" id="hlpC">' + (showFaq ? 'Hide common questions' : 'Common questions') + '</button><button type="button" class="hcbtn" id="hlpR">Report a problem (a manager will see it)</button></div>' + (showFaq ? faqHtml() : '');
     m.innerHTML = h;
     m.querySelectorAll('[data-q]').forEach(b => b.onclick = () => ask(b.dataset.q));
+    m.querySelectorAll('[data-cat]').forEach(b => b.onclick = () => { const k = b.dataset.cat, y = b.getBoundingClientRect().top; OPEN[k] = !OPEN[k]; draw(true); const nb = [...m.querySelectorAll('[data-cat]')].find(x => x.dataset.cat === k); if (nb) m.scrollTop += nb.getBoundingClientRect().top - y; });
     const c = q('hlpC'); if (c) c.onclick = () => { showFaq = !showFaq; draw(); if (showFaq) m.scrollTop = m.scrollHeight; };
     const r = q('hlpR'); if (r) r.onclick = async () => { const last = H[H.length - 1]; r.disabled = true; try { await api('helpAsk', S.tok, (last && last.q) || 'Problem on this page', ctx(), true); H.push({ q: 'Report a problem', a: 'Sent. A manager will look at it.', t: Date.now() }); keep(); } catch (e) { toast('Could not send: ' + (e.message || '')); } draw(); };
-    m.scrollTop = m.scrollHeight;
+    if (!keepScroll) m.scrollTop = m.scrollHeight;
   };
   const ask = async t => {
     t = String(t || '').trim(); if (!t || busy) return; busy = true; showFaq = false;
