@@ -62,7 +62,7 @@ const isWh = (l: unknown) => /warehouse/i.test(String(l || ""));
 const isMgr = (u: { role?: string }) => /owner|manager|office|admin|director/.test(String(u.role || ""));
 /* 11 Dec (Alfred): a 'checker' sign-in only sees the bot's draft invoices (no prices) and can mark them Ready. Every other call is refused. */
 const isChecker = (u: { role?: string }) => /checker/.test(String(u.role || ""));
-const CHECKER_FNS: Record<string, 1> = { draftsToCheck: 1, orderReady: 1, me: 1, catalog: 1 };
+const CHECKER_FNS: Record<string, 1> = { draftsToCheck: 1, orderReady: 1, me: 1, catalog: 1, draftEdit: 1, invoicePaid: 1 };
 const ROLE_C = new Map<string, { r: string; t: number }>();
 async function checkerGate(fn: string, tok: unknown) {
   if (CHECKER_FNS[fn]) return;
@@ -900,7 +900,7 @@ async function monthReport(tok: unknown, ymIn: unknown) {
 }
 const WRITES: Record<string, (...a: any[]) => Promise<unknown>> = { scanSave, checkResolve, voidCartons, cancelBatch, pick, unpick, newBatch, cartonUnpack, closeBatch, transferNew, transferCancel, transferUnscan, transferSend, transferClose,
   deliverySend, deliveryConfirm, orderConfirm, dateSet, dateConfirm, readyQueue, orderReady, deliveryDelivered, releaseUndo, orderSource,
-  checkStart, checkMove, checkFinish, checkCancel, deliveryEdit, deliveryCancel, stickerDone, photo, deliveryPhoto, transferPhoto };
+  checkStart, checkMove, checkFinish, checkCancel, deliveryEdit, deliveryCancel, stickerDone, photo, deliveryPhoto, transferPhoto, draftEdit, invoicePaid };
 /* 11 Dec (Alfred: "move all to supabase ... everything within 0.2 s"): new batch and unpack saved here first, same rules and messages as Apps Script. */
 // deno-lint-ignore no-explicit-any
 async function insRows(tx: any, tab: "cartons" | "batches" | "transfers" | "checks", list: Row[], v: number) {
@@ -1255,17 +1255,73 @@ async function orderReady(tok: unknown, invIn: unknown) {
 const noMoney = (s: unknown) => String(s || "").replace(/(RM|S\$|SGD|MYR)\s?-?[\d,]+(\.\d+)?/gi, "$1 …");
 async function draftsToCheck(tok: unknown) {
   const u = await user(tok); if (!isMgr(u) && !isChecker(u)) throw new UserErr("Not allowed.");
-  const ORD: Row[] = ((await cfg("orders")) || []).filter((o: Row) => o.check);
-  const L = ORD.length ? await logBy(ORD.map((o) => String(o.invoice)), ["ready queued"]) : [];
+  const [ALL0, CAT0] = await Promise.all([cfg("orders"), cfg("catalog")]);
+  const ALL: Row[] = ALL0 || [], CAT: Row[] = (CAT0 || []).filter((p: Row) => !p.private);
+  const ORD: Row[] = ALL.filter((o: Row) => o.check);
+  /* 11 Dec (Alfred): invoices sent to the customer and not paid yet; the checker marks them paid with the payment ref + receipt (Alfred: may see each invoice's amount due) */
+  const PAY: Row[] = ALL.filter((o: Row) => /^INV-\d+/i.test(String(o.invoice)) && !o.check && !o.draft && payOf(o) === "unpaid");
+  const L = ORD.length || PAY.length ? await logBy(ORD.concat(PAY).map((o) => String(o.invoice)), ["ready queued", "draft edit queued", "paid queued"]) : [];
+  const lastAt = (id: string, a: string) => { const l = L.filter((x) => String(x.ref) === id && x.action === a).pop(); return l ? String(l.at || "").slice(0, 16) : ""; };
+  const ck = (p: Row) => { const c = (p.ct || [])[0] || {}; return c.pcs ? "carton of " + c.pcs : String(c.t || ""); };
+  const nm = (x: unknown) => String(x || "").toLowerCase().replace(/[–—]/g, "-").replace(/\s*-\s*(individual|retail)\s*$/, " ($1)").replace(/\s+/g, " ").trim();
+  const skuOf = (i: Row) => i.sku || ((CAT.find((p: Row) => nm(p.name) === nm(i.name)) || {}).sku || "");
   const list = ORD.map((o) => {
     const note = noMoney(o.note), res = noMoney(o.res);
     const warn = note.split("⚠").slice(1).map((x) => x.trim().replace(/\s+/g, " ")).filter(Boolean).map((x) => x.length > 240 ? x.slice(0, 237) + "…" : x);
     const ch = /(^|[^A-Z])(CHANGED[^\n]{0,200})/.exec(note); if (ch && !warn.some((w) => /CHANGED/.test(w))) warn.push(ch[2].trim());
     return { invoice: o.invoice, customer: o.customer, src: o.isWeb ? "web" : "group", date: o.date, deliveryDate: o.deliveryDate, ddDmy: o.deliveryDate ? dmy(String(o.deliveryDate)) : "",
-      items: (o.items || []).map((i: Row) => ({ name: i.name, n: +i.n || 0, sample: !!i.sample, detail: i.detail || "", known: !!i.sku || !!i.sample })),
-      warn, note, res, held: /^held/i.test(String(o.res || "")), readyAt: readyAtOf(L, String(o.invoice)) };
+      items: (o.items || []).map((i: Row) => ({ name: i.name, sku: skuOf(i), n: +i.n || 0, sample: !!i.sample, detail: i.detail || "", known: !!skuOf(i) || !!i.sample })),
+      warn, note, res, held: /^held/i.test(String(o.res || "")), readyAt: readyAtOf(L, String(o.invoice)), editAt: lastAt(String(o.invoice), "draft edit queued"), link: o.link || "" };
   }).sort((a, b) => String(a.deliveryDate || "9").localeCompare(String(b.deliveryDate || "9")) || String(a.invoice).localeCompare(String(b.invoice)));
-  return { name: u.name, role: isChecker(u) ? "checker" : isMgr(u) ? "manager" : "staff", list };
+  const pay = PAY.map((o) => ({ invoice: o.invoice, customer: o.customer, ddDmy: o.deliveryDate ? dmy(String(o.deliveryDate)) : "", deliveryDate: o.deliveryDate || "", amt: +o.amt || 0, status: clean(o.paid, 80), hold: !!o.hold, link: o.link || "", paidAt: lastAt(String(o.invoice), "paid queued") }))
+    .sort((a, b) => String(a.deliveryDate || "9").localeCompare(String(b.deliveryDate || "9")) || String(a.invoice).localeCompare(String(b.invoice)));
+  const products = CAT.map((p: Row) => ({ sku: p.sku, name: tc(String(p.name)), ct: ck(p) })).sort((a: Row, b: Row) => a.name.localeCompare(b.name));
+  return { name: u.name, role: isChecker(u) ? "checker" : isMgr(u) ? "manager" : "staff", list, pay, products };
+}
+/* 11 Dec (Alfred): the checker fixes item / pack / quantity of a bot draft (never the price). The bot rebuilds the Bukku draft at the
+   customer's own price (job 'draftEdit' in the bot tab 'BEKU packing'; the INV number changes). */
+async function draftEdit(tok: unknown, invIn: unknown, linesIn: unknown) {
+  const u = await user(tok); if (!isMgr(u) && !isChecker(u)) throw new UserErr("Not allowed.");
+  const inv = String(invIn), o = ((await cfg("orders")) || []).find((x: Row) => x.invoice === inv); if (!o) throw new UserErr("Order " + inv + " not found. The bot may have replaced the draft: refresh the list.");
+  if (!o.check) throw new UserErr("Only drafts the bot made can be changed here. Change this one in Bukku.");
+  const CAT: Row[] = (await cfg("catalog")) || [], arr = Array.isArray(linesIn) ? linesIn as Row[] : [];
+  if (!arr.length || arr.length > 30) throw new UserErr("Add between 1 and 30 items.");
+  const lines = arr.map((l) => {
+    const p = CAT.find((x) => x.sku === String(l.sku)); if (!p || p.private) throw new UserErr("Pick a product for every line.");
+    const q = Number(l.qty); if (!Number.isInteger(q) || q < 1 || q > 200) throw new UserErr("Quantity must be a whole number from 1 to 200 (" + tc(String(p.name)) + ").");
+    const t = (p.ct || []).map((c: Row) => String(c.t || "")); const ctype = /INDIVIDUAL/i.test(String(p.name)) ? "" : t.some((x: string) => /CTN 12/i.test(x)) ? "12" : "";
+    return { sku: p.sku, ctype, qty: q, name: tc(String(p.name)) };
+  });
+  const sum = lines.map((l) => l.name + " x " + l.qty).join("; ");
+  await sql.begin(async (tx) => {
+    await jobRow(tx, { job: "notify", a: ["draftEdit", inv, o.customer, JSON.stringify({ lines: lines.map((l) => ({ sku: l.sku, ctype: l.ctype, qty: l.qty })), by: u.name })] });
+    await logRow(tx, u.name, "draft edit queued", inv, clean(sum, 300), Date.now());
+  });
+  pullSoon();
+  return { ok: true, at: stamp().slice(0, 16), lines: sum };
+}
+/* 11 Dec (Alfred): a person records the customer's payment: payment ref + method + receipt photo. The bot records a READY Bukku payment
+   with the receipt (job 'paid'); its paid watcher then marks the order Paid, sends "payment received" and the PowerPro release follows.
+   The receipt goes to Supabase Storage, then Apps Script copies it to Drive folder "BEKU payment receipts" before the job reaches the bot. */
+async function invoicePaid(tok: unknown, invIn: unknown, refIn: unknown, methodIn: unknown, dateIn: unknown, data: unknown) {
+  const u = await user(tok); if (!isMgr(u) && !isChecker(u)) throw new UserErr("Not allowed.");
+  const inv = String(invIn), o = ((await cfg("orders")) || []).find((x: Row) => x.invoice === inv); if (!o) throw new UserErr("Order " + inv + " not found.");
+  if (!/^INV-\d+/i.test(inv)) throw new UserErr("Only Bukku invoices (INV-…) can be marked paid here.");
+  if (o.draft || o.check) throw new UserErr("This invoice is still a draft. Check it and mark it Ready first.");
+  if (payOf(o) !== "unpaid") throw new UserErr("This invoice is already " + (payOf(o) === "paid" ? "paid" : "cancelled") + ".");
+  const ref = clean(refIn, 60).replace(/\s+/g, " "); if (ref.replace(/\s/g, "").length < 4) throw new UserErr("Type the payment reference number (at least 4 characters).");
+  const method = methodIn === "qr" ? "qr" : "bank", date = /^\d{4}-\d{2}-\d{2}$/.test(String(dateIn || "")) ? String(dateIn) : todayIso();
+  if (date > todayIso()) throw new UserErr("The payment date can't be in the future.");
+  const p = photoIn(data);
+  const L = await logBy([inv], ["paid queued"]), last = L.pop(); if (last && Date.now() - new Date(String(last.at).replace(" ", "T") + "+08:00").getTime() < 15 * 60000) throw new UserErr("This payment was already sent at " + String(last.at).slice(11, 16) + ". Wait for the bot (about 5 minutes).");
+  const path = "receipts/" + safe(inv) + "_" + Date.now() + ".jpg", url = await stPut(path, p);
+  await sql.begin(async (tx) => {
+    await photoJob(tx, "Deliveries", "rcpt_" + inv, "receipt", path, url, "BEKU payment receipts", safe(inv + "_" + ref).slice(0, 80) + ".jpg", false);
+    await jobRow(tx, { job: "notify", a: ["paid", inv, o.customer, JSON.stringify({ ref, method, date, by: u.name }), "", "", "sb:" + path] });
+    await logRow(tx, u.name, "paid queued", inv, clean(ref + " · " + method + " · " + date, 200), Date.now());
+  });
+  pullSoon();
+  return { ok: true, at: stamp().slice(0, 16) };
 }
 async function me(tok: unknown) { const u = await user(tok); return { name: u.name, role: u.role, checker: isChecker(u), mgr: isMgr(u) }; }
 async function deliveryDelivered(tok: unknown, idIn: unknown, note: unknown) {
