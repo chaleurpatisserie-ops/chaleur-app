@@ -916,7 +916,33 @@ async function transferClose(tok: unknown, idIn: unknown, noteIn: unknown) {
   pullSoon();
   try { return await transferGet(tok, id); } catch { return { id, status: "received" }; }
 }
-const READS: Record<string, (...a: any[]) => Promise<unknown>> = { stock, batches, batchGet, carton, deliveries, toMake, transfers, transferGet, checkStatus, checkGet, scanCheck, ordersToPack, ordersNew, deliveryGet, whOverview, monthReport };
+/* 11 Dec: the last read screens, same answers as Apps Script */
+async function catalog() { return ((await cfg("catalog")) || []).map((p: Row) => ({ sku: p.sku, code: p.code, name: p.name, fam: p.fam, ct: p.ct, cust: p.private || "" })); }
+async function prints(tok: unknown) {
+  await user(tok);
+  return (await rows("Prints")).slice(-150).reverse().map((p) => ({ at: p.at, who: p.who, batch: p.batch, name: p.name, kind: p.kind, count: +p.count, cartons: /^\d+$/.test(String(p.cartons)) ? +p.cartons : p.cartons }));
+}
+async function deliveryHistory(tok: unknown, fromIn: unknown, toIn: unknown, custIn: unknown, qIn: unknown) {
+  await user(tok);
+  const [B, cs, ds] = await Promise.all([rows("Batches"), rows("Cartons"), rows("Deliveries")]), bs = bmapOf(B);
+  const to = isoOf(toIn) || todayIso(), from = isoOf(fromIn) || addDays(to, -30);
+  const customer = String(custIn || "").trim().toUpperCase(), q = String(qIn || "").trim().toUpperCase();
+  const list = ds.filter((d) => d.status === "sent").filter((d) => { const day = String(d.sentAt).slice(0, 10); return day >= from && day <= to; })
+    .filter((d) => !customer || String(d.customer).toUpperCase() === customer)
+    .map((d) => deliveryInfo(d, cs, bs))
+    .filter((i: Row) => !q || [i.customer, i.invoice, i.ref, i.id].concat(...i.lines.map((l: Row) => l.cartons.map((c: Row) => c.carton + " " + c.batch))).join(" ").toUpperCase().indexOf(q) >= 0)
+    .sort((a: Row, b: Row) => String(b.sentAt).localeCompare(String(a.sentAt)));
+  const cust: Record<string, number> = {}; ds.forEach((d) => { if (d.status === "sent" && d.customer) cust[String(d.customer)] = 1; });
+  return { from, to, list: list.slice(0, 300), more: list.length > 300, deliveries: list.length, cartons: list.reduce((a: number, i: Row) => a + i.count, 0), customers: Object.keys(cust).sort() };
+}
+async function stickerList(tok: unknown) {
+  await user(tok);
+  const [B, C] = await Promise.all([rows("Batches"), rows("Cartons")]), bs = bmapOf(B);
+  const list = C.filter((c) => c.status === "packed" && isWh(locName(c.location)) && isOld(bs[c.batch]) && !c.sticker).map((c) => ({ carton: c.carton, name: tc(bs[c.batch].name), ctype: bs[c.batch].ctype, made: dmy(isoOf(bs[c.batch].made)), bb: dmy(String(bs[c.batch].bestBefore)) }))
+    .sort((a, b) => a.name.localeCompare(b.name) || a.carton.localeCompare(b.carton));
+  return { list };
+}
+const READS: Record<string, (...a: any[]) => Promise<unknown>> = { stock, batches, batchGet, carton, deliveries, toMake, transfers, transferGet, checkStatus, checkGet, scanCheck, ordersToPack, ordersNew, deliveryGet, whOverview, monthReport, catalog, prints, deliveryHistory, stickerList };
 /* shadow mode: the page sends whether the Supabase answer matched the Apps Script one */
 async function shadow(b: Row) {
   const u = await user(b.tok);
