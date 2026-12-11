@@ -418,6 +418,22 @@ async function logBy(refs: string[], actions: string[] | null): Promise<Row[]> {
 const readyAtOf = (L: Row[], id: string) => { const l = L.filter((x) => String(x.ref) === id && x.action === "ready queued").pop(); return l ? String(l.at || "").slice(0, 16) : ""; };
 const relDraftOf = (L: Row[], id: string) => { const last = L.filter((x) => String(x.ref) === id && /^(release to PowerPro|resend release)/.test(String(x.action))).pop(); return !!last && /\(draft\)/.test(String(last.action)); };
 const payOf = (o: Row) => /^paid/i.test(String(o.paid || "")) ? "paid" : /^(cancel|refund)/i.test(String(o.paid || "")) ? "void" : "unpaid";
+/* 11 Dec (Alfred: "show too delivered . not paid, so we know what to do for each"): where an invoice's goods are, from the packing deliveries.
+   k: none | new (order not confirmed) | packing | released (at PowerPro, released) | sent (on the way) | part (part delivered) | delivered */
+function delState(inv: string, D: Row[]) {
+  const live = (d: Row) => d.status !== "cancelled";
+  const mine = D.filter((d) => live(d) && (String(d.invoice || "") === inv || String(d.ref || "") === inv));
+  const ids = mine.map((d) => String(d.id)), leaf = mine.concat(D.filter((d) => live(d) && d.parent && ids.includes(String(d.parent)) && !ids.includes(String(d.id)))).filter((d) => !d.bulk);
+  const day = (v: unknown) => { const x = String(v || "").slice(0, 10); return /^\d{4}-\d{2}-\d{2}$/.test(x) ? dmy(x) : ""; };
+  if (!leaf.length) return mine.length ? { k: "packing", t: "Not delivered yet (lots not set)" } : { k: "none", t: "Not in packing yet" };
+  const del = leaf.filter((d) => d.deliveredAt), sent = leaf.filter((d) => d.status === "sent");
+  if (del.length === leaf.length) return { k: "delivered", t: "Delivered", at: day(del.map((d) => String(d.deliveredAt)).sort().pop()) };
+  if (del.length || (sent.length && sent.length < leaf.length)) return { k: "part", t: "Part delivered (" + (del.length || sent.length) + " of " + leaf.length + ")" };
+  if (sent.length) return { k: "sent", t: "Sent, on the way", at: day(sent.map((d) => String(d.sentAt)).sort().pop()) };
+  if (leaf.some((d) => d.releasedAt)) return { k: "released", t: "At PowerPro, released for delivery" };
+  if (leaf.some((d) => d.confirmedAt)) return { k: "packing", t: "Not delivered yet" };
+  return { k: "new", t: "Not delivered yet (order not confirmed)" };
+}
 function toPack(mgr: boolean, R: Rel, D: Row[], C: Row[], B: Row[], ORD: Row[]) {
   const ds = D.filter((d) => d.status !== "cancelled"), cut = addDays(todayIso(), -3), cs = C, out: Row[] = [];
   let PL: Plan = { per: {}, free: { wh: {}, hq: {} } }; try { PL = whPlan(D, C, bmapOf(B)); } catch { /* */ }
@@ -1256,7 +1272,7 @@ async function orderReady(tok: unknown, invIn: unknown) {
 const noMoney = (s: unknown) => String(s || "").replace(/(RM|S\$|SGD|MYR)\s?-?[\d,]+(\.\d+)?/gi, "$1 …");
 async function draftsToCheck(tok: unknown) {
   const u = await user(tok); if (!canInv(u)) throw new UserErr("Only managers and customer-facing staff can open this.");   // Alfred 11 Dec: manager or customer-facing role only
-  const [ALL0, CAT0] = await Promise.all([cfg("orders"), cfg("catalog")]);
+  const [ALL0, CAT0, D] = await Promise.all([cfg("orders"), cfg("catalog"), rows("Deliveries")]);
   const ALL: Row[] = ALL0 || [], CAT: Row[] = (CAT0 || []).filter((p: Row) => !p.private);
   const ORD: Row[] = ALL.filter((o: Row) => o.check);
   /* 11 Dec (Alfred): invoices sent to the customer and not paid yet; the checker marks them paid with the payment ref + receipt (Alfred: may see each invoice's amount due) */
@@ -1272,10 +1288,10 @@ async function draftsToCheck(tok: unknown) {
     const ch = /(^|[^A-Z])(CHANGED[^\n]{0,200})/.exec(note); if (ch && !warn.some((w) => /CHANGED/.test(w))) warn.push(ch[2].trim());
     return { invoice: o.invoice, customer: o.customer, src: o.isWeb ? "web" : "group", date: o.date, deliveryDate: o.deliveryDate, ddDmy: o.deliveryDate ? dmy(String(o.deliveryDate)) : "",
       items: (o.items || []).map((i: Row) => ({ name: i.name, sku: skuOf(i), n: +i.n || 0, sample: !!i.sample, detail: i.detail || "", known: !!skuOf(i) || !!i.sample })),
-      warn, note, res, held: /^held/i.test(String(o.res || "")), readyAt: readyAtOf(L, String(o.invoice)), editAt: lastAt(String(o.invoice), "draft edit queued"), link: o.link || "", bot: o.botEdit || null, address: String(o.address || "").slice(0, 400), gname: clean(o.gname, 80) };
+      warn, note, res, held: /^held/i.test(String(o.res || "")), readyAt: readyAtOf(L, String(o.invoice)), editAt: lastAt(String(o.invoice), "draft edit queued"), link: o.link || "", bot: o.botEdit || null, address: String(o.address || "").slice(0, 400), gname: clean(o.gname, 80), dl: delState(String(o.invoice), D) };
   }).sort((a, b) => String(a.deliveryDate || "9").localeCompare(String(b.deliveryDate || "9")) || String(a.invoice).localeCompare(String(b.invoice)));
-  const pay = PAY.map((o) => ({ invoice: o.invoice, customer: o.customer, ddDmy: o.deliveryDate ? dmy(String(o.deliveryDate)) : "", deliveryDate: o.deliveryDate || "", amt: +o.amt || 0, status: clean(o.paid, 80), hold: !!o.hold, link: o.link || "", paidAt: lastAt(String(o.invoice), "paid queued"), bot: o.botPaid || null, address: String(o.address || "").slice(0, 400), gname: clean(o.gname, 80), items: (o.items || []).filter((i: Row) => !i.sample).map((i: Row) => ({ name: i.name, n: +i.n || 0 })) }))
-    .sort((a, b) => String(a.deliveryDate || "9").localeCompare(String(b.deliveryDate || "9")) || String(a.invoice).localeCompare(String(b.invoice)));
+  const pay = PAY.map((o) => ({ invoice: o.invoice, customer: o.customer, ddDmy: o.deliveryDate ? dmy(String(o.deliveryDate)) : "", deliveryDate: o.deliveryDate || "", amt: +o.amt || 0, status: clean(o.paid, 80), hold: !!o.hold, link: o.link || "", paidAt: lastAt(String(o.invoice), "paid queued"), bot: o.botPaid || null, address: String(o.address || "").slice(0, 400), gname: clean(o.gname, 80), items: (o.items || []).filter((i: Row) => !i.sample).map((i: Row) => ({ name: i.name, n: +i.n || 0 })), dl: delState(String(o.invoice), D) }))
+    .sort((a, b) => (["delivered", "part", "sent"].includes(a.dl.k) ? 0 : 1) - (["delivered", "part", "sent"].includes(b.dl.k) ? 0 : 1) || String(a.deliveryDate || "9").localeCompare(String(b.deliveryDate || "9")) || String(a.invoice).localeCompare(String(b.invoice)));   // delivered and not paid first: chase those
   const products = CAT.map((p: Row) => ({ sku: p.sku, name: tc(String(p.name)), ct: ck(p) })).sort((a: Row, b: Row) => a.name.localeCompare(b.name));
   return { name: u.name, role: isChecker(u) ? "checker" : isMgr(u) ? "manager" : "staff", list, pay, products };
 }
@@ -1348,6 +1364,26 @@ async function paidRetry(tok: unknown, invIn: unknown) {
   });
   pullSoon();
   return { ok: true, at: stamp().slice(0, 16) };
+}
+/* 11 Dec (bot thread, Alfred's pay-before-delivery message): can PowerPro deliver this invoice soon? ok = PowerPro holds every carton of it
+   (stock not already kept for other confirmed orders), or it is already released / sent. Called by the bot's Apps Script with the shared key
+   that the packing Apps Script writes to the bot sheet 'Key setup'!B5 (and to config 'ppkey'). Answers only ok + the short item names. */
+async function ppPromise(b: Row) {
+  const k = await cfg("ppkey"); if (!k || String(b.key || "") !== String(k)) throw new UserErr("Not allowed.");
+  const inv = String(b.inv || "").trim().toUpperCase(); if (!/^INV-\d+$/.test(inv)) throw new UserErr("Give an invoice number (INV-…).");
+  const [ALL0, CAT0, B, C, D] = await Promise.all([cfg("orders"), cfg("catalog"), rows("Batches"), rows("Cartons"), rows("Deliveries")]);
+  const o = ((ALL0 || []) as Row[]).find((x) => String(x.invoice).toUpperCase() === inv), CAT: Row[] = CAT0 || [];
+  const pl = whPlan(D, C, bmapOf(B)), ds = D.filter((d) => d.status !== "cancelled" && !d.bulk && (String(d.invoice || "").toUpperCase() === inv || String(d.ref || "").toUpperCase() === inv));
+  if (ds.length && ds.every((d) => d.status === "sent" || d.releasedAt || (pl.per[d.id] && pl.per[d.id].whReady))) return { ok: true, inv, short: [], at: "PowerPro" };
+  const nm = (x: unknown) => String(x || "").toLowerCase().replace(/[–—]/g, "-").replace(/\s*-\s*(individual|retail)\s*$/, " ($1)").replace(/\s+/g, " ").trim();
+  let need: Row[] = [];
+  const dOpen = ds.find((d) => d.status === "open" && d.need && !d.confirmedAt);
+  if (dOpen) need = needOf(dOpen);
+  else if (o) need = (o.items || []).filter((i: Row) => !i.sample).map((i: Row) => ({ name: i.name, sku: i.sku || (CAT.find((p) => nm(p.name) === nm(i.name)) || {}).sku || "", n: +i.n || 0 }));
+  else return { ok: false, inv, short: [], why: "Invoice not in the packing app yet." };
+  if (!need.length) return { ok: false, inv, short: [], why: "No items." };
+  const short = need.filter((i) => !i.sku || (pl.free.wh[i.sku] || 0) < (+i.n || 0)).map((i) => tc(String(i.name || i.sku)) + (i.sku ? " (PowerPro " + Math.max(0, pl.free.wh[i.sku] || 0) + " of " + (+i.n || 0) + " ctn)" : " (product not matched)"));
+  return { ok: !short.length, inv, short, at: short.length ? "" : "PowerPro" };
 }
 async function me(tok: unknown) { const u = await user(tok); return { name: u.name, role: u.role, checker: isChecker(u), mgr: isMgr(u), inv: canInv(u) }; }
 async function deliveryDelivered(tok: unknown, idIn: unknown, note: unknown) {
@@ -1647,6 +1683,7 @@ Deno.serve(async (req) => {
     if (b.fn === "push") res = { ok: true, result: await push(b) };
     else if (b.fn === "ping") res = { ok: true, result: "pong" };
     else if (b.fn === "shadow") res = { ok: true, result: await shadow(b) };
+    else if (b.fn === "ppPromise") { const r = await ppPromise(b); res = Object.assign({ result: r }, r); }   // bot: {fn, key, inv} -> {ok, inv, short[]}
     else if (b.fn === "live") res = { ok: true, result: ((await cfg("live")) || []).filter((f: string) => READS[f] || WRITES[f] || f === "receiveSave" || f === "checkSave") };   // 11 Dec: receiveSave / checkSave are page switches for scanSave kinds   // screens switched to Supabase reads
     else if ((WRITES[b.fn] || READS[b.fn]) && Array.isArray(b.args)) await checkerGate(b.fn, b.args[0]);
     if (res) { /* answered above */ }
