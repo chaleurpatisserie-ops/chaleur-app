@@ -2640,10 +2640,10 @@ async function home() {
     '<a class="tile" href="#scan" style="background:var(--baby-l);color:var(--baby-d)">' + ic('scan', null, 28) + '<div><div class="st">PACK · 2</div><div class="n">Scan carton</div><small>Photo while packing</small></div></a>' +
     '<a class="tile" id="tstock" href="#stock" style="background:var(--cocoa-l);color:var(--cocoa-d)">' + ic('stack', null, 28) + '<div><div class="st">FREEZER</div><div class="n">Stock</div><small>HQ + PowerPro</small></div></a>' +
     '<a class="tile" href="#move" style="background:var(--lilac-l);color:var(--lilac-d)">' + ic('swap', null, 28) + '<div><div class="st">TRANSFER</div><div class="n">Move stock</div><small>HQ ⇄ PowerPro</small></div></a></div>' +
-    '<div class="more"><a href="#drafts">Bot drafts to check</a><a href="#prints">Print history</a><a href="#history">Sent history</a><a href="#report">Monthly report</a><a href="#wh">PowerPro</a><a href="#keys">Settings (managers)</a></div>' +
+    '<div class="more"><a href="#drafts">Bot drafts &amp; payments</a><a href="#prints">Print history</a><a href="#history">Sent history</a><a href="#report">Monthly report</a><a href="#wh">PowerPro</a><a href="#keys">Settings (managers)</a></div>' +
     '<div class="eb">Open batches</div><div id="bl"><div class="card" style="color:var(--muted)">Loading…</div></div></div>';
   cat().catch(() => {});
-  sbOnly('draftsToCheck', S.tok).then(r => { const el = $('#dchk'), n = (r.list || []).filter(o => !o.readyAt).length; if (el && n) el.innerHTML = '<a href="#drafts" class="alert y" style="display:block;text-decoration:none;font-weight:600">🔎 ' + n + ' bot draft invoice' + (n > 1 ? 's' : '') + ' to check and mark Ready ›</a>'; }).catch(() => {});
+  sbOnly('draftsToCheck', S.tok).then(r => { const el = $('#dchk'), n = (r.list || []).filter(o => !o.readyAt).length, m = (r.pay || []).filter(o => !o.paidAt).length; if (el && (n || m)) el.innerHTML = '<a href="#drafts" class="alert y" style="display:block;text-decoration:none;font-weight:600">🔎 ' + (n ? n + ' bot draft' + (n > 1 ? 's' : '') + ' to check' : '') + (n && m ? ' · ' : '') + (m ? m + ' invoice' + (m > 1 ? 's' : '') + ' waiting for payment' : '') + ' ›</a>'; }).catch(() => {});
   api('ordersNew', S.tok).then(os => { const t = $('#tords'), n = os.filter(o => o.draft).length; if (t && n) t.textContent = 'Pick & send · ' + n + ' draft' + (n > 1 ? 's' : ''); }).catch(() => {});
   api('toMake', S.tok).then(m => { const t = $('#tmake'), n = m.cartons + (m.par ? m.par.cartons : 0); if (t && n) t.insertAdjacentHTML('beforeend', '<span class="bdg">' + n + '</span>'); }).catch(() => {});
   Promise.all(CHECK_LOCS.map(l => api('checkStatus', S.tok, l).catch(() => ({})))).then(a => { const cs = { due: a.some(x => x.due), open: a.some(x => x.open) }, t = $('#tstock'); if (t && (cs.due || cs.open)) t.insertAdjacentHTML('beforeend', '<span class="bdg" style="font-size:12px">' + (cs.open ? 'COUNTING' : 'CHECK DUE') + '</span>'); }).catch(() => {});
@@ -3655,25 +3655,73 @@ async function ordersView() {
    Only drafts that need a person (bot status "DRAFT created" or "HELD"). No prices: amounts in the bot's notes are hidden. */
 async function draftsView() {
   const chk = S.role === 'checker';
-  app.innerHTML = '<div class="top" style="justify-content:space-between">' + (chk ? LOGO : '<a class="ib" href="#orders" aria-label="Back">' + ic('back') + '</a>') + '<b style="font-size:17px">Drafts to check</b>' + (chk ? '<button class="ib" style="width:auto;padding:0 12px;font:500 13px DM Sans" onclick="if(confirm(\'Sign out?\'))signOut()">Sign out</button>' : '<span style="width:44px"></span>') + '</div><div class="wrap" id="dlist"><div class="card" style="color:var(--muted)">Loading…</div></div>';
+  app.innerHTML = '<div class="top" style="justify-content:space-between">' + (chk ? LOGO : '<a class="ib" href="#orders" aria-label="Back">' + ic('back') + '</a>') + '<b style="font-size:17px">' + (chk ? 'Invoices' : 'Bot drafts &amp; payments') + '</b>' + (chk ? '<button class="ib" style="width:auto;padding:0 12px;font:500 13px DM Sans" onclick="if(confirm(\'Sign out?\'))signOut()">Sign out</button>' : '<span style="width:44px"></span>') + '</div><div class="wrap" id="dlist"><div class="card" style="color:var(--muted)">Loading…</div></div>';
   let r; try { r = await sbOnly('draftsToCheck', S.tok); } catch (e) { const el = $('#dlist'); if (el) el.innerHTML = '<div class="alert r">' + esc(e.message || 'Could not load.') + '</div>'; if (/sign in/i.test(e.message)) fail(e); return; }
   const el = $('#dlist'); if (!el) return;
   const when = t => t ? esc(t.slice(8, 10) + '/' + t.slice(5, 7) + ' ' + t.slice(11, 16)) : '';
-  const card = o => '<div class="card" style="display:flex;flex-direction:column;gap:10px;box-shadow:inset 4px 0 0 ' + (o.readyAt ? 'var(--pistachio-d)' : 'var(--lemon-d)') + '">' +
+  const PR = r.products || [], popt = sku => '<option value="">Pick a product…</option>' + PR.map(p => '<option value="' + esc(p.sku) + '"' + (p.sku === sku ? ' selected' : '') + '>' + esc(p.name + (p.ct ? ' · ' + p.ct : '')) + '</option>').join('');
+  const grp = o => o.link ? '<a class="btn w" href="' + esc(o.link) + '" target="_blank" rel="noopener" style="background:var(--card);color:var(--ink);border:1px solid var(--line);text-decoration:none">💬 Open the customer\'s WhatsApp group</a>' : '';
+  const ghost = 'background:var(--card);color:var(--ink);border:1px solid var(--line)';
+  const card = o => '<div class="card" data-inv="' + esc(o.invoice) + '" style="display:flex;flex-direction:column;gap:10px;box-shadow:inset 4px 0 0 ' + (o.readyAt ? 'var(--pistachio-d)' : 'var(--lemon-d)') + '">' +
     '<div class="row" style="align-items:flex-start"><div><b style="font-size:16px">' + esc(o.customer || '—') + '</b><div class="sub" style="font-size:13px">' + esc(o.invoice) + ' · ' + (o.src === 'web' ? 'website order' : 'customer group') + (o.held ? ' · <b style="color:var(--bubblegum-d)">HELD</b>' : '') + '</div></div><div style="text-align:right;font-size:13px"><span class="sub">Delivery</span><br><b>' + esc(o.ddDmy || 'not set') + '</b></div></div>' +
     (o.warn.length ? '<div class="alert y" style="font-size:13px;display:flex;flex-direction:column;gap:6px"><b>Please check</b>' + o.warn.map(w => '<div>⚠ ' + esc(w) + '</div>').join('') + '</div>' : '') +
-    '<div style="display:flex;flex-direction:column;gap:2px">' + o.items.map(i => '<div class="row" style="font-size:14px;padding:4px 0;border-bottom:1px solid var(--line,#e6e0d8)"><span>' + esc(i.sample ? 'Sample box' + (i.detail ? ': ' + i.detail : '') : i.name) + (i.known ? '' : ' <b style="color:var(--bubblegum-d);font-size:12px">not in catalogue</b>') + '</span><b>' + (i.sample ? '' : i.n + ' ctn') + '</b></div>').join('') + '</div>' +
-    (o.note ? '<details><summary class="sub" style="font-size:13px;cursor:pointer">What the customer wrote</summary><div style="white-space:pre-wrap;font-size:13px;background:var(--milk);border-radius:12px;padding:8px 10px;margin-top:6px">' + esc(o.note) + '</div></details>' : '') +
-    (o.readyAt ? '<div class="sub" style="font-size:13px;color:var(--pistachio-d)">Sent to Bukku to mark <b>Ready</b> (' + when(o.readyAt) + '). It leaves this list once Bukku shows Ready.</div><button class="btn w" data-dr="' + esc(o.invoice) + '" style="background:var(--card);color:var(--ink);border:1px solid var(--line)">Send again</button>'
-      : '<div class="sub" style="font-size:13px">Open ' + esc(o.invoice) + ' in Bukku, fix anything wrong, then tap below.</div><button class="btn w" data-dr="' + esc(o.invoice) + '">' + ic('check', '#fff') + 'Checked: mark Ready in Bukku</button>') + '</div>';
-  const L = r.list || [];
-  el.innerHTML = (chk ? '<div><h1 class="disp" style="margin:0;font-size:32px">hi ' + esc(title(S.name.split(' ')[0] || '').toLowerCase()) + '.</h1><div class="sub">Invoices the bot drafted that need a check.</div></div>' : '') +
+    '<div class="dit" style="display:flex;flex-direction:column;gap:2px">' + o.items.map(i => '<div class="row" style="font-size:14px;padding:4px 0;border-bottom:1px solid var(--line,#e6e0d8)"><span>' + esc(i.sample ? 'Sample box' + (i.detail ? ': ' + i.detail : '') : i.name) + (i.known ? '' : ' <b style="color:var(--bubblegum-d);font-size:12px">not in catalogue</b>') + '</span><b>' + (i.sample ? '' : i.n + ' ctn') + '</b></div>').join('') + '</div>' +
+    (o.editAt ? '<div class="sub" style="font-size:13px;color:var(--lemon-d)">Change sent to the bot (' + when(o.editAt) + '). It rebuilds the draft in Bukku in a few minutes, with a new INV number.</div>' : '') +
+    (o.readyAt ? '' : '<button class="btn w" data-ed="' + esc(o.invoice) + '" style="' + ghost + '">✏️ Change items, pack or quantity</button>') +
+    (o.note ? '<details><summary class="sub" style="font-size:13px;cursor:pointer">What the customer wrote</summary><div style="white-space:pre-wrap;font-size:13px;background:var(--milk);border-radius:12px;padding:8px 10px;margin-top:6px">' + esc(o.note) + '</div></details>' : '') + grp(o) +
+    (o.readyAt ? '<div class="sub" style="font-size:13px;color:var(--pistachio-d)">Sent to Bukku to mark <b>Ready</b> (' + when(o.readyAt) + '). The customer then gets the invoice with the bank details, and it moves to Waiting for payment.</div><button class="btn w" data-dr="' + esc(o.invoice) + '" style="' + ghost + '">Send again</button>'
+      : '<button class="btn w" data-dr="' + esc(o.invoice) + '">' + ic('check', '#fff') + 'Correct: mark Ready and send to customer</button>') + '</div>';
+  const pcard = o => '<div class="card" style="display:flex;flex-direction:column;gap:10px;box-shadow:inset 4px 0 0 ' + (o.paidAt ? 'var(--pistachio-d)' : 'var(--baby-d)') + '">' +
+    '<div class="row" style="align-items:flex-start"><div><b style="font-size:16px">' + esc(o.customer || '—') + '</b><div class="sub" style="font-size:13px">' + esc(o.invoice) + (o.ddDmy ? ' · delivery ' + esc(o.ddDmy) : '') + (o.hold ? ' · <b style="color:var(--bubblegum-d)">pay before production</b>' : '') + '</div></div><div style="text-align:right"><span class="sub" style="font-size:12px">Amount due</span><br><b class="disp" style="font-size:20px">RM ' + (o.amt ? o.amt.toFixed(2) : '–') + '</b></div></div>' +
+    (o.status ? '<div class="sub" style="font-size:13px">Payment: ' + esc(o.status) + '</div>' : '') + grp(o) +
+    (o.paidAt ? '<div class="sub" style="font-size:13px;color:var(--pistachio-d)">Payment sent to Bukku (' + when(o.paidAt) + '). The customer gets "payment received" once Bukku has it.</div>' :
+    '<details class="pf"><summary class="btn w" style="list-style:none">' + ic('check', '#fff') + 'Payment received: mark paid</summary><div style="display:flex;flex-direction:column;gap:8px;margin-top:10px">' +
+      '<label class="sub" style="font-size:13px">Payment reference number (from the receipt)<input type="text" class="inp pref" maxlength="60" placeholder="e.g. 2612110123456" style="width:100%;margin-top:4px"></label>' +
+      '<label class="sub" style="font-size:13px">How they paid<select class="inp pmet" style="width:100%;margin-top:4px"><option value="bank">Bank transfer</option><option value="qr">DuitNow QR</option></select></label>' +
+      '<label class="sub" style="font-size:13px">Date paid<input type="date" class="inp pdt" value="' + nowParts().iso + '" max="' + nowParts().iso + '" style="width:100%;margin-top:4px"></label>' +
+      '<label class="btn w" style="' + ghost + ';position:relative">📎 <span class="pfn">Attach the receipt (photo or screenshot)</span><input type="file" accept="image/*" class="pfile" style="position:absolute;inset:0;opacity:0"></label>' +
+      '<div class="sub" style="font-size:12px">Check the amount on the receipt is RM ' + (o.amt ? o.amt.toFixed(2) : '–') + '. A reference number used before is refused.</div>' +
+      '<button class="btn w psave" data-inv="' + esc(o.invoice) + '">Save payment</button></div></details>') + '</div>';
+  const L = r.list || [], P = r.pay || [];
+  el.innerHTML = (chk ? '<div><h1 class="disp" style="margin:0;font-size:32px">hi ' + esc(title(S.name.split(' ')[0] || '').toLowerCase()) + '.</h1></div>' : '') +
+    '<div class="eb">To check (' + L.length + ')</div><div class="sub" style="font-size:13px;margin-top:-6px">Invoices the bot drafted from the customer\'s chat. Fix them here, then send.</div>' +
     (L.length ? L.map(card).join('') : '<div class="card" style="color:var(--muted)">Nothing to check right now. ✓</div>') +
-    '<button class="btn w" id="drf" style="background:var(--card);color:var(--ink);border:1px solid var(--line)">Refresh</button>';
+    '<div class="eb">Waiting for payment (' + P.length + ')</div>' +
+    (P.length ? P.map(pcard).join('') : '<div class="card" style="color:var(--muted)">No unpaid invoices. ✓</div>') +
+    '<button class="btn w" id="drf" style="' + ghost + '">Refresh</button>';
   $('#drf').onclick = () => draftsView();
   el.querySelectorAll('[data-dr]').forEach(bt => bt.onclick = async () => {
-    if (!confirm('Mark ' + bt.dataset.dr + ' Ready in Bukku? The customer gets the invoice.')) return;
+    if (!confirm('Mark ' + bt.dataset.dr + ' Ready in Bukku? The customer gets the invoice and the payment details.')) return;
     bt.disabled = true; try { await save('orderReady', S.tok, bt.dataset.dr); toast('Sent to Bukku (Ready)', 3500); draftsView(); } catch (e) { fail(e); bt.disabled = false; }
+  });
+  el.querySelectorAll('[data-ed]').forEach(bt => bt.onclick = () => {
+    const c = bt.closest('[data-inv]'), o = L.find(x => x.invoice === bt.dataset.ed), box = c.querySelector('.dit');
+    const row = (sku, n) => '<div class="erow" style="display:flex;gap:6px;align-items:center;padding:4px 0"><select class="inp esku" style="flex:1;min-width:0">' + popt(sku) + '</select><input type="number" class="inp eqty" min="1" max="200" step="1" value="' + (n || 1) + '" style="width:64px"><span class="sub" style="font-size:12px">ctn</span><button class="ib erm" aria-label="Remove" style="width:36px;height:36px">✕</button></div>';
+    box.innerHTML = '<div class="sub" style="font-size:13px">Change the product (with its pack) or the number of cartons. Prices come from the customer\'s price list in Bukku.</div><div class="erows">' + o.items.filter(i => !i.sample).map(i => row(i.sku || '', i.n)).join('') + '</div>' +
+      '<button class="btn s eadd" style="' + ghost + ';width:auto;align-self:flex-start;min-height:36px;font-size:13px;padding:0 12px">+ Add item</button>' +
+      '<div style="display:flex;gap:8px"><button class="btn w ecan" style="' + ghost + '">Cancel</button><button class="btn w esav">Save changes</button></div>';
+    bt.remove();
+    const wire = () => box.querySelectorAll('.erm').forEach(x => x.onclick = () => { x.closest('.erow').remove(); });
+    wire();
+    box.querySelector('.eadd').onclick = () => { box.querySelector('.erows').insertAdjacentHTML('beforeend', row('', 1)); wire(); };
+    box.querySelector('.ecan').onclick = () => draftsView();
+    box.querySelector('.esav').onclick = async ev => {
+      const lines = [...box.querySelectorAll('.erow')].map(x => ({ sku: x.querySelector('.esku').value, qty: +x.querySelector('.eqty').value }));
+      if (!lines.length) return toast('Add at least one item.');
+      if (lines.some(l => !l.sku)) return toast('Pick a product for every line.');
+      if (!confirm('Send these changes to Bukku? The bot rebuilds the draft (new INV number).\n\n' + lines.map(l => (PR.find(p => p.sku === l.sku) || {}).name + ' × ' + l.qty + ' ctn').join('\n'))) return;
+      ev.target.disabled = true;
+      try { await sbOnly('draftEdit', S.tok, o.invoice, lines); toast('Sent to the bot', 3500); draftsView(); } catch (e) { fail(e); ev.target.disabled = false; }
+    };
+  });
+  el.querySelectorAll('.pfile').forEach(f => f.onchange = () => { const s = f.closest('label').querySelector('.pfn'); if (s) s.textContent = f.files[0] ? '✓ ' + f.files[0].name : 'Attach the receipt (photo or screenshot)'; });
+  el.querySelectorAll('.psave').forEach(bt => bt.onclick = async () => {
+    const box = bt.closest('details'), ref = box.querySelector('.pref').value.trim(), met = box.querySelector('.pmet').value, dt = box.querySelector('.pdt').value, f = box.querySelector('.pfile').files[0];
+    if (ref.replace(/\s/g, '').length < 4) return toast('Type the payment reference number.');
+    if (!f) return toast('Attach the receipt.');
+    if (!confirm('Mark ' + bt.dataset.inv + ' as paid?\nRef: ' + ref + '\nThe payment goes into Bukku and the customer gets "payment received".')) return;
+    bt.disabled = true; bt.textContent = 'Saving…';
+    try { const data = await compress(f); await sbOnly('invoicePaid', S.tok, bt.dataset.inv, ref, met, dt, data); toast('Payment sent to Bukku', 3500); draftsView(); } catch (e) { fail(e); bt.disabled = false; bt.textContent = 'Save payment'; }
   });
 }
 async function ordersHub() {
