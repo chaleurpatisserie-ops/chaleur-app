@@ -2614,6 +2614,7 @@ window.addEventListener('hashchange', () => route());
     '.hsub{background:rgba(255,255,255,.7);border-radius:10px}' +
     '.hst{display:flex;align-items:center;gap:8px;width:100%;border:0;background:none;padding:10px 10px;font:inherit;font-size:14.5px;text-align:left;cursor:pointer;color:var(--ink,#222)}' +
     '.hsub .hin{padding:0 8px 8px}' +
+    '.hgo{display:inline-block;background:var(--navy,#1a1530);color:#fff;text-decoration:none;border-radius:999px;padding:7px 14px;font-size:13.5px;font-weight:700;white-space:normal}' +
     '.hcbtn{white-space:nowrap;border:1px solid var(--line,#ddd);background:#fff;border-radius:999px;padding:6px 12px;font:inherit;font-size:13px;cursor:pointer}' +
     '#hlpF{display:flex;gap:8px;padding:10px 12px 18px;border-top:1px solid var(--line,#eee);align-items:flex-end}' +
     '#hlpQ{flex:1;box-sizing:border-box;font-size:15px;padding:9px 12px;border:1px solid var(--line,#ccc);border-radius:18px;resize:none;max-height:110px;font-family:inherit}' +
@@ -2652,13 +2653,18 @@ window.addEventListener('hashchange', () => route());
   const faqHtml = () => '<div style="display:flex;flex-direction:column;gap:8px;margin-top:6px">' + (FAQ || []).map((g, i) => { const c = HC[i % HC.length], op = !!OPEN[g.c];
     return '<div class="hcard" style="background:var(--' + c + '-l,#f6f2ff);border-left:6px solid var(--' + c + '-d,#888)"><button type="button" class="hct" data-cat="' + esc(g.c) + '"><span style="font-size:20px">' + hIcon(g.c) + '</span><b style="flex:1;color:var(--' + c + '-d,#333)">' + esc(g.c) + '</b><span style="font-size:12.5px;color:var(--muted,#888)">' + g.n + ' questions</span>' + chev(op, 'var(--' + c + '-d,#333)') + '</button>' +
       (op ? '<div class="hin" style="padding:0 10px 10px">' + g.kids.map(k => sub(k, g.c + '>' + k.c, c)).join('') + qHtml(g.qs) + '</div>' : '') + '</div>'; }).join('') + '</div>';
+  /* Alfred 11 Dec 8:27 PM: when an answer points to a page, give a button that goes there (navigation only).
+     The helper writes links as [Open Orders](#orders); only app page links are turned into buttons. */
+  const ansHtml = a => { const go = []; let t = esc(a).replace(/\[([^\]\n]{1,60})\]\((#[a-z]*(?:\/[A-Za-z0-9._-]{1,40})?)\)/g, (m, l, h) => { if (!go.some(g => g[1] === h)) go.push([l, h]); return '<b>' + l.replace(/^Open\s+/i, '') + '</b>'; }).replace(/\*\*([^*\n]+)\*\*/g, '<b>$1</b>');
+    return '<div class="hb bot">' + t + (go.length ? '<div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:8px">' + go.map(g => '<a class="hgo" href="' + g[1] + '">' + (/^open\b/i.test(g[0]) ? g[0] : 'Open ' + g[0]) + ' →</a>').join('') + '</div>' : '') + '</div>'; };
   const draw = keepScroll => {
     const m = q('hlpM'); let h = '';
     if (!H.length) h += '<div class="hb bot">Hi ' + esc(title(S.name || '')) + '! Ask me anything about the app, or tap a common question.</div>' + faqHtml();
-    H.forEach(x => { h += '<div class="hb me">' + esc(x.q) + '</div>' + (x.a == null ? '<div class="hb bot wait">Thinking…</div>' : '<div class="hb bot">' + esc(x.a) + '</div>'); });
+    H.forEach(x => { h += '<div class="hb me">' + esc(x.q) + '</div>' + (x.a == null ? '<div class="hb bot wait">Thinking…</div>' : ansHtml(x.a)); });
     if (H.length && !busy) h += '<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:4px"><button type="button" class="hcbtn" id="hlpC">' + (showFaq ? 'Hide common questions' : 'Common questions') + '</button><button type="button" class="hcbtn" id="hlpR">Report a problem (a manager will see it)</button></div>' + (showFaq ? faqHtml() : '');
     m.innerHTML = h;
     m.querySelectorAll('[data-q]').forEach(b => b.onclick = () => ask(b.dataset.q));
+    m.querySelectorAll('.hgo').forEach(a => a.onclick = () => { sh.style.display = 'none'; });   // go to the page; the chat stays, tap ? to come back
     m.querySelectorAll('[data-cat]').forEach(b => b.onclick = () => { const k = b.dataset.cat, y = b.getBoundingClientRect().top; OPEN[k] = !OPEN[k]; draw(true); const nb = [...m.querySelectorAll('[data-cat]')].find(x => x.dataset.cat === k); if (nb) m.scrollTop += nb.getBoundingClientRect().top - y; });
     const c = q('hlpC'); if (c) c.onclick = () => { showFaq = !showFaq; draw(); if (showFaq) m.scrollTop = m.scrollHeight; };
     const r = q('hlpR'); if (r) r.onclick = async () => { const last = H[H.length - 1]; r.disabled = true; try { await api('helpAsk', S.tok, (last && last.q) || 'Problem on this page', ctx(), true); H.push({ q: 'Report a problem', a: 'Sent. A manager will look at it.', t: Date.now() }); keep(); } catch (e) { toast('Could not send: ' + (e.message || '')); } draw(); };
