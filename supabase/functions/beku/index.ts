@@ -123,7 +123,8 @@ async function stock(tok: unknown) {
   CATALOG.forEach((p) => { if (parKind(p) && !list.some((x) => x.sku === p.sku)) list.push({ sku: p.sku, code: p.code, name: p.name, fam: p.fam, inStock: 0, picked: 0, transit: 0, lots: [], pending: 0, avail: 0 }); });   // 11 Dec (Alfred): every product, also at 0; 4 PM: not retail, cookies or bakes (shown only when they have stock)
   const PAR = await parGet(B, C, D, CATALOG);
   list.forEach((o) => { if (!o.orders) { o.orders = []; o.onOrder = 0; o.short = 0; o.resv = 0; o.draftN = 0; } o.reserved = (o.pending || 0) + o.resv; o.remaining = Math.max(0, o.inStock - o.reserved);
-    const pr = PAR.rows.find((x: Row) => x.sku === o.sku); o.par = pr ? pr.par : 0; o.parMake = Math.max(0, o.par - o.remaining - (o.transit || 0)); o.private = !!(CATALOG.find((x) => x.sku === o.sku) || {}).private; o.hold = !!(pr && pr.hold); });
+    const pr = PAR.rows.find((x: Row) => x.sku === o.sku); o.par = pr ? pr.par : 0; o.parMake = Math.max(0, o.par - o.remaining - (o.transit || 0)); o.private = !!(CATALOG.find((x) => x.sku === o.sku) || {}).private; o.hold = !!(pr && pr.hold);
+    const cp = CATALOG.find((x) => x.sku === o.sku) || {}; o.base = tc(String(o.name || "").replace(/\s*\((INDIVIDUAL|RETAIL)\)\s*/gi, " ").trim()); const cts = ((cp.ct || []) as Row[]), inLots = new Set((o.lots || []).map((l: Row) => l.ctype)), shown = cts.filter((t) => inLots.has(t.t)); o.spec = (shown.length ? shown : cts.slice(0, 1)).map((t) => specName(t)).join(" + "); });   // the spec(s) actually in stock, else the main one
   list.sort((a, b) => String(a.code).localeCompare(String(b.code)));
   return list;
 }
@@ -134,7 +135,7 @@ async function stock(tok: unknown) {
    Carton of 6 keeps more (2.5 months, at least 2 cartons), carton of 12 less (2 months, at least 1). Never more than 3 months of sales.
    Sales = cartons sent over the last 90 days (shorter while history is short, at least 28 days), scaled to 30 days. config 'parhist'
    ({from, to, cartons: {sku: n}}, e.g. from Bukku invoices before the app) adds older sales so the history covers 2+ months. */
-const PAR_MAX_MONTHS = 3, PAR_V = 4;   // PAR_V: a rule change makes the levels again at once
+const PAR_MAX_MONTHS = 3, PAR_V = 5;   // PAR_V: a rule change makes the levels again at once
 const isRetail = (p: Row | undefined) => !!p && (/RETAIL/i.test(String(p.name || "")) || /\dR$/i.test(String(p.code || "")));
 function parKind(p: Row) {
   if (!p || p.private || isRetail(p) || /KIRIN/i.test(String(p.name || "")) || /^CZ/i.test(String(p.code || ""))) return "";   // Kirin cakes: one customer, not expected to reorder (Alfred 11 Dec)
@@ -143,6 +144,8 @@ function parKind(p: Row) {
   if (ct.some((t) => String(t.t).toUpperCase() === "CTN" && +t.pcs === 12)) return "12";
   return "";
 }
+/* 11 Dec (Alfred): Stock page shows one item with a line per packing spec */
+const specName = (t: Row) => { const k = String(t.t || "").toUpperCase(); return k === "CTN" ? "Carton of " + t.pcs : k === "B CTN" ? "Big carton of " + t.pcs : /6\s*INDIV/.test(k) ? "Carton of 6 (individual)" : /RETAIL/.test(k) ? "Carton of 6 (retail)" : String(t.t) + (t.pcs ? " · " + t.pcs : ""); };
 const PAR_RULE: Record<string, { months: number; min: number }> = { "6": { months: 2.5, min: 2 }, "12": { months: 2, min: 1 } };
 function mondayOf(iso: string) { const d = new Date(iso + "T00:00:00Z"), w = (d.getUTCDay() + 6) % 7; d.setUTCDate(d.getUTCDate() - w); return d.toISOString().slice(0, 10); }
 function parStock(B: Row[], C: Row[]) {
@@ -160,8 +163,10 @@ function parCalc(B: Row[], C: Row[], D: Row[], CAT: Row[], H: Row | null) {
   const from = new Date(Date.parse(today) - days * 86400000).toISOString().slice(0, 10), use: Record<string, number> = {};
   sent.forEach((c) => { const d = day(c); if (d >= from && (!hTo || d > hTo)) { const k = bs[c.batch].sku; use[k] = (use[k] || 0) + 1; } });
   if (H && H.cartons) Object.keys(H.cartons).forEach((k) => { use[k] = (use[k] || 0) + (+H.cartons[k] || 0); });
+  // a product with no older (Bukku) sales is new: count it over the app's own weeks only, so a new line is not diluted by 90 days
+  const appFirst = sent.map(day).filter(Boolean).sort()[0] || today, appDays = Math.max(28, Math.min(90, Math.round((Date.parse(today) - Date.parse(appFirst)) / 86400000)));
   const rows = CAT.map((p) => {
-    const n = use[p.sku] || 0, monthly = Math.round(n * 30 / days * 10) / 10, kind = parKind(p);
+    const n = Math.round((use[p.sku] || 0) * 10) / 10, dd = H && H.cartons && H.cartons[p.sku] ? days : appDays, monthly = Math.round(n * 30 / dd * 10) / 10, kind = parKind(p);
     let par = 0;
     if (kind) { const R = PAR_RULE[kind], floor = n ? R.min : 1;
       par = Math.max(floor, Math.ceil(monthly * R.months - 1e-9));
@@ -525,7 +530,31 @@ function checkSum(k: Row, C: Row[], bs: Record<string, Row>, CAT: Row[], S: Row[
 /* 8 Dec: instant check for a scanned carton (transfer load/receive, stock check). Same rules as Apps Script transferScan / checkScan;
    only for showing ✓ / ✗ at once. Apps Script still saves and has the last word. */
 const tc = (s: unknown) => String(s || "").toLowerCase().replace(/(^|[\s–-])([a-z])/g, (_m, a, c) => a + c.toUpperCase());
+/* 11 Dec (Alfred): every scan also shows a carton card: batch + carton no., product picture, SKU code, shelf life left, orange sticker to put on or not.
+   The sticker answer is worked out for where the carton is going (transfer to PowerPro) or being counted (PowerPro stock check). */
 async function scanCheck(tok: unknown, kind: unknown, id: unknown, cidIn: unknown) {
+  const [r, card] = await Promise.all([scanCheck0(tok, kind, id, cidIn), scanCard(kind, id, cidIn).catch(() => null)]);
+  return card ? Object.assign({}, r, { card }) : r;
+}
+async function scanCard(kind: unknown, id: unknown, cidIn: unknown) {
+  const cid = clean(cidIn, 40).toUpperCase();
+  const [C, B, CAT, T] = await Promise.all([rows("Cartons"), rows("Batches"), cfg("catalog"),
+    kind === "transfer" ? sql`select "to" as loc from transfers where id = ${String(id)}` : sql`select location as loc from checks where id = ${String(id)}`]);
+  const bs = bmapOf(B), c = C.find((x) => x.carton === cid), b = c && bs[c.batch]; if (!c || !b) return null;
+  const P = ((CAT || []) as Row[]).find((x) => x.sku === b.sku) || b, bb = String(b.bestBefore), m = isoOf(b.made), wh = isWh(locName((T as unknown as Row[])[0] ? (T as unknown as Row[])[0].loc : ""));
+  let need = 0, why = "";
+  if (wh && !isRetail(P)) {
+    const today = todayIso();
+    if (m && addDays(m, OLD_DAYS) < today) { need = 2; why = "30+ days since made"; }
+    else {   // the stock it joins at PowerPro (same product + carton type), with this carton in it
+      const dates = new Set<string>([m]);
+      C.forEach((x) => { const y = bs[x.batch]; if (x.status === "packed" && y && y.status !== "cancelled" && y.sku === b.sku && y.ctype === b.ctype && isWh(locName(x.location))) dates.add(isoOf(y.made)); });
+      const ds = Array.from(dates).filter(Boolean).sort(); if (ds.length > 1 && m === ds[0]) { need = 1; why = "oldest date of " + ds.length; }
+    }
+  }
+  return { carton: c.carton, batch: b.batch, n: c.n, of: c.of, sku: b.sku, code: b.code, name: tc(P.name || b.name), ctype: b.ctype, made: m ? dmy(m) : "", bb: dmy(bb), left: daysTo(bb), wh: wh, need: need, have: stickHave(c.sticker), why: why };
+}
+async function scanCheck0(tok: unknown, kind: unknown, id: unknown, cidIn: unknown) {
   await user(tok); const cid = clean(cidIn, 40).toUpperCase();
   const c = ((await sql`select * from cartons where carton = ${cid}`) as unknown as Row[])[0];
   const b = c ? ((await sql`select * from batches where batch = ${c.batch}`) as unknown as Row[])[0] : null;
