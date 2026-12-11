@@ -756,11 +756,11 @@ async function monthReport(tok: unknown, ymIn: unknown) {
     deliveryList: dl, unpacked: unpacked, voids: voids, checks: checks, transfers: trs,
     byLoc: Object.keys(loc).sort().map((l) => ({ loc: l, n: Object.keys(loc[l]).reduce((a, k) => a + loc[l][k], 0), items: arr(loc[l]) })) };
 }
-const WRITES: Record<string, (...a: any[]) => Promise<unknown>> = { scanSave, checkResolve, voidCartons, cancelBatch, pick, unpick, newBatch, cartonUnpack };
+const WRITES: Record<string, (...a: any[]) => Promise<unknown>> = { scanSave, checkResolve, voidCartons, cancelBatch, pick, unpick, newBatch, cartonUnpack, closeBatch, transferNew, transferCancel, transferUnscan, transferSend, transferClose };
 /* 11 Dec (Alfred: "move all to supabase ... everything within 0.2 s"): new batch and unpack saved here first, same rules and messages as Apps Script. */
 // deno-lint-ignore no-explicit-any
-async function insRows(tx: any, tab: "cartons" | "batches", list: Row[], v: number) {
-  const now = new Date(), key = tab === "cartons" ? "carton" : "batch";
+async function insRows(tx: any, tab: "cartons" | "batches" | "transfers", list: Row[], v: number) {
+  const now = new Date(), key = tab === "cartons" ? "carton" : tab === "batches" ? "batch" : "id";
   const got = (await tx`insert into ${tx(tab)} ${tx(list.map((r) => ({ ...r, src_v: v, synced_at: now })))} returning *`) as unknown as Row[];
   for (const r of got) await tx`insert into outbox (tab, key, row) values (${tab}, ${String(r[key])}, ${tx.json(plain(tab, r))})`;
 }
@@ -811,6 +811,110 @@ async function cartonUnpack(tok: unknown, idIn: unknown, reasonIn: unknown, refI
   pullSoon();
   if (!r.transfer) return { ok: true, carton: id };
   try { return { ok: true, carton: id, transfer: r.transfer, info: await transferGet(tok, r.transfer) }; } catch { return { ok: true, carton: id, transfer: r.transfer }; }
+}
+/* 11 Dec: close batch and transfers saved here first. The WhatsApp report / transfer PDF are made by Apps Script from an outbox 'job' row,
+   which it runs right after copying the rows into the sheet (seconds later, in the background). */
+// deno-lint-ignore no-explicit-any
+async function jobRow(tx: any, job: Row) { await tx`insert into outbox (tab, key, row) values ('job', ${String(job.job)}, ${tx.json(job)})`; }
+const isPk = (c: Row) => c.status === "packed" || c.status === "picked" || c.status === "sent" || c.status === "transit";
+async function closeBatch(tok: unknown, idIn: unknown, voidRest: unknown) {
+  const u = await user(tok), id = String(idIn);
+  const r = await sql.begin(async (tx) => {
+    const v = Date.now();
+    const b = ((await tx`select * from batches where batch = ${id} for update`) as unknown as Row[])[0]; if (!b) throw new UserErr("Batch not found.");
+    let cs = (await tx`select * from cartons where batch = ${id} order by sheet_row nulls last, n for update`) as unknown as Row[];
+    const open = cs.filter((c) => !isPk(c) && c.status !== "void");
+    if (open.length && !voidRest) return { needConfirm: true, missing: open.map((c) => ({ carton: c.carton, n: Number(c.n), status: c.status })) };
+    for (const c of open) await setRow(tx, "cartons", c.carton, { status: "void", updatedAt: stamp() }, v);
+    cs = (await tx`select * from cartons where batch = ${id} order by sheet_row nulls last, n`) as unknown as Row[];
+    const packed = cs.filter(isPk).length;
+    if (!packed) throw new UserErr("No carton has a photo yet.");
+    const voided = cs.filter((c) => c.status === "void").map((c) => String(Number(c.n))).join(" ");
+    await setRow(tx, "batches", id, { status: "closed", closedBy: u.name, closedAt: stamp(), packed: String(packed), voided }, v);
+    await logRow(tx, u.name, "close batch", id, JSON.stringify({ packed, voided }), v);
+    await jobRow(tx, { job: "batchClosed", batch: id, by: u.name });
+    return { b, cs, packed };
+  });
+  if ((r as Row).needConfirm) return r;
+  pullSoon();
+  const { b, cs, packed } = r as Row;
+  const pk = (cs as Row[]).filter(isPk), vd = (cs as Row[]).filter((c) => c.status === "void"), people: Row = {};
+  pk.forEach((c) => { if (c.photoBy) people[c.photoBy] = 1; });
+  const times = pk.map((c) => String(c.photoAt || "")).filter(Boolean).sort(), hm = (x: string) => x ? x.slice(11, 16) : "";
+  const text = ["🧊 *BEKU PACKING DONE* ✅", "*" + tc(b.name) + "* · batch " + b.batch,
+    packed + " " + b.ctype + " packed" + (vd.length ? " (" + vd.map((c) => String(Number(c.n))).join(", ") + " void)" : "") + " · " + packed + "/" + packed + " photos",
+    "Made " + dmy(String(b.made)) + " · Best before " + dmy(String(b.bestBefore)),
+    "By " + (Object.keys(people).map(tc).join(", ") || tc(u.name)) + (times.length ? " · " + hm(times[0]) + "–" + hm(times[times.length - 1]) : ""),
+    "Closed by " + tc(u.name), "Photos: link in the group post"].join("\n");
+  return { closed: true, packed, report: text, queued: true, wa: "https://wa.me/?text=" + encodeURIComponent(text) };
+}
+async function transferNew(tok: unknown, fromIn: unknown, toIn: unknown) {
+  const u = await user(tok), from = locName(clean(fromIn, 60)), to = locName(clean(toIn, 60));
+  if (from.toUpperCase() === to.toUpperCase()) throw new UserErr("From and To are the same place.");
+  const id = await sql.begin(async (tx) => {
+    const v = Date.now();
+    await tx`select pg_advisory_xact_lock(424202)`;   // one new transfer at a time (number)
+    const pre = "T" + todayIso().slice(2).replace(/-/g, "") + "-";
+    const n = Number(((await tx`select count(*)::int as n from transfers where id like ${pre + "%"}`) as unknown as Row[])[0].n) + 1, tid = pre + ("0" + n).slice(-2);
+    await insRows(tx, "transfers", [{ id: tid, from, to, status: "loading", createdBy: u.name, createdAt: stamp(), sentBy: "", sentAt: "", receivedBy: "", receivedAt: "", missing: "", note: "" }], v);
+    await logRow(tx, u.name, "transfer new", tid, from + " → " + to, v);
+    return tid;
+  });
+  pullSoon();
+  try { return await transferGet(tok, id); } catch { return { id }; }
+}
+async function transferCancel(tok: unknown, idIn: unknown) {
+  const u = await user(tok), id = String(idIn);
+  const n = await sql.begin(async (tx) => {
+    const v = Date.now();
+    const t = ((await tx`select * from transfers where id = ${id} for update`) as unknown as Row[])[0]; if (!t) throw new UserErr("Transfer not found.");
+    if (t.status !== "loading") throw new UserErr("Only a transfer that is still loading can be cancelled.");
+    const cs = (await tx`select carton from cartons where delivery = ${id} and status = 'transit' order by sheet_row nulls last for update`) as unknown as Row[];
+    for (const c of cs) await setRow(tx, "cartons", c.carton, { status: "packed", delivery: "", updatedAt: stamp() }, v);
+    await setRow(tx, "transfers", id, { status: "cancelled", note: "cancelled by " + u.name + " " + stamp().slice(0, 16) }, v);
+    await logRow(tx, u.name, "transfer cancel", id, cs.length + " carton(s) back on shelf", v);
+    return cs.length;
+  });
+  pullSoon();
+  return { cancelled: true, back: n };
+}
+async function transferUnscan(tok: unknown, idIn: unknown, cidIn: unknown) {
+  const u = await user(tok), id = String(idIn), cid = String(cidIn);
+  await sql.begin(async (tx) => {
+    const v = Date.now();
+    const t = ((await tx`select * from transfers where id = ${id} for update`) as unknown as Row[])[0]; if (!t || t.status !== "loading") throw new UserErr("This transfer cannot be changed.");
+    const c = ((await tx`select carton from cartons where carton = ${cid} and delivery = ${id} and status = 'transit' for update`) as unknown as Row[])[0]; if (!c) throw new UserErr("Carton not in this transfer.");
+    await setRow(tx, "cartons", cid, { status: "packed", delivery: "", updatedAt: stamp() }, v);
+    await logRow(tx, u.name, "transfer unload", id, cid, v);
+  });
+  pullSoon();
+  try { return await transferGet(tok, id); } catch { return { id }; }
+}
+async function transferSend(tok: unknown, idIn: unknown) {
+  const u = await user(tok), id = String(idIn);
+  await sql.begin(async (tx) => {
+    const v = Date.now();
+    const t = ((await tx`select * from transfers where id = ${id} for update`) as unknown as Row[])[0]; if (!t || t.status !== "loading") throw new UserErr("This transfer is already sent.");
+    const n = Number(((await tx`select count(*)::int as n from cartons where delivery = ${id}`) as unknown as Row[])[0].n); if (!n) throw new UserErr("No cartons loaded yet.");
+    await setRow(tx, "transfers", id, { status: "sent", sentBy: u.name, sentAt: stamp() }, v);
+    await logRow(tx, u.name, "transfer send", id, n + " cartons", v);
+    await jobRow(tx, { job: "transferSent", id, by: u.name });
+  });
+  pullSoon();
+  try { return await transferGet(tok, id); } catch { return { id }; }
+}
+async function transferClose(tok: unknown, idIn: unknown, noteIn: unknown) {
+  const u = await user(tok), id = String(idIn);
+  await sql.begin(async (tx) => {
+    const v = Date.now();
+    const t = ((await tx`select * from transfers where id = ${id} for update`) as unknown as Row[])[0]; if (!t || t.status !== "sent") throw new UserErr("Only a sent transfer can be closed.");
+    const miss = ((await tx`select carton from cartons where delivery = ${id} and status = 'transit' order by sheet_row nulls last`) as unknown as Row[]).map((c) => String(c.carton));
+    await setRow(tx, "transfers", id, { status: "received", receivedBy: u.name, receivedAt: stamp(), missing: miss.join(" "), note: clean(noteIn || "", 300) }, v);
+    await logRow(tx, u.name, "transfer close", id, miss.length + " missing", v);
+    await jobRow(tx, { job: "transferClosed", id, by: u.name });
+  });
+  pullSoon();
+  try { return await transferGet(tok, id); } catch { return { id, status: "received" }; }
 }
 const READS: Record<string, (...a: any[]) => Promise<unknown>> = { stock, batches, batchGet, carton, deliveries, toMake, transfers, transferGet, checkStatus, checkGet, scanCheck, ordersToPack, ordersNew, deliveryGet, whOverview, monthReport };
 /* shadow mode: the page sends whether the Supabase answer matched the Apps Script one */
