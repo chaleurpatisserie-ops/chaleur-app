@@ -124,7 +124,7 @@ async function stock(tok: unknown) {
   const PAR = await parGet(B, C, D, CATALOG);
   list.forEach((o) => { if (!o.orders) { o.orders = []; o.onOrder = 0; o.short = 0; o.resv = 0; o.draftN = 0; } o.reserved = (o.pending || 0) + o.resv; o.remaining = Math.max(0, o.inStock - o.reserved);
     const pr = PAR.rows.find((x: Row) => x.sku === o.sku); o.par = pr ? pr.par : 0; o.parMake = Math.max(0, o.par - o.remaining - (o.transit || 0)); o.private = !!(CATALOG.find((x) => x.sku === o.sku) || {}).private; o.hold = !!(pr && pr.hold);
-    const cp = CATALOG.find((x) => x.sku === o.sku) || {}; o.base = tc(String(o.name || "").replace(/\s*\((INDIVIDUAL|RETAIL)\)\s*/gi, " ").trim()); o.spec = ((cp.ct || []) as Row[]).map((t) => specName(t)).join(" / "); });
+    const cp = CATALOG.find((x) => x.sku === o.sku) || {}; o.base = tc(String(o.name || "").replace(/\s*\((INDIVIDUAL|RETAIL)\)\s*/gi, " ").trim()); const cts = ((cp.ct || []) as Row[]), inLots = new Set((o.lots || []).map((l: Row) => l.ctype)), shown = cts.filter((t) => inLots.has(t.t)); o.spec = (shown.length ? shown : cts.slice(0, 1)).map((t) => specName(t)).join(" + "); });   // the spec(s) actually in stock, else the main one
   list.sort((a, b) => String(a.code).localeCompare(String(b.code)));
   return list;
 }
