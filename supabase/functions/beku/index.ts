@@ -123,7 +123,7 @@ async function stock(tok: unknown) {
   CATALOG.forEach((p) => { if (!list.some((x) => x.sku === p.sku)) list.push({ sku: p.sku, code: p.code, name: p.name, fam: p.fam, inStock: 0, picked: 0, transit: 0, lots: [], pending: 0, avail: 0 }); });   // 11 Dec (Alfred): every product, also at 0
   const PAR = await parGet(B, C, D, CATALOG);
   list.forEach((o) => { if (!o.orders) { o.orders = []; o.onOrder = 0; o.short = 0; o.resv = 0; o.draftN = 0; } o.reserved = (o.pending || 0) + o.resv; o.remaining = Math.max(0, o.inStock - o.reserved);
-    const pr = PAR.rows.find((x: Row) => x.sku === o.sku); o.par = pr ? pr.par : 0; o.parMake = Math.max(0, o.par - o.remaining - (o.transit || 0)); o.private = !!(CATALOG.find((x) => x.sku === o.sku) || {}).private; });
+    const pr = PAR.rows.find((x: Row) => x.sku === o.sku); o.par = pr ? pr.par : 0; o.parMake = Math.max(0, o.par - o.remaining - (o.transit || 0)); o.private = !!(CATALOG.find((x) => x.sku === o.sku) || {}).private; o.hold = !!(pr && pr.hold); });
   list.sort((a, b) => String(a.code).localeCompare(String(b.code)));
   return list;
 }
@@ -132,7 +132,8 @@ async function stock(tok: unknown) {
    Par = monthly use x 1.3 (Alfred: +20-40% so a new customer can order without waiting), at least 2 cartons for products sold in these weeks, 1 for the others
    (a private-label product for one customer: 0, made to their order), at most 3 months of use (best-before is 9 months, so stock stays fresh).
    Monthly use = cartons sent in the last 8 weeks (shorter while sales history is short, at least 4 weeks), scaled to 30 days. */
-const PAR_BUF = 0.3, PAR_MIN = 2, PAR_MAX_MONTHS = 3, PAR_V = 2;   // PAR_V: a rule change makes the levels again at once
+const PAR_BUF = 0.3, PAR_MIN = 2, PAR_MAX_MONTHS = 3, PAR_V = 3;   // v3 (11 Dec, Alfred): retail products on hold (par 0) until there is new info
+const isRetail = (p: Row | undefined) => !!p && (/RETAIL/i.test(String(p.name || "")) || /\dR$/i.test(String(p.code || "")));   // PAR_V: a rule change makes the levels again at once
 function mondayOf(iso: string) { const d = new Date(iso + "T00:00:00Z"), w = (d.getUTCDay() + 6) % 7; d.setUTCDate(d.getUTCDate() - w); return d.toISOString().slice(0, 10); }
 function parStock(B: Row[], C: Row[]) {
   const bs = bmapOf(B), today = todayIso(), transit: Record<string, number> = {};
@@ -153,7 +154,8 @@ function parCalc(B: Row[], C: Row[], D: Row[], CAT: Row[]) {
     let par = Math.max(floor, Math.ceil(monthly * (1 + PAR_BUF) - 1e-9));
     par = Math.min(par, Math.max(floor, Math.ceil(monthly * PAR_MAX_MONTHS)));
     if (priv) par = 0;   // one customer's own product: made to their order, no stock kept
-    return { sku: p.sku, code: p.code, name: p.name, fam: p.fam, sent: n, monthly: monthly, par: par, private: priv };
+    const hold = !priv && isRetail(p); if (hold) par = 0;   // retail: on hold (Alfred 11 Dec)
+    return { sku: p.sku, code: p.code, name: p.name, fam: p.fam, sent: n, monthly: monthly, par: par, private: priv, hold: hold };
   });
   return { v: PAR_V, week: mondayOf(today), at: stamp(), days: days, buffer: PAR_BUF, rows: rows };
 }
@@ -500,7 +502,12 @@ function checkSum(k: Row, C: Row[], bs: Record<string, Row>, CAT: Row[], S: Row[
   const today = todayIso();
   scans.forEach((s) => { if (exp.indexOf(s.carton) < 0) { const c = byId[s.carton], b = c && bs[c.batch]; odd.push({ carton: s.carton, name: b ? nm(b.sku) || b.name : "?", status: c ? c.status : "unknown", delivery: c ? c.delivery || "" : "", by: s.by }); } });
   const expired = scans.map((s) => byId[s.carton]).filter((c) => c && bs[c.batch] && String(bs[c.batch].bestBefore) < today).map((c) => c.carton);
-  return { id: k.id, status: k.status, startedBy: k.startedBy, startedAt: String(k.startedAt), doneBy: k.doneBy, doneAt: String(k.doneAt || ""), expected: exp.length,
+  // 11 Dec (Alfred): card on top of the check: each carton, found or not, shelf life left and orange-sticker status (PowerPro only)
+  const wh = isWh(locName(k.location)), SM = wh ? stickerMap(C, bs, CAT) : {};
+  const cards = exp.map((cid) => { const c = byId[cid], b = c ? bs[c.batch] : undefined; const bb = b ? String(b.bestBefore) : "", m = b ? isoOf(b.made) : "";
+    return { carton: cid, name: b ? nm(b.sku) || b.name : "?", ctype: b ? b.ctype : "", found: !!seen[cid], status: c ? c.status : "?", made: m ? dmy(m) : "", bb: bb ? dmy(bb) : "",
+      left: bb ? daysTo(bb) : null, need: SM[cid] ? SM[cid].need : 0, why: SM[cid] ? SM[cid].why : "", have: c ? stickHave(c.sticker) : 0 }; });
+  return { id: k.id, status: k.status, startedBy: k.startedBy, startedAt: String(k.startedAt), doneBy: k.doneBy, doneAt: String(k.doneAt || ""), expected: exp.length, cards: cards, wh: wh,
     found: exp.length - missing.length, scanned: scans.length, products: Object.keys(prod).map((x) => prod[x]).sort((a, b) => String(a.sku).localeCompare(String(b.sku))),
     missing: missing, odd: odd, expired: expired, resolved: k.resolved ? JSON.parse(k.resolved) : {}, mgr: mgr, loc: locName(k.location) };
 }
@@ -986,12 +993,32 @@ async function deliveryHistory(tok: unknown, fromIn: unknown, toIn: unknown, cus
   const cust: Record<string, number> = {}; ds.forEach((d) => { if (d.status === "sent" && d.customer) cust[String(d.customer)] = 1; });
   return { from, to, list: list.slice(0, 300), more: list.length > 300, deliveries: list.length, cartons: list.reduce((a: number, i: Row) => a + i.count, 0), customers: Object.keys(cust).sort() };
 }
+/* 11 Dec (Alfred): orange stickers at PowerPro. Same product (and carton type) with more than one made date: the cartons of the
+   OLDEST date get 1 orange sticker (take first). 30+ days after production: 2 orange stickers. Retail products: on hold, no rule yet.
+   Carton.sticker = '<n> <stamp>' (n stickers put on); an older plain stamp counts as 1. */
+const stickHave = (s: unknown) => { const v = String(s || "").trim(); return !v ? 0 : /^2 /.test(v) ? 2 : 1; };
+function stickerMap(C: Row[], bs: Record<string, Row>, CAT: Row[]) {
+  const today = todayIso(), groups: Record<string, Row[]> = {}, out: Record<string, { need: number; why: string }> = {};
+  const pc = (sku: string) => CAT.find((x) => x.sku === sku);
+  C.forEach((c) => { const b = bs[c.batch]; if (c.status !== "packed" || !b || b.status === "cancelled" || !isWh(locName(c.location)) || isRetail(pc(b.sku) || b)) return;
+    const k = b.sku + "|" + b.ctype; (groups[k] = groups[k] || []).push(c); });
+  Object.keys(groups).forEach((k) => {
+    const g = groups[k], dates = Array.from(new Set(g.map((c) => isoOf(bs[c.batch].made)).filter(Boolean))).sort();
+    g.forEach((c) => { const m = isoOf(bs[c.batch].made);
+      if (m && addDays(m, OLD_DAYS) < today) out[c.carton] = { need: 2, why: "30+ days since made" };
+      else if (dates.length > 1 && m === dates[0]) out[c.carton] = { need: 1, why: "oldest date of " + dates.length };
+    });
+  });
+  return out;
+}
+const daysTo = (iso: string) => Math.round((Date.parse(iso) - Date.parse(todayIso())) / 86400000);
 async function stickerList(tok: unknown) {
   await user(tok);
-  const [B, C] = await Promise.all([rows("Batches"), rows("Cartons")]), bs = bmapOf(B);
-  const list = C.filter((c) => c.status === "packed" && isWh(locName(c.location)) && isOld(bs[c.batch]) && !c.sticker).map((c) => ({ carton: c.carton, name: tc(bs[c.batch].name), ctype: bs[c.batch].ctype, made: dmy(isoOf(bs[c.batch].made)), bb: dmy(String(bs[c.batch].bestBefore)) }))
-    .sort((a, b) => a.name.localeCompare(b.name) || a.carton.localeCompare(b.carton));
-  return { list };
+  const [B, C, CAT] = await Promise.all([rows("Batches"), rows("Cartons"), cfg("catalog")]), bs = bmapOf(B), M = stickerMap(C, bs, CAT || []);
+  const list = C.filter((c) => M[c.carton] && M[c.carton].need > stickHave(c.sticker)).map((c) => { const b = bs[c.batch];
+      return { carton: c.carton, name: tc(b.name), ctype: b.ctype, made: dmy(isoOf(b.made)), bb: dmy(String(b.bestBefore)), left: daysTo(String(b.bestBefore)), need: M[c.carton].need, have: stickHave(c.sticker), why: M[c.carton].why }; })
+    .sort((a, b) => b.need - a.need || a.name.localeCompare(b.name) || a.carton.localeCompare(b.carton));
+  return { list, rule: "1 orange = oldest date when a product has more than one date · 2 orange = 30+ days since made" };
 }
 const READS: Record<string, (...a: any[]) => Promise<unknown>> = { stock, batches, batchGet, carton, deliveries, toMake, transfers, transferGet, checkStatus, checkGet, scanCheck, ordersToPack, ordersNew, deliveryGet, whOverview, monthReport, catalog, prints, deliveryHistory, stickerList, photoData, deliveryPhotoData, transferPhotoData };
 /* shadow mode: the page sends whether the Supabase answer matched the Apps Script one */
@@ -1296,8 +1323,9 @@ async function stickerDone(tok: unknown, ids: unknown) {
   const u = await user(tok), list = (Array.isArray(ids) ? ids : []).map((x) => String(x).toUpperCase());
   const n = await sql.begin(async (tx) => {
     const v = Date.now(), at = stamp();
-    const cs = (await tx`select carton from cartons where carton = any(${list}) and coalesce(sticker, '') = '' for update`) as unknown as Row[];
-    for (const c of cs) await setRow(tx, "cartons", c.carton, { sticker: at }, v);
+    const [B, C, CAT] = await Promise.all([rows("Batches"), rows("Cartons"), cfg("catalog")]), M = stickerMap(C, bmapOf(B), CAT || []);
+    const cs = ((await tx`select carton, sticker from cartons where carton = any(${list}) for update`) as unknown as Row[]).filter((c) => M[c.carton] && M[c.carton].need > stickHave(c.sticker));
+    for (const c of cs) await setRow(tx, "cartons", c.carton, { sticker: M[c.carton].need + " " + at }, v);   // 11 Dec: '<n stickers> <stamp>'
     await logRow(tx, u.name, "sticker marked", "", cs.length + " cartons", v);
     return cs.length;
   });
