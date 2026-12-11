@@ -3735,10 +3735,11 @@ async function draftPage(inv) {
   /* Alfred 11 Dec 7:15 PM: type-to-search product box, closest matches first, each with its picture */
   let openK = lines.findIndex(l => !l.sku), qry = openK >= 0 ? String(lines[openK].name || '') : '';
   const toks = t => String(t || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim().split(' ').filter(Boolean);
-  const score = (p, q) => { const hay = toks(p.name + ' ' + (p.ct || '') + ' ' + p.sku), qt = toks(q); if (!qt.length) return 0;
-    let s = 0; qt.forEach(w => { if (hay.includes(w)) s += 3; else if (hay.some(h => h.indexOf(w) === 0)) s += 2; else if (w.length > 2 && hay.some(h => h.indexOf(w) >= 0 || (h.length > 3 && w.indexOf(h) === 0))) s += 1; });
-    return s + (String(p.name).toLowerCase().indexOf(String(q).toLowerCase().trim()) >= 0 ? 2 : 0); };
-  const found = (q, k) => { const list = (String(q).trim() ? PR.map(p => ({ p, s: score(p, q) })).filter(x => x.s > 0).sort((a, b) => b.s - a.s || a.p.name.localeCompare(b.p.name)).slice(0, 6).map(x => x.p) : PR.slice(0, 6));
+  const score = (p, q) => { const nm = toks(p.name), ex = toks((p.ct || '') + ' ' + p.sku), qt = toks(q); if (!qt.length) return 0;
+    const hit = (hay, w) => hay.includes(w) ? 3 : hay.some(h => h.indexOf(w) === 0) ? 2 : w.length > 2 && hay.some(h => h.indexOf(w) >= 0 || (h.length > 3 && w.indexOf(h) === 0)) ? 1 : 0;
+    let n = 0, e = 0; qt.forEach(w => { const a = hit(nm, w); if (a) n += a; else e += hit(ex, w) ? 1 : 0; });
+    return n ? 10 * n + e + (String(p.name).toLowerCase().indexOf(String(q).toLowerCase().trim()) >= 0 ? 5 : 0) : e; };   // name words first; pack / SKU words only break ties
+  const found = (q, k) => { const list = (String(q).trim() ? PR.map(p => ({ p, s: score(p, q) })).filter((x, _i, all) => x.s > 0 && (x.s >= 10 || !all.some(y => y.s >= 10))).sort((a, b) => b.s - a.s || a.p.name.localeCompare(b.p.name)).slice(0, 6).map(x => x.p) : PR.slice(0, 6));
     return list.length ? list.map(p => '<button class="dpk" data-k="' + k + '" data-sku="' + esc(p.sku) + '" style="display:flex;gap:10px;align-items:center;text-align:left;width:100%;padding:6px;border:1px solid var(--hair);border-radius:12px;background:#fff;font:inherit;color:inherit;cursor:pointer"><span style="width:44px;height:44px;flex:none;border-radius:10px;overflow:hidden;background:var(--milk);display:flex">' + pimg({ sku: p.sku, name: p.name }) + '</span><span style="min-width:0"><b style="font-size:14.5px;display:block;line-height:1.25">' + esc(p.name) + '</b><span class="sub" style="font-size:12px">' + esc(p.ct || '') + '</span></span></button>').join('')
       : '<div class="sub" style="font-size:13px;padding:6px">No product matches. Try another word.</div>'; };
   const paint = () => {
