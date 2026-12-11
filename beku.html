@@ -3676,7 +3676,8 @@ const DL_DONE = ['delivered', 'part', 'sent'];
 function drDlTxt(o) { const d = o.dl || { k: 'none', t: '' }; return d.k === 'delivered' ? '🚚 Delivered' + (d.at ? ' ' + d.at : '') : d.k === 'sent' ? '🚚 Sent' + (d.at ? ' ' + d.at : '') + ', on the way' : d.k === 'part' ? '🚚 ' + d.t : d.k === 'released' ? '📦 At PowerPro, going out' : '📦 ' + (d.t || 'Not delivered yet'); }
 function drPill(t, c) { return '<span style="display:inline-block;padding:3px 9px;border-radius:99px;font-size:12px;font-weight:600;background:' + c + ';color:var(--ink);margin:2px 4px 0 0">' + t + '</span>'; }
 function drStat(o, payTxt) { const d = (o.dl || {}).k; return '<div style="margin-top:6px">' + drPill(esc(drDlTxt(o)), DL_DONE.includes(d) ? 'var(--pistachio-l)' : 'var(--sugar)') + drPill(payTxt, 'var(--bubblegum-l)') + '</div>'; }
-function drGrp(o) { return o.link ? '<a class="btn w" href="' + esc(o.link) + '" target="_blank" rel="noopener" style="' + drGhost + ';text-decoration:none">💬 Open the customer\'s WhatsApp group</a>' : ''; }
+function drGrp(o) { return o.link ? '<a class="btn w" href="' + esc(o.link) + '" target="_blank" rel="noopener" style="' + drGhost + ';text-decoration:none">💬 Open the customer\'s WhatsApp group' + (o.gname ? ' (' + esc(o.gname) + ')' : '') + '</a>'
+  : '<div class="card" style="font-size:13px;color:var(--muted)">💬 No WhatsApp group link yet' + (o.gname ? ' for <b>' + esc(o.gname) + '</b>' : ' (no customer group on this order)') + '. Add the invite link in the bot sheet, tab Groups, column "Invite link".</div>'; }
 async function draftsView() {
   app.innerHTML = drTop('Bot drafts &amp; payments') + '<div class="wrap" id="dlist"><div class="card" style="color:var(--muted)">Loading…</div></div>';
   let r; try { r = await drLoad(true); } catch (e) { const el = $('#dlist'); if (el) el.innerHTML = '<div class="alert r">' + esc(e.message || 'Could not load.') + '</div>'; if (/sign in/i.test(e.message)) fail(e); return; }
