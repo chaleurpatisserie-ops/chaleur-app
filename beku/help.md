@@ -1,0 +1,169 @@
+# BEKU Packing app: help guide
+
+Last updated: 11 Dec 2026 (PR 63).
+
+This file is the knowledge of the "?" help chat in the app. The helper reads it live (refreshed every 10 minutes), so editing this file updates the helper without any deploy.
+RULE: every change to the app updates this file in the same pull request. A topic marked [manager] is shown to managers only. Keep answers short and in plain words, and name buttons exactly as the app shows them.
+
+## Pages and menu
+The menu at the bottom of every screen has Home, Orders, Scan, Stock and Move. Home has big tiles: Orders, To make, New batch (print stickers), Scan, Stock and Move. It also has small links for Print history, Sent history, Monthly report, PowerPro and Settings (managers). The refresh button (round arrow, top right) loads fresh data from the server and shows "Up to date".
+
+## Who can do what
+Managers are anyone whose Team role is owner, manager, office, admin or director. Only managers can repack, unpack a carton, mark delivered without scanning, take a PowerPro release back, close a batch, and edit or mark invoices Ready. Invoices & payments is open to managers, sales or customer-facing roles, and Tong. Everyone else can pack, scan, load and receive.
+
+## Confirm an order (no separate confirm any more)
+There is no Confirm order button any more (changed 11 Dec 2026). The order confirms itself once a manager has checked the invoice in Orders > Invoices & payments and saved it as correct. The bot marks it Ready in Bukku and sends the invoice to the customer's group. About a minute later the app confirms the order: stock is kept for it, and anything missing goes on the To make list. Pay-first customers' orders confirm once they are paid. While it waits, the order shows "Waiting for the invoice check · confirms by itself".
+
+## Confirm an old order by hand [manager]
+The auto-confirm skips orders whose delivery date is more than 3 days past. For those, open the delivery. A manager sees "Delivery date has passed · confirm it by hand".
+
+## Invoices & payments
+Open Orders and tap the card "Invoices & payments" at the top. It lists:
+1. Invoices to check: every draft invoice in Bukku, from the bot (customer group or website) or made by hand. A TO CHECK ribbon marks them. SENT means it is done.
+2. Delivered, not paid: chase these for payment (orange band).
+3. Not delivered yet, not paid.
+Each row shows the customer, a green "View <name> WhatsApp group" card, the delivery state and the payment state.
+
+## Check a draft invoice [manager]
+Open it from Invoices to check. Check the items, the pack (carton of 12, or carton of 6 individual) and the quantities against what the customer asked for in the group. Prices can't be changed here. To change an item, tap its name, type a few letters and pick the product (pictures are shown). "+ Add item" adds a line, and ✕ removes one. Save the changes and the bot rebuilds the Bukku draft. When it is right, tap the button to mark it correct (Ready). Invoices made by hand in Bukku can only be marked Ready here; change their items in Bukku itself.
+
+## Mark an invoice paid
+Open Orders > Invoices & payments and tap the unpaid invoice.
+1. Attach the receipt (a photo or screenshot).
+2. Type the bank's payment reference from the receipt, not the invoice or DO number.
+3. Tap Mark paid.
+The receipt must show the exact amount paid to Chaleur Atelier F&B at Hong Leong Bank. The bot checks the receipt and waits until the money shows in the bank. Then it records the payment in Bukku, tells the customer "payment received", and the order can go to PowerPro. A reference can only be used once. "Waiting for the money to reach the bank" means try again later with "Try again". A red "The bot refused" message says why: fix it and send again.
+
+## Orders page
+Orders lists every open order: Late, Today, Coming up (by day), No delivery date, and At PowerPro. Each order has one line that says what it is waiting for. Tap an order to open its delivery. Rarely used buttons on an order are under More.
+
+## When does an order go to PowerPro?
+It goes automatically from 6 PM the day before the delivery date (at once if the date is today or already past), when PowerPro holds the whole order. Pay-first customers must have paid first; credit-terms customers don't wait for payment. An order with no delivery date waits. Set the date, or a manager uses Send from PowerPro. PowerPro customers marked "call first" (for example Vintage Coffee) get a reminder in the PowerPro group to call before delivery.
+
+## PowerPro delivery
+Orders that PowerPro delivers from the warehouse are released to the PowerPro group. PowerPro doesn't scan. They send a delivery photo with the invoice number in their group, and the app then marks the order Delivered and takes the cartons from the warehouse. The photo shows under the order's Delivery proof. A manager can Take the release back if it was released by mistake.
+
+## Send an order from HQ
+Open the delivery, scan each carton (Scan cartons), take the dispatch photo with all cartons loaded and labels showing, and tap Send. After the customer has it, tap Delivered.
+
+## Order delivered but nobody scanned it [manager]
+Open the delivery, open the folded card "Manager only: order already left and nobody scanned it?", and tap Mark delivered without scanning. It works on HQ orders, orders released to PowerPro and each split part (L1, L2), but not on the main order of a split. It takes the cartons from stock, oldest batch first, and sends no message to the customer. A sample-only order (like a sample set the customer took) can be marked too, and takes nothing from stock.
+
+## Scan a carton
+Tap Scan in the menu and point the camera at the QR on the carton sticker. The carton card shows the picture, SKU, batch, carton n of N, best-before, days left and any orange sticker to put on. If the camera doesn't read it, type the carton number (for example PG101-261113-A-07). The scan page keeps the last 5 cartons, newest on top.
+
+## Scan many cartons
+On the transfer, delivery and stock check scan pages the camera keeps scanning, and several cartons in view are each read. Every code shows in the Scan list as saving, then OK or a problem. Saving happens in the background, so keep scanning.
+
+## Pack a batch
+Make the batch on New batch and print the stickers. Stick one on each carton, scan the carton, and take photo 1 and photo 2. A tick then shows on the batch grid. When all cartons are done, a manager taps Done packing.
+
+## Carton packed but no tick
+A carton already loaded into a transfer still counts as packed. If a carton shows no tick, open it and check both photos are uploaded. "N photos waiting to upload" means the phone will send them when it's online.
+
+## Move stock (transfer HQ to PowerPro)
+Go to Move > new transfer and choose from and to. Scan every carton to load it (only packed cartons at the From place can be loaded). Tap Loaded, then send. At the other end, scan every carton in (Receive). The number received must equal the number loaded. Only then tap Finish receiving.
+
+## Finish receiving with missing cartons
+If some cartons aren't scanned in, Finish receiving asks you to type MISSING. Only do this if they really are missing. A closed transfer lists the missing cartons and has "Scan a missing carton in" for one found later.
+
+## Wrong carton loaded in a transfer
+While the transfer is still Loading, open Loaded cartons and tap the minus next to the carton. After Send it can't be removed, so tell a manager.
+
+## Cancel a transfer
+Only while it is still Loading: tap Cancel this transfer. The cartons go back on the shelf.
+
+## Orange stickers (PowerPro)
+At PowerPro, when the same product and carton type has cartons from more than one made date, the OLDEST date gets 1 orange sticker. Cartons 30 or more days since made get 2 orange stickers. The scan card and the stock check card say how many to put on. Tick it and save during an open PowerPro check.
+
+## Stock page
+There is one line per item and packing spec (Carton of 12, Carton of 6 individual, ...). In stock = cartons on the shelf. For orders = kept for confirmed orders. Left free = in stock minus for orders. Keep (par) = the weekly minimum. Bukku drafts are not kept, because only confirmed orders keep stock.
+
+## To make (par and runs)
+Par is the weekly minimum: carton of 6 = 2 weeks of sales (at least 2), carton of 12 = 2. Below par, the kitchen makes one run of about 10 cartons of that cake: carton of 12 up to 2, the rest in carton of 6, never more than 3 months of sales. URGENT means it sells and won't last the week, so it is always made this week. Other runs are max 3 cakes a week, lowest stock first. Orders short of stock also add to To make.
+
+## Stock check
+On the 15th of each month HQ Freezer is counted. Open the check and scan every carton once. The card on top lists each expected carton, counted or not, with best-before and days left. At the end you see the result and any difference.
+
+## Best-before
+Every carton has a best-before on its batch. A carton past its best-before can't be loaded into a transfer, so take it out. Customers must get at least 6 months of shelf life.
+
+## Void a sticker
+Open the carton before the batch is closed and tap Void this sticker, then throw the sticker away. A mistaken void can be undone before the batch is closed.
+
+## Wrongly packed carton (wrong spec) [manager]
+Open a carton of the batch and use Repack into another spec, or Repack the whole batch. The old cartons are voided and a new batch is made with the same made date and best-before. Print the new stickers and throw the old ones away. Bukku stock is not changed, so adjust it by hand.
+
+## Unpack a carton (sold loose, replacement, damaged) [manager]
+Scan the carton, open "Unpack this carton", pick the reason (sold loose, replacement, damaged, sample, other), add an invoice or DO no. if there is one, and tap Unpack. The carton leaves stock at once. If you open cartons while receiving a transfer, use "Opened a carton instead of shelving it? Mark it unpacked" on the transfer page.
+
+## Error: is not at HQ / is at
+A carton can only be loaded from the place it is at. Check the From place of the transfer.
+
+## Error: Only packed cartons can move
+The carton isn't packed yet, or it is already in a transfer, an order or void. Open the carton page to see its status.
+
+## Error: This transfer is received
+The transfer is closed. Use Scan a missing carton in only for cartons listed as missing. Tell a manager if the carton isn't listed.
+
+## Camera not working
+Allow the camera for this site in the phone settings, then refresh the page. The page has its own backup reader for phones such as OPPO and Samsung. If it still fails, type the carton number.
+
+## Sounds
+High beep = QR read. Two rising notes = saved. Low buzz = error. The phone must not be on silent, and the page must have been tapped once.
+
+## Data looks old
+Tap the refresh button (round arrow) on the page. It loads fresh data and shows "Up to date". Orders from the bot reach the app within about a minute.
+
+## Settings and keys [manager]
+Settings (managers) on Home is where a manager pastes service keys (Supabase, OpenAI). Only the owner pastes keys, never staff.
+
+## Report a problem
+In this help chat, tap "Report a problem". A manager sees your question and the page you were on.
+
+# FAQ
+The help chat shows these as tappable questions, by category. Lines: "### Category" then "- question". Everything below this heading is for the chat buttons only.
+
+### Orders & invoices
+- How do I confirm an order now?
+- Where do I check the bot's draft invoices?
+- How do I change an item or quantity on a draft invoice?
+- Why is my order "Waiting for the invoice check"?
+- An invoice was made by hand in Bukku. How do I send it?
+
+### Payments
+- How do I mark an invoice paid?
+- Which reference number do I type?
+- What does "Waiting for the money to reach the bank" mean?
+- Why did the bot refuse a payment?
+- Which invoices are delivered but not paid?
+
+### Delivery & PowerPro
+- When does an order go to PowerPro?
+- How do I send an order from HQ?
+- The order was delivered but nobody scanned it. What do I do?
+- How do I take back a PowerPro release?
+- How do I open the customer's WhatsApp group?
+
+### Packing & scanning
+- How do I pack a batch?
+- The camera won't read the QR. What can I do?
+- A carton was packed in the wrong spec. How do I fix it?
+- How do I void a sticker?
+- How many orange stickers does a carton need?
+
+### Stock & To make
+- What do the numbers on the Stock page mean?
+- What is par and how much should the kitchen make?
+- How do I unpack a carton (sold loose or damaged)?
+- How do I do the monthly stock check?
+
+### Moving stock
+- How do I move stock from HQ to PowerPro?
+- I loaded the wrong carton. How do I remove it?
+- Some cartons are missing when receiving. What do I do?
+
+### Account & app
+- Who can do what in the app?
+- The data looks old. How do I refresh?
+- How do I report a problem?
