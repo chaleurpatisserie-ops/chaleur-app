@@ -63,7 +63,9 @@ const isMgr = (u: { role?: string }) => /owner|manager|office|admin|director/.te
 /* 11 Dec (Alfred): a 'checker' sign-in only sees the bot's draft invoices (no prices) and can mark them Ready. Every other call is refused. */
 const isChecker = (u: { role?: string }) => /checker/.test(String(u.role || ""));
 /* Alfred 11 Dec: bot drafts & payments page = manager roles or a customer-facing role (Team role with sales / customer / front / foh in it) */
-const canInv = (u: { role?: string }) => isMgr(u) || /sales|customer|front|foh/.test(String(u.role || ""));
+/* Invoices & payments: managers, customer-facing roles, and people Alfred names (11 Dec 8:01 PM: Tong, Team role supervisor) */
+const INV_PEOPLE = ["CHONG ZHENG TONG"];
+const canInv = (u: { role?: string; name?: string }) => isMgr(u) || /sales|customer|front|foh/.test(String(u.role || "")) || INV_PEOPLE.includes(String(u.name || "").trim().toUpperCase());
 const CHECKER_FNS: Record<string, 1> = { draftsToCheck: 1, orderReady: 1, me: 1, catalog: 1, draftEdit: 1, invoicePaid: 1, paidRetry: 1 };
 const ROLE_C = new Map<string, { r: string; t: number }>();
 async function checkerGate(fn: string, tok: unknown) {
