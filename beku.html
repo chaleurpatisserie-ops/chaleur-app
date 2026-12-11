@@ -2460,7 +2460,7 @@ fetch('https://wjmxczrwkmgvyjapwkqc.supabase.co/functions/v1/beku', { method: 'P
   .then(r => r.json()).then(j => { if (!j.ok) return; const m = {}; (j.result || []).forEach(f => { if (SB_SHADOW[f] || SB_W[f]) m[f] = 1; }); SB_LIVE = m; try { localStorage.setItem('beku_sblive', JSON.stringify(m)); } catch (e) {} }).catch(() => {});
 /* step 3 (8 Dec): saves made in Supabase first (Apps Script copies them into the sheet within seconds). On when listed in config 'live';
    localStorage beku_sbw = '1' turns it on for one phone only, for testing. Any error: the save goes to Apps Script as before. */
-const SB_W = { scanSave: 1, checkResolve: 1, voidCartons: 1, cancelBatch: 1, pick: 1, unpick: 1 };
+const SB_W = { scanSave: 1, checkResolve: 1, voidCartons: 1, cancelBatch: 1, pick: 1, unpick: 1, receiveSave: 1, checkSave: 1 };   // 11 Dec: receiveSave / checkSave are switches only (receiving and stock check scans through scanSave)
 let SB_DIRTY = false;
 /* 9 Dec: a save that runs on Supabase when switched on (config 'live'), else on Apps Script. Same arguments, same answer. */
 function save(fn, ...args) { if (!sbW(fn)) return api(fn, ...args); for (const k in RC) delete RC[k]; rcSave(); return sbSave(fn, args, fn, args); }
@@ -2634,7 +2634,7 @@ async function home() {
     '<a class="tile" href="#scan" style="background:var(--baby-l);color:var(--baby-d)">' + ic('scan', null, 28) + '<div><div class="st">PACK · 2</div><div class="n">Scan carton</div><small>Photo while packing</small></div></a>' +
     '<a class="tile" id="tstock" href="#stock" style="background:var(--cocoa-l);color:var(--cocoa-d)">' + ic('stack', null, 28) + '<div><div class="st">FREEZER</div><div class="n">Stock</div><small>HQ + PowerPro</small></div></a>' +
     '<a class="tile" href="#move" style="background:var(--lilac-l);color:var(--lilac-d)">' + ic('swap', null, 28) + '<div><div class="st">TRANSFER</div><div class="n">Move stock</div><small>HQ ⇄ PowerPro</small></div></a></div>' +
-    '<div class="more"><a href="#prints">Print history</a><a href="#history">Sent history</a><a href="#report">Monthly report</a><a href="#wh">PowerPro</a></div>' +
+    '<div class="more"><a href="#prints">Print history</a><a href="#history">Sent history</a><a href="#report">Monthly report</a><a href="#wh">PowerPro</a><a href="#keys">Settings (managers)</a></div>' +
     '<div class="eb">Open batches</div><div id="bl"><div class="card" style="color:var(--muted)">Loading…</div></div></div>';
   cat().catch(() => {});
   api('ordersNew', S.tok).then(os => { const t = $('#tords'), n = os.filter(o => o.draft).length; if (t && n) t.textContent = 'Pick & send · ' + n + ' draft' + (n > 1 ? 's' : ''); }).catch(() => {});
@@ -3127,7 +3127,7 @@ async function scanView(target) {
     const pre = id => sbWait().then(() => sbRead('scanCheck', [S.tok, 'transfer', trf, id])).then(x => { if (!x.j.ok || /not found\.$/i.test(x.j.result.msg) && /^Transfer/.test(x.j.result.msg)) return null; const p = x.j.result; if (p.ok && okSet.has(id)) p.msg = /receiv/i.test(p.msg) ? 'Already received' : 'Already loaded'; if (p.ok) okSet.add(id);
       const sl = $('#sl'); if (sl) sl.innerHTML = p.ok ? '<b style="color:var(--pistachio-d);font-size:16px">✓ ' + esc(p.msg) + '</b><br>' + esc(id) + (p.name ? ' · ' + esc(p.name) : '') : '<span style="color:var(--bubblegum-d)"><b>Not scanned:</b> ' + esc(p.msg) + '</span>';
       snd(p.ok ? 'ok' : 'bad'); if (!p.ok) { toast(p.msg, 4000); if (navigator.vibrate) navigator.vibrate([60, 60, 60]); } return p; });
-    const many = ids => (sbW('scanSave') ? sbSave('scanSave', [S.tok, 'transfer', trf, ids], 'scanMany', [S.tok, 'transfer', trf, ids]) : api('scanMany', S.tok, 'transfer', trf, ids)).then(r => { cnt(r.info); renderXl(r.info); return r.results.map(x => (!x.ok && /not in this transfer/i.test(x.err || '') && r.info.status !== 'loading' && okSet.has(x.id)) ? { id: x.id, ok: true, msg: 'Already received' } : { id: x.id, ok: x.ok, msg: x.msg, err: x.err }); });
+    const many = ids => (sbW('scanSave') ? sbSave('scanSave', [S.tok, sbW('receiveSave') ? 'receive' : 'transfer', trf, ids], 'scanMany', [S.tok, 'transfer', trf, ids]) : api('scanMany', S.tok, 'transfer', trf, ids)).then(r => { cnt(r.info); renderXl(r.info); return r.results.map(x => (!x.ok && /not in this transfer/i.test(x.err || '') && r.info.status !== 'loading' && okSet.has(x.id)) ? { id: x.id, ok: true, msg: 'Already received' } : { id: x.id, ok: x.ok, msg: x.msg, err: x.err }); });
     startScanner($('#cam'), hit, { pre: pre, many: many }); return;
   }
   if (chk) {
@@ -3143,7 +3143,7 @@ async function scanView(target) {
       const col = p.verdict === 'found' ? 'var(--pistachio-d)' : p.verdict === 'dup' ? 'var(--muted)' : '#E5484D', sl = $('#sl');
       if (sl) sl.innerHTML = '<b style="color:' + col + ';font-size:16px">' + (p.verdict === 'found' ? '✓ ' : p.verdict === 'dup' ? '' : '⚠️ ') + esc(p.msg) + '</b><br>' + esc(id) + (p.name ? ' · ' + esc(p.name) : '') + (p.expired ? '<br><b style="color:#E5484D">EXPIRED (' + esc(p.bb) + ') – take it out</b>' : '');
       snd(p.verdict === 'found' ? 'ok' : p.verdict === 'dup' ? 'scan' : 'bad'); if (!p.ok) { toast(p.msg, 4000); if (navigator.vibrate) navigator.vibrate([60, 60, 60]); } return p; });
-    const many = ids => api('scanMany', S.tok, 'check', chk, ids).then(r => { cnt(r.info); return r.results.map(x => ({ id: x.id, ok: x.ok && (x.verdict === 'found' || x.verdict === 'dup'), msg: x.msg, err: x.ok ? x.msg : x.err })); });
+    const many = ids => (sbW('checkSave') ? sbSave('scanSave', [S.tok, 'check', chk, ids], 'scanMany', [S.tok, 'check', chk, ids]) : api('scanMany', S.tok, 'check', chk, ids)).then(r => { cnt(r.info); return r.results.map(x => ({ id: x.id, ok: x.ok && (x.verdict === 'found' || x.verdict === 'dup'), msg: x.msg, err: x.ok ? x.msg : x.err })); });
     startScanner($('#cam'), hit, { pre: pre, many: many }); return;
   }
   app.innerHTML = hdr(del ? 'scan to send' : 'scan carton', del ? '#send/' + encodeURIComponent(del) : '#') + '<div class="wrap"><div id="cam"><div class="card" style="color:var(--muted)">Starting camera…</div></div>' +
