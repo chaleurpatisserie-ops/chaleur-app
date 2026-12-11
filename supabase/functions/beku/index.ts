@@ -150,7 +150,7 @@ const specName = (t: Row) => { const k = String(t.t || "").toUpperCase(); return
    of about 10 cartons, enough for months. Only what won't last this week goes on this week's list; the rest of the low ones wait for next week.
    Par: carton of 6 = 2 weeks of sales, at least 2; carton of 12 = 2 (customers are moving to carton of 6); not sold yet = 1.
    Run: 10 cartons, but never more than 3 months of sales in stock (customers get 6 months of shelf life), and always enough to get back to par. */
-const PAR_RUN = 10, PAR_RULE: Record<string, { weeks: number; min: number; max?: number }> = { "6": { weeks: 2, min: 2 }, "12": { weeks: 2, min: 2, max: 2 } };
+const PAR_RUN = 10, PAR_WEEK_RUNS = 3, PAR_RULE: Record<string, { weeks: number; min: number; max?: number }> = { "6": { weeks: 2, min: 2 }, "12": { weeks: 2, min: 2, max: 2 } };
 function mondayOf(iso: string) { const d = new Date(iso + "T00:00:00Z"), w = (d.getUTCDay() + 6) % 7; d.setUTCDate(d.getUTCDate() - w); return d.toISOString().slice(0, 10); }
 function parStock(B: Row[], C: Row[]) {
   const bs = bmapOf(B), today = todayIso(), transit: Record<string, number> = {};
@@ -288,9 +288,16 @@ async function toMake(tok: unknown) {
   const parRows = PAR.rows.map((r: Row) => { const have = Math.max(0, (p.free[r.sku] || 0)) + (st.transit[r.sku] || 0);   // free = good stock left after every confirmed order
     if (!r.par || have >= r.par) return Object.assign({}, r, { have: have, forOrders: byMake[r.sku] || 0, make: 0, run: 0, when: "" });
     const run = Math.max(r.par - have, Math.min(PAR_RUN, (r.top || r.par) - have));   // one run of ~10, kept under 3 months of sales
-    const now = r.sent > 0 && (have <= 0 || have < r.weekly);   // sells and won't last this week -> this week; else next week (also products with no sales yet)
-    return Object.assign({}, r, { have: have, forOrders: byMake[r.sku] || 0, run: run, when: now ? "now" : "next", make: now ? run : 0 }); });
-  return { par: { week: PAR.week, at: PAR.at, days: PAR.days, hist: PAR.hist || null, rows: parRows, run: PAR_RUN, cartons: parRows.reduce((a: number, r: Row) => a + r.make, 0), nextCartons: parRows.reduce((a: number, r: Row) => a + (r.when === "next" ? r.run : 0), 0) }, make: p.make.map((m) => ({ sku: m.sku, name: m.name, n: m.n, first: m.orders[0].date || "", orders: m.orders.map((o: Row) => ({ customer: o.customer, key: o.key, id: o.id, date: o.date, dmy: o.date ? dmy(o.date) : "", n: o.n })) })),
+    const urgent = r.sent > 0 && (have <= 0 || have < r.weekly);   // sells and won't last this week
+    return Object.assign({}, r, { have: have, forOrders: byMake[r.sku] || 0, run: run, urgent: urgent, cover: r.weekly > 0 ? have / r.weekly : 999, when: "", make: 0 }); });
+  /* 11 Dec 4:38 PM (Alfred): don't pile it all into one week. Urgent runs all go this week (3 or more if needed); other runs fill up to 3 a week,
+     lowest weeks-of-stock first, the rest in the weeks after. A week with nothing low: suggest the lowest-stock cake, only if needed. */
+  const low = parRows.filter((r: Row) => r.run > 0).sort((a: Row, b: Row) => (b.urgent ? 1 : 0) - (a.urgent ? 1 : 0) || (b.sent > 0 ? 1 : 0) - (a.sent > 0 ? 1 : 0) || a.cover - b.cover || b.monthly - a.monthly);
+  let wk = 0, used = 0;
+  low.forEach((r: Row) => { if (r.urgent) { r.wk = 0; used++; return; } while (used >= PAR_WEEK_RUNS) { wk++; used = 0; } r.wk = wk; used++; });
+  low.forEach((r: Row) => { r.when = r.wk === 0 ? "now" : r.wk === 1 ? "next" : "later"; r.weekOf = addDays(PAR.week, 7 * r.wk); if (r.wk === 0) r.make = r.run; });
+  if (!low.length) { const s = parRows.filter((r: Row) => r.par && r.sent > 0).sort((a: Row, b: Row) => a.cover - b.cover)[0]; if (s) { s.when = "optional"; s.run = Math.min(PAR_RUN, Math.max(1, (s.top || s.par) - s.have)); } }
+  return { par: { week: PAR.week, at: PAR.at, days: PAR.days, hist: PAR.hist || null, rows: parRows, run: PAR_RUN, cartons: parRows.reduce((a: number, r: Row) => a + r.make, 0), nextCartons: parRows.reduce((a: number, r: Row) => a + (r.when === "next" ? r.run : 0), 0), weekRuns: PAR_WEEK_RUNS }, make: p.make.map((m) => ({ sku: m.sku, name: m.name, n: m.n, first: m.orders[0].date || "", orders: m.orders.map((o: Row) => ({ customer: o.customer, key: o.key, id: o.id, date: o.date, dmy: o.date ? dmy(o.date) : "", n: o.n })) })),
     samples: p.samples.map((s) => ({ customer: s.customer, key: s.key, id: s.id, dmy: s.date ? dmy(s.date) : "", detail: s.detail })), cartons: p.make.reduce((a, m) => a + m.n, 0) };
 }
 /* ---------- 11 Dec 2026: Orders, order page and PowerPro page reads (same answers as Apps Script ordersToPack / ordersNew / deliveryGet / whOverview).
