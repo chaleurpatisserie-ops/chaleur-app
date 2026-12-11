@@ -788,7 +788,7 @@ async function newBatch(tok: unknown, skuIn: unknown, ctypeIn: unknown, countIn:
     return id;
   });
   pullSoon();
-  return await batchGet(tok, batch);
+  try { return await batchGet(tok, batch); } catch { return { batch }; }   // saved already: never let the page retry on Apps Script
 }
 async function cartonUnpack(tok: unknown, idIn: unknown, reasonIn: unknown, refIn: unknown) {
   const u = await user(tok); if (!isMgr(u)) throw new UserErr("Managers only.");
@@ -809,7 +809,8 @@ async function cartonUnpack(tok: unknown, idIn: unknown, reasonIn: unknown, refI
     return { transfer: "" };
   });
   pullSoon();
-  return r.transfer ? { ok: true, carton: id, transfer: r.transfer, info: await transferGet(tok, r.transfer) } : { ok: true, carton: id };
+  if (!r.transfer) return { ok: true, carton: id };
+  try { return { ok: true, carton: id, transfer: r.transfer, info: await transferGet(tok, r.transfer) }; } catch { return { ok: true, carton: id, transfer: r.transfer }; }
 }
 const READS: Record<string, (...a: any[]) => Promise<unknown>> = { stock, batches, batchGet, carton, deliveries, toMake, transfers, transferGet, checkStatus, checkGet, scanCheck, ordersToPack, ordersNew, deliveryGet, whOverview, monthReport };
 /* shadow mode: the page sends whether the Supabase answer matched the Apps Script one */
