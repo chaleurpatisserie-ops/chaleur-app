@@ -1,9 +1,27 @@
 # BEKU Packing app: help guide
 
-Last updated: 11 Dec 2026 (PR 64).
+Last updated: 11 Dec 2026 (PR 65).
 
 This file is the knowledge of the "?" help chat in the app. The helper reads it live (refreshed every 10 minutes), so editing this file updates the helper without any deploy.
 RULE: every change to the app updates this file in the same pull request. A topic marked [manager] is shown to managers only. Keep answers short and in plain words, and name buttons exactly as the app shows them.
+
+## How to answer: page links
+When the answer is done on a page of the app, end the answer with a link to that page, written exactly like [Open Orders](#orders). Use only the links in "App pages (links)" below, never make one up. The app turns the link into a button that opens the page. Give at most 2 links.
+
+## App pages (links)
+- [Open Home](#)
+- [Open Orders](#orders): open orders, Late / Today / Coming up / At PowerPro; the Invoices & payments card is on top
+- [Open Invoices & payments](#drafts): draft invoices to check, delivered not paid, not delivered not paid (managers, sales, Tong)
+- [Open To make](#make): what the kitchen should make
+- [Open New batch](#new): make a batch and print its stickers
+- [Open Scan](#scan): scan a carton QR
+- [Open Stock](#stock): stock per item and packing spec, stock check
+- [Open Move](#move): transfers between HQ and PowerPro (load, send, receive)
+- [Open PowerPro](#wh): PowerPro warehouse page (release messages, stock there)
+- [Open Sent history](#history): deliveries already sent
+- [Open Print history](#prints): stickers printed before, reprint
+- [Open Monthly report](#report): monthly report
+- [Open Settings](#keys): keys and settings (owner only)
 
 ## Pages and menu
 The menu at the bottom of every screen has Home, Orders, Scan, Stock and Move. Home has big tiles: Orders, To make, New batch (print stickers), Scan, Stock and Move. It also has small links for Print history, Sent history, Monthly report, PowerPro and Settings (managers). The refresh button (round arrow, top right) loads fresh data from the server and shows "Up to date".
