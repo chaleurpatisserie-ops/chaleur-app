@@ -135,7 +135,7 @@ async function stock(tok: unknown) {
    Carton of 6 keeps more (2.5 months, at least 2 cartons), carton of 12 less (2 months, at least 1). Never more than 3 months of sales.
    Sales = cartons sent over the last 90 days (shorter while history is short, at least 28 days), scaled to 30 days. config 'parhist'
    ({from, to, cartons: {sku: n}}, e.g. from Bukku invoices before the app) adds older sales so the history covers 2+ months. */
-const PAR_MAX_MONTHS = 3, PAR_V = 6;   // PAR_V: a rule change makes the levels again at once
+const PAR_MAX_MONTHS = 3, PAR_V = 7;   // PAR_V: a rule change makes the levels again at once
 const isRetail = (p: Row | undefined) => !!p && (/RETAIL/i.test(String(p.name || "")) || /\dR$/i.test(String(p.code || "")));
 function parKind(p: Row) {
   if (!p || p.private || isRetail(p) || /KIRIN/i.test(String(p.name || "")) || /^CZ/i.test(String(p.code || ""))) return "";   // Kirin cakes: one customer, not expected to reorder (Alfred 11 Dec)
@@ -146,7 +146,11 @@ function parKind(p: Row) {
 }
 /* 11 Dec (Alfred): Stock page shows one item with a line per packing spec */
 const specName = (t: Row) => { const k = String(t.t || "").toUpperCase(); return k === "CTN" ? "Carton of " + t.pcs : k === "B CTN" ? "Big carton of " + t.pcs : /6\s*INDIV/.test(k) ? "Carton of 6 (individual)" : /RETAIL/.test(k) ? "Carton of 6 (retail)" : String(t.t) + (t.pcs ? " · " + t.pcs : ""); };
-const PAR_RULE: Record<string, { months: number; min: number; max?: number }> = { "6": { months: 2.5, min: 2 }, "12": { months: 2, min: 1, max: 2 } };   // 11 Dec 4:34 PM (Alfred): carton of 12 at most 2, customers are switching to carton of 6
+/* 11 Dec 4:36 PM (Alfred): par is the MINIMUM to keep each week (a reorder point). When free stock drops below it, the kitchen makes one run
+   of about 10 cartons, enough for months. Only what won't last this week goes on this week's list; the rest of the low ones wait for next week.
+   Par: carton of 6 = 2 weeks of sales, at least 2; carton of 12 = 2 (customers are moving to carton of 6); not sold yet = 1.
+   Run: 10 cartons, but never more than 3 months of sales in stock (customers get 6 months of shelf life), and always enough to get back to par. */
+const PAR_RUN = 10, PAR_WEEK_RUNS = 3, PAR_RULE: Record<string, { weeks: number; min: number; max?: number }> = { "6": { weeks: 2, min: 2 }, "12": { weeks: 2, min: 2, max: 2 } };
 function mondayOf(iso: string) { const d = new Date(iso + "T00:00:00Z"), w = (d.getUTCDay() + 6) % 7; d.setUTCDate(d.getUTCDate() - w); return d.toISOString().slice(0, 10); }
 function parStock(B: Row[], C: Row[]) {
   const bs = bmapOf(B), today = todayIso(), transit: Record<string, number> = {};
@@ -169,9 +173,8 @@ function parCalc(B: Row[], C: Row[], D: Row[], CAT: Row[], H: Row | null) {
     const n = Math.round((use[p.sku] || 0) * 10) / 10, dd = H && H.cartons && H.cartons[p.sku] ? days : appDays, monthly = Math.round(n * 30 / dd * 10) / 10, kind = parKind(p);
     let par = 0;
     if (kind) { const R = PAR_RULE[kind], floor = n ? R.min : 1;
-      par = Math.max(floor, Math.ceil(monthly * R.months - 1e-9));
-      par = Math.min(par, Math.max(floor, Math.ceil(monthly * PAR_MAX_MONTHS - 1e-9))); if (R.max) par = Math.min(par, R.max); }
-    return { sku: p.sku, code: p.code, name: p.name, fam: p.fam, sent: n, monthly: monthly, par: par, kind: kind, months: kind ? PAR_RULE[kind].months : 0, private: !!p.private, hold: !kind };
+      par = Math.max(floor, Math.ceil(monthly * 12 / 52 * R.weeks - 1e-9)); if (R.max) par = Math.min(par, R.max); }
+    return { sku: p.sku, code: p.code, name: p.name, fam: p.fam, sent: n, monthly: monthly, par: par, kind: kind, weekly: Math.round(monthly * 12 / 52 * 10) / 10, top: kind ? Math.max(par, Math.ceil(monthly * PAR_MAX_MONTHS - 1e-9)) : 0, private: !!p.private, hold: !kind };
   });
   return { v: PAR_V, week: mondayOf(today), at: stamp(), days: days, hist: hFrom ? { from: hFrom, to: hTo } : null, rows: rows };
 }
@@ -283,8 +286,18 @@ async function toMake(tok: unknown) {
   const p = planAll(ds, cs, bmapOf(B)), PAR = await parGet(B, cs, ds, CAT || []);
   const st = parStock(B, cs), byMake: Record<string, number> = {}; p.make.forEach((m) => { if (m.sku) byMake[m.sku] = m.n; });
   const parRows = PAR.rows.map((r: Row) => { const have = Math.max(0, (p.free[r.sku] || 0)) + (st.transit[r.sku] || 0);   // free = good stock left after every confirmed order
-    return Object.assign({}, r, { have: have, forOrders: byMake[r.sku] || 0, make: Math.max(0, r.par - have) }); });
-  return { par: { week: PAR.week, at: PAR.at, days: PAR.days, hist: PAR.hist || null, rows: parRows, cartons: parRows.reduce((a: number, r: Row) => a + r.make, 0) }, make: p.make.map((m) => ({ sku: m.sku, name: m.name, n: m.n, first: m.orders[0].date || "", orders: m.orders.map((o: Row) => ({ customer: o.customer, key: o.key, id: o.id, date: o.date, dmy: o.date ? dmy(o.date) : "", n: o.n })) })),
+    if (!r.par || have >= r.par) return Object.assign({}, r, { have: have, forOrders: byMake[r.sku] || 0, make: 0, run: 0, when: "" });
+    const run = Math.max(r.par - have, Math.min(PAR_RUN, (r.top || r.par) - have));   // one run of ~10, kept under 3 months of sales
+    const urgent = r.sent > 0 && (have <= 0 || have < r.weekly);   // sells and won't last this week
+    return Object.assign({}, r, { have: have, forOrders: byMake[r.sku] || 0, run: run, urgent: urgent, cover: r.weekly > 0 ? have / r.weekly : 999, when: "", make: 0 }); });
+  /* 11 Dec 4:38 PM (Alfred): don't pile it all into one week. Urgent runs all go this week (3 or more if needed); other runs fill up to 3 a week,
+     lowest weeks-of-stock first, the rest in the weeks after. A week with nothing low: suggest the lowest-stock cake, only if needed. */
+  const low = parRows.filter((r: Row) => r.run > 0).sort((a: Row, b: Row) => (b.urgent ? 1 : 0) - (a.urgent ? 1 : 0) || (b.sent > 0 ? 1 : 0) - (a.sent > 0 ? 1 : 0) || a.cover - b.cover || b.monthly - a.monthly);
+  let wk = 0, used = 0;
+  low.forEach((r: Row) => { if (r.urgent) { r.wk = 0; used++; return; } while (used >= PAR_WEEK_RUNS) { wk++; used = 0; } r.wk = wk; used++; });
+  low.forEach((r: Row) => { r.when = r.wk === 0 ? "now" : r.wk === 1 ? "next" : "later"; r.weekOf = addDays(PAR.week, 7 * r.wk); if (r.wk === 0) r.make = r.run; });
+  if (!low.length) { const s = parRows.filter((r: Row) => r.par && r.sent > 0).sort((a: Row, b: Row) => a.cover - b.cover)[0]; if (s) { s.when = "optional"; s.run = Math.min(PAR_RUN, Math.max(1, (s.top || s.par) - s.have)); } }
+  return { par: { week: PAR.week, at: PAR.at, days: PAR.days, hist: PAR.hist || null, rows: parRows, run: PAR_RUN, cartons: parRows.reduce((a: number, r: Row) => a + r.make, 0), nextCartons: parRows.reduce((a: number, r: Row) => a + (r.when === "next" ? r.run : 0), 0), weekRuns: PAR_WEEK_RUNS }, make: p.make.map((m) => ({ sku: m.sku, name: m.name, n: m.n, first: m.orders[0].date || "", orders: m.orders.map((o: Row) => ({ customer: o.customer, key: o.key, id: o.id, date: o.date, dmy: o.date ? dmy(o.date) : "", n: o.n })) })),
     samples: p.samples.map((s) => ({ customer: s.customer, key: s.key, id: s.id, dmy: s.date ? dmy(s.date) : "", detail: s.detail })), cartons: p.make.reduce((a, m) => a + m.n, 0) };
 }
 /* ---------- 11 Dec 2026: Orders, order page and PowerPro page reads (same answers as Apps Script ordersToPack / ordersNew / deliveryGet / whOverview).
