@@ -295,9 +295,12 @@ async function toMake(tok: unknown) {
   const groups: Record<string, Row> = {};
   parRows.filter((r: Row) => r.kind).forEach((r: Row) => { const k = baseName(r.name); const g = groups[k] = groups[k] || { base: tc(String(r.name).replace(/\s*\((INDIVIDUAL|RETAIL)\)\s*/gi, " ").trim()), fam: r.fam, parts: [] }; g.parts.push(r); });
   const plan = (g: Row, force: boolean) => {
+    // 3-month cap on the whole cake (in pieces): demand is moving from carton of 12 to carton of 6, so the cake's total sales count
+    const per = (r: Row) => r.kind === "12" ? 12 : 6, r12 = g.parts.find((r: Row) => r.kind === "12"), n12 = r12 ? Math.max(0, Math.min(2, r12.par - r12.have)) : 0;
+    const capPcs = PAR_MAX_MONTHS * g.parts.reduce((a: number, r: Row) => a + r.monthly * per(r), 0), stockPcs = g.parts.reduce((a: number, r: Row) => a + r.have * per(r), 0) + n12 * 12;
     const parts = g.parts.map((r: Row) => { let n = 0;
-      if (r.kind === "12") n = Math.max(0, Math.min(2, r.par - r.have));
-      else n = Math.max(0, r.par - r.have, Math.min(PAR_RUN, (r.top || r.par) - r.have));
+      if (r.kind === "12") n = n12;
+      else n = Math.max(0, r.par - r.have, Math.min(PAR_RUN, Math.floor((capPcs - stockPcs) / 6 + 1e-9)));
       return { sku: r.sku, code: r.code, kind: r.kind, n: n, have: r.have, par: r.par, monthly: r.monthly, urgent: r.urgent }; }).filter((x: Row) => x.n > 0 || force);
     return parts.filter((x: Row) => x.n > 0);
   };
