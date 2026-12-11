@@ -2460,7 +2460,7 @@ fetch('https://wjmxczrwkmgvyjapwkqc.supabase.co/functions/v1/beku', { method: 'P
   .then(r => r.json()).then(j => { if (!j.ok) return; const m = {}; (j.result || []).forEach(f => { if (SB_SHADOW[f] || SB_W[f]) m[f] = 1; }); SB_LIVE = m; try { localStorage.setItem('beku_sblive', JSON.stringify(m)); } catch (e) {} }).catch(() => {});
 /* step 3 (8 Dec): saves made in Supabase first (Apps Script copies them into the sheet within seconds). On when listed in config 'live';
    localStorage beku_sbw = '1' turns it on for one phone only, for testing. Any error: the save goes to Apps Script as before. */
-const SB_W = { scanSave: 1, checkResolve: 1, voidCartons: 1, cancelBatch: 1, pick: 1, unpick: 1, receiveSave: 1, checkSave: 1, newBatch: 1, cartonUnpack: 1, closeBatch: 1, transferNew: 1, transferCancel: 1, transferUnscan: 1, transferSend: 1, transferClose: 1, deliverySend: 1, deliveryConfirm: 1, orderConfirm: 1, dateSet: 1, dateConfirm: 1, readyQueue: 1, orderReady: 1, deliveryDelivered: 1, releaseUndo: 1, orderSource: 1 };   // 11 Dec: receiveSave / checkSave are switches only (receiving and stock check scans through scanSave)
+const SB_W = { scanSave: 1, checkResolve: 1, voidCartons: 1, cancelBatch: 1, pick: 1, unpick: 1, receiveSave: 1, checkSave: 1, newBatch: 1, cartonUnpack: 1, closeBatch: 1, transferNew: 1, transferCancel: 1, transferUnscan: 1, transferSend: 1, transferClose: 1, deliverySend: 1, deliveryConfirm: 1, orderConfirm: 1, dateSet: 1, dateConfirm: 1, readyQueue: 1, orderReady: 1, deliveryDelivered: 1, releaseUndo: 1, orderSource: 1, checkStart: 1, checkMove: 1, checkFinish: 1, checkCancel: 1 };   // 11 Dec: receiveSave / checkSave are switches only (receiving and stock check scans through scanSave)
 let SB_DIRTY = false;
 /* 9 Dec: a save that runs on Supabase when switched on (config 'live'), else on Apps Script. Same arguments, same answer. */
 function save(fn, ...args) { if (!sbW(fn)) return api(fn, ...args); for (const k in RC) delete RC[k]; rcSave(); return sbSave(fn, args, fn, args); }
@@ -3314,7 +3314,7 @@ function bindCheckCard() {
       const loc = x.dataset.cl;
       if (!confirm('Start a stock check at ' + pp(loc) + '?\n\nScan EVERY carton at ' + pp(loc) + '. Do not pick, send or move cartons until you finish.')) return;
       box.querySelectorAll('button').forEach(y => y.disabled = true);
-      try { const k = await api('checkStart', S.tok, loc); location.hash = '#check/' + encodeURIComponent(k.id); } catch (e) { fail(e); box.querySelectorAll('button').forEach(y => y.disabled = false); }
+      try { const k = await save('checkStart', S.tok, loc); location.hash = '#check/' + encodeURIComponent(k.id); } catch (e) { fail(e); box.querySelectorAll('button').forEach(y => y.disabled = false); }
     });
   };
 }
@@ -3345,15 +3345,15 @@ async function checkView(id) {
   const f = $('#cfin'); if (f) f.onclick = async () => {
     if (k.missing.length && !confirm(k.missing.length + ' carton(s) not found yet.\n\nOK = finish anyway (they are reported as missing). Cancel = keep scanning.')) return;
     f.disabled = true;
-    try { const r = await api('checkFinish', S.tok, id, $('#cnote').value); await checkView(id); $('#crep').innerHTML = '<div class="alert g"><b>Stock check finished.</b> ' + (r.queued ? 'Report posted to the BEKU ORDER group.' : 'Could not post to the group: send it below.') + '</div><div class="card txt" style="white-space:pre-line">' + esc(r.report) + '</div>' + (r.queued ? '' : '<a class="btn w" href="https://wa.me/?text=' + encodeURIComponent(r.report) + '" target="_blank" rel="noopener">' + ic('share', '#fff') + 'Send report on WhatsApp</a>'); $('#crep').style.cssText = 'display:flex;flex-direction:column;gap:10px'; }
+    try { const r = await save('checkFinish', S.tok, id, $('#cnote').value); await checkView(id); $('#crep').innerHTML = '<div class="alert g"><b>Stock check finished.</b> ' + (r.queued ? 'Report posted to the BEKU ORDER group.' : 'Could not post to the group: send it below.') + '</div><div class="card txt" style="white-space:pre-line">' + esc(r.report) + '</div>' + (r.queued ? '' : '<a class="btn w" href="https://wa.me/?text=' + encodeURIComponent(r.report) + '" target="_blank" rel="noopener">' + ic('share', '#fff') + 'Send report on WhatsApp</a>'); $('#crep').style.cssText = 'display:flex;flex-direction:column;gap:10px'; }
     catch (e) { fail(e); f.disabled = false; }
   };
   const mv = $('#cmv'); if (mv) mv.onclick = async () => {
     const to = CHECK_LOCS.find(l => l !== (k.loc || 'HQ Freezer')) || 'HQ Freezer';
     if (!confirm('Change this stock check to ' + pp(to) + '?\n\nThe cartons you already scanned are kept and checked against ' + pp(to) + ' instead.')) return;
-    mv.disabled = true; try { await api('checkMove', S.tok, id, to); toast('Now counting at ' + pp(to)); checkView(id); } catch (e) { fail(e); mv.disabled = false; }
+    mv.disabled = true; try { await save('checkMove', S.tok, id, to); toast('Now counting at ' + pp(to)); checkView(id); } catch (e) { fail(e); mv.disabled = false; }
   };
-  const cx = $('#ccx'); if (cx) cx.onclick = async () => { if (!confirm('Cancel this stock check? Nothing is changed in stock.')) return; try { await api('checkCancel', S.tok, id); location.hash = '#stock'; } catch (e) { fail(e); } };
+  const cx = $('#ccx'); if (cx) cx.onclick = async () => { if (!confirm('Cancel this stock check? Nothing is changed in stock.')) return; try { await save('checkCancel', S.tok, id); location.hash = '#stock'; } catch (e) { fail(e); } };
   app.querySelectorAll('[data-rs]').forEach(b => b.onclick = async () => {
     const kind = b.dataset.rs, c = b.dataset.c;
     if (kind !== 'found' && !confirm('Mark ' + c + ' as ' + kind.toUpperCase() + '?\n\nIt leaves the stock for good.')) return;
