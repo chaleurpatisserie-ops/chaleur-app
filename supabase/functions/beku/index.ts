@@ -612,7 +612,70 @@ async function cancelBatch(tok: unknown, idIn: unknown, reason: unknown) {
   pullSoon();
   return { cancelled: true };
 }
-const WRITES: Record<string, (...a: any[]) => Promise<unknown>> = { scanSave, checkResolve, voidCartons, cancelBatch };
+/* 11 Dec (Alfred: "move and on"): pick / unpick saved here first, same rules and messages as Apps Script pick / unpick.
+   A pick that completes an order throws GASPULL: the page copies the outbox into the sheet and lets Apps Script save that last carton,
+   because Apps Script sends the ORDER PACKED message to the WhatsApp group. Rule errors come back with user: true (no fallback). */
+class UserErr extends Error {}
+async function pick(tok: unknown, idIn: unknown, cidIn: unknown, force: unknown) {
+  const u = await user(tok), id = String(idIn), cid = clean(cidIn, 40).toUpperCase(), today = todayIso();
+  const r = await sql.begin(async (tx) => {
+    const v = Date.now();
+    const d = ((await tx`select * from deliveries where id = ${id} for update`) as unknown as Row[])[0]; if (!d) throw new UserErr("Delivery not found.");
+    if (d.status !== "open") throw new UserErr("This delivery is already " + d.status + ".");
+    if (d.need && !d.confirmedAt) throw new UserErr("Confirm the order first.");
+    const c = ((await tx`select * from cartons where carton = ${cid} for update`) as unknown as Row[])[0]; if (!c) throw new UserErr("Carton not found: " + cid);
+    const b = ((await tx`select * from batches where batch = ${c.batch}`) as unknown as Row[])[0] || {};
+    if (c.status === "void") throw new UserErr(cid + " is void. Do not send it.");
+    if (c.delivery === id && c.status === "picked") return { already: true } as Row;
+    if (c.status === "picked") throw new UserErr(cid + " is already in delivery " + c.delivery + ".");
+    if (c.status === "sent") throw new UserErr(cid + " was already sent (" + c.delivery + ").");
+    if (c.status !== "packed") throw new UserErr(cid + " has no packing photos yet. Finish packing first.");
+    if (String(b.bestBefore) < today) throw new UserErr(cid + " is past its best-before date (" + dmy(String(b.bestBefore)) + "). Do not send.");
+    const mine = (await tx`select c.carton, c.batch, c.status, c.delivery from cartons c where c.delivery = ${id} and c.status in ('picked', 'sent') order by c.sheet_row nulls last`) as unknown as Row[];
+    const bids = [...new Set(mine.map((x) => x.batch).concat([c.batch]))];
+    const bs = bmapOf((await tx`select * from batches where batch = any(${bids})`) as unknown as Row[]);
+    if (!force && d.need) {
+      let need: Row[] = []; try { need = JSON.parse(d.need); } catch { /* */ }
+      const it = need.find((i) => i.sku === b.sku);
+      if (need.length && !it) return { warn: tc(b.name) + " is NOT in order " + (d.invoice || d.ref) + ". Add it anyway?", carton: cid } as Row;
+      if (it) { const got = mine.filter((x) => x.status === "picked" && bs[x.batch] && bs[x.batch].sku === b.sku).length; if (got >= +it.n) return { warn: "Order " + (d.invoice || d.ref) + " needs only " + it.n + " carton(s) of " + tc(b.name) + " and you already have " + got + ". Add one more anyway?", carton: cid } as Row; }
+    }
+    if (!force) {
+      const older = (await tx`select x.carton, x.batch from cartons x join batches y on y.batch = x.batch where x.status = 'packed' and x.carton <> ${cid} and y.sku = ${b.sku} and y.ctype = ${b.ctype} and y."bestBefore" < ${String(b.bestBefore)} and y."bestBefore" >= ${today} order by x.sheet_row nulls last`) as unknown as Row[];
+      if (older.length) {
+        const ob = ((await tx`select batch, "bestBefore" from batches where batch = ${older[0].batch}`) as unknown as Row[])[0];
+        return { warn: "Older stock first: " + older.length + " carton(s) of " + tc(b.name) + " have an earlier best-before (" + dmy(String(ob.bestBefore)) + ", batch " + ob.batch + "). Send those first?", carton: cid } as Row;
+      }
+    }
+    if (d.need && !d.packedAt) {   // would this carton complete the order? Then Apps Script saves it (ORDER PACKED message)
+      const info = deliveryInfo(d, mine.concat([{ carton: cid, batch: c.batch, status: "picked", delivery: id }]), bs);
+      if (info.need.length && info.complete) throw new Error("GASPULL");
+    }
+    await setRow(tx, "cartons", cid, { status: "picked", delivery: id, updatedAt: stamp() }, v);
+    await logRow(tx, u.name, "pick", id, cid + (force ? " (newer first, confirmed)" : ""), v);
+    return { picked: cid, name: tc(b.name) } as Row;
+  });
+  if (r.warn) return r;
+  if (r.already) {
+    const [D, C, B] = await Promise.all([rows("Deliveries"), rows("Cartons"), rows("Batches")]);
+    return { already: true, info: deliveryInfo(D.find((x) => x.id === id)!, C, bmapOf(B)) };
+  }
+  pullSoon();
+  return { picked: r.picked, name: r.name, info: await deliveryGet(tok, id) };
+}
+async function unpick(tok: unknown, idIn: unknown, cidIn: unknown) {
+  const u = await user(tok), id = String(idIn), cid = clean(cidIn, 40).toUpperCase();
+  await sql.begin(async (tx) => {
+    const v = Date.now();
+    const d = ((await tx`select status from deliveries where id = ${id} for update`) as unknown as Row[])[0]; if (!d || d.status !== "open") throw new UserErr("This delivery cannot be changed.");
+    const c = ((await tx`select carton from cartons where carton = ${cid} and delivery = ${id} and status = 'picked' for update`) as unknown as Row[])[0]; if (!c) throw new UserErr("Carton not in this delivery.");
+    await setRow(tx, "cartons", cid, { status: "packed", delivery: "", updatedAt: stamp() }, v);
+    await logRow(tx, u.name, "unpick", id, cid, v);
+  });
+  pullSoon();
+  return await deliveryGet(tok, id);
+}
+const WRITES: Record<string, (...a: any[]) => Promise<unknown>> = { scanSave, checkResolve, voidCartons, cancelBatch, pick, unpick };
 const READS: Record<string, (...a: any[]) => Promise<unknown>> = { stock, batches, batchGet, carton, deliveries, toMake, transfers, transferGet, checkStatus, checkGet, scanCheck, ordersToPack, ordersNew, deliveryGet, whOverview };
 /* shadow mode: the page sends whether the Supabase answer matched the Apps Script one */
 async function shadow(b: Row) {
@@ -634,7 +697,7 @@ Deno.serve(async (req) => {
     else if (READS[b.fn]) res = { ok: true, result: await READS[b.fn](...(Array.isArray(b.args) ? b.args : [])) };
     else throw new Error("Unknown action.");
   } catch (e) {
-    res = { ok: false, error: String((e as Error)?.message || e) };
+    res = { ok: false, error: String((e as Error)?.message || e), user: e instanceof UserErr || undefined };   // user: a rule message to show as is (no Apps Script retry)
   }
   return new Response(JSON.stringify(res), { headers: { ...h, "Content-Type": "application/json" } });
 });
