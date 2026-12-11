@@ -135,7 +135,7 @@ async function stock(tok: unknown) {
    Carton of 6 keeps more (2.5 months, at least 2 cartons), carton of 12 less (2 months, at least 1). Never more than 3 months of sales.
    Sales = cartons sent over the last 90 days (shorter while history is short, at least 28 days), scaled to 30 days. config 'parhist'
    ({from, to, cartons: {sku: n}}, e.g. from Bukku invoices before the app) adds older sales so the history covers 2+ months. */
-const PAR_MAX_MONTHS = 3, PAR_V = 5;   // PAR_V: a rule change makes the levels again at once
+const PAR_MAX_MONTHS = 3, PAR_V = 6;   // PAR_V: a rule change makes the levels again at once
 const isRetail = (p: Row | undefined) => !!p && (/RETAIL/i.test(String(p.name || "")) || /\dR$/i.test(String(p.code || "")));
 function parKind(p: Row) {
   if (!p || p.private || isRetail(p) || /KIRIN/i.test(String(p.name || "")) || /^CZ/i.test(String(p.code || ""))) return "";   // Kirin cakes: one customer, not expected to reorder (Alfred 11 Dec)
@@ -146,7 +146,7 @@ function parKind(p: Row) {
 }
 /* 11 Dec (Alfred): Stock page shows one item with a line per packing spec */
 const specName = (t: Row) => { const k = String(t.t || "").toUpperCase(); return k === "CTN" ? "Carton of " + t.pcs : k === "B CTN" ? "Big carton of " + t.pcs : /6\s*INDIV/.test(k) ? "Carton of 6 (individual)" : /RETAIL/.test(k) ? "Carton of 6 (retail)" : String(t.t) + (t.pcs ? " · " + t.pcs : ""); };
-const PAR_RULE: Record<string, { months: number; min: number }> = { "6": { months: 2.5, min: 2 }, "12": { months: 2, min: 1 } };
+const PAR_RULE: Record<string, { months: number; min: number; max?: number }> = { "6": { months: 2.5, min: 2 }, "12": { months: 2, min: 1, max: 2 } };   // 11 Dec 4:34 PM (Alfred): carton of 12 at most 2, customers are switching to carton of 6
 function mondayOf(iso: string) { const d = new Date(iso + "T00:00:00Z"), w = (d.getUTCDay() + 6) % 7; d.setUTCDate(d.getUTCDate() - w); return d.toISOString().slice(0, 10); }
 function parStock(B: Row[], C: Row[]) {
   const bs = bmapOf(B), today = todayIso(), transit: Record<string, number> = {};
@@ -170,7 +170,7 @@ function parCalc(B: Row[], C: Row[], D: Row[], CAT: Row[], H: Row | null) {
     let par = 0;
     if (kind) { const R = PAR_RULE[kind], floor = n ? R.min : 1;
       par = Math.max(floor, Math.ceil(monthly * R.months - 1e-9));
-      par = Math.min(par, Math.max(floor, Math.ceil(monthly * PAR_MAX_MONTHS - 1e-9))); }
+      par = Math.min(par, Math.max(floor, Math.ceil(monthly * PAR_MAX_MONTHS - 1e-9))); if (R.max) par = Math.min(par, R.max); }
     return { sku: p.sku, code: p.code, name: p.name, fam: p.fam, sent: n, monthly: monthly, par: par, kind: kind, months: kind ? PAR_RULE[kind].months : 0, private: !!p.private, hold: !kind };
   });
   return { v: PAR_V, week: mondayOf(today), at: stamp(), days: days, hist: hFrom ? { from: hFrom, to: hTo } : null, rows: rows };
