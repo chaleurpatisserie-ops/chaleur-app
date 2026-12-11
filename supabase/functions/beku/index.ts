@@ -513,8 +513,11 @@ const stamp = () => new Date(Date.now() + 8 * 3600e3).toISOString().slice(0, 19)
 function plain(tab: string, r: Row) { const o: Row = {}, num = NUMS[tab] || []; COLS[tab].forEach((c) => { const v = r[c]; o[c] = v === null || v === undefined ? "" : num.includes(c) ? (v === "" ? "" : Number(v)) : String(v); }); return o; }
 // deno-lint-ignore no-explicit-any
 async function setRow(tx: any, tab: "cartons" | "transfers" | "batches" | "checks" | "deliveries", key: string, ch: Row, v: number) {
-  const r = (await tx`update ${tx(tab)} set ${tx(ch)}, src_v = ${v}, synced_at = now() where ${tx(tab === "cartons" ? "carton" : tab === "batches" ? "batch" : "id")} = ${key} returning *`)[0];
-  await tx`insert into outbox (tab, key, row) values (${tab}, ${key}, ${tx.json(plain(tab, r))})`;
+  const kc = tab === "cartons" ? "carton" : tab === "batches" ? "batch" : "id";
+  const r = (await tx`update ${tx(tab)} set ${tx(ch)}, src_v = ${v}, synced_at = now() where ${tx(kc)} = ${key} returning *`)[0];
+  if (!r) throw new Error("Row not found: " + key);
+  const p = plain(tab, r), o: Row = { [kc]: p[kc] }; Object.keys(ch).forEach((k) => { if (k in p) o[k] = p[k]; });   // 11 Dec: only the changed columns, so a later sheet change (e.g. a Drive photo link) is never overwritten
+  await tx`insert into outbox (tab, key, row) values (${tab}, ${key}, ${tx.json(o)})`;
 }
 // deno-lint-ignore no-explicit-any
 async function logRow(tx: any, who: string, action: string, ref: string, detail: string, v: number) {
@@ -762,7 +765,7 @@ async function monthReport(tok: unknown, ymIn: unknown) {
 }
 const WRITES: Record<string, (...a: any[]) => Promise<unknown>> = { scanSave, checkResolve, voidCartons, cancelBatch, pick, unpick, newBatch, cartonUnpack, closeBatch, transferNew, transferCancel, transferUnscan, transferSend, transferClose,
   deliverySend, deliveryConfirm, orderConfirm, dateSet, dateConfirm, readyQueue, orderReady, deliveryDelivered, releaseUndo, orderSource,
-  checkStart, checkMove, checkFinish, checkCancel, deliveryEdit, deliveryCancel, stickerDone };
+  checkStart, checkMove, checkFinish, checkCancel, deliveryEdit, deliveryCancel, stickerDone, photo, deliveryPhoto, transferPhoto };
 /* 11 Dec (Alfred: "move all to supabase ... everything within 0.2 s"): new batch and unpack saved here first, same rules and messages as Apps Script. */
 // deno-lint-ignore no-explicit-any
 async function insRows(tx: any, tab: "cartons" | "batches" | "transfers" | "checks", list: Row[], v: number) {
@@ -948,7 +951,7 @@ async function stickerList(tok: unknown) {
     .sort((a, b) => a.name.localeCompare(b.name) || a.carton.localeCompare(b.carton));
   return { list };
 }
-const READS: Record<string, (...a: any[]) => Promise<unknown>> = { stock, batches, batchGet, carton, deliveries, toMake, transfers, transferGet, checkStatus, checkGet, scanCheck, ordersToPack, ordersNew, deliveryGet, whOverview, monthReport, catalog, prints, deliveryHistory, stickerList };
+const READS: Record<string, (...a: any[]) => Promise<unknown>> = { stock, batches, batchGet, carton, deliveries, toMake, transfers, transferGet, checkStatus, checkGet, scanCheck, ordersToPack, ordersNew, deliveryGet, whOverview, monthReport, catalog, prints, deliveryHistory, stickerList, photoData, deliveryPhotoData, transferPhotoData };
 /* shadow mode: the page sends whether the Supabase answer matched the Apps Script one */
 /* 11 Dec (Alfred: "move all to supabase ... everything within 0.2 s"): order / delivery buttons saved here first, same rules and messages as Apps Script.
    WhatsApp messages and the PowerPro release go to the outbox as jobs ('notify' = Apps Script notify_ with these arguments, 'release' = release_),
@@ -1258,6 +1261,117 @@ async function stickerDone(tok: unknown, ids: unknown) {
   });
   pullSoon();
   return { marked: n };
+}
+/* 11 Dec (Alfred: "everything within 0.2 s"): photos go to Supabase Storage (bucket 'photos') first. The row keeps 'sb:<path>' until
+   Apps Script copies the file into the same Drive folder as before (outbox job photoCopy) and writes the Drive link back.
+   photo_store remembers the Supabase copy, so the app shows the photo from here (about 0.2 s instead of 1-1.5 s from Drive). */
+const SB_URL = Deno.env.get("SUPABASE_URL") || "", SB_SVC = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "";
+function photoIn(data: unknown) {
+  const m = /^data:image\/(jpeg|png|webp);base64,(.+)$/.exec(String(data || "")); if (!m) throw new UserErr("Photo missing.");
+  if (m[2].length > 2.5e6) throw new UserErr("Photo too big.");
+  return { type: "image/" + m[1], bytes: Uint8Array.from(atob(m[2]), (c) => c.charCodeAt(0)) };
+}
+async function stPut(path: string, p: { type: string; bytes: Uint8Array }) {
+  if (!SB_URL || !SB_SVC) throw new Error("no storage key");
+  const r = await fetch(SB_URL + "/storage/v1/object/photos/" + path, { method: "POST", headers: { Authorization: "Bearer " + SB_SVC, apikey: SB_SVC, "Content-Type": p.type, "x-upsert": "true" }, body: p.bytes });
+  if (!r.ok) throw new Error("storage " + r.status + " " + (await r.text()).slice(0, 120));
+  const s = await fetch(SB_URL + "/storage/v1/object/sign/photos/" + path, { method: "POST", headers: { Authorization: "Bearer " + SB_SVC, apikey: SB_SVC, "Content-Type": "application/json" }, body: JSON.stringify({ expiresIn: 7 * 86400 }) });
+  if (!s.ok) throw new Error("storage sign " + s.status);
+  const j = await s.json(); return SB_URL + "/storage/v1" + String(j.signedURL || j.signedUrl);
+}
+async function stGet(path: string) {
+  const r = await fetch(SB_URL + "/storage/v1/object/photos/" + path, { headers: { Authorization: "Bearer " + SB_SVC, apikey: SB_SVC } });
+  if (!r.ok) throw new Error("storage " + r.status);
+  const b = new Uint8Array(await r.arrayBuffer()); let bin = ""; for (let i = 0; i < b.length; i += 0x8000) bin += String.fromCharCode(...b.subarray(i, i + 0x8000));
+  return "data:" + (r.headers.get("content-type") || "image/jpeg") + ";base64," + btoa(bin);
+}
+const safe = (s: string) => s.replace(/[^\w.-]+/g, "_");
+// deno-lint-ignore no-explicit-any
+async function photoJob(tx: any, tab: string, key: string, col: string, path: string, url: string, folder: string, name: string, share: boolean) {
+  await tx`insert into photo_store (tab, key, col, path) values (${tab}, ${key}, ${col}, ${path}) on conflict (tab, key, col) do update set path = excluded.path, at = now()`;
+  await jobRow(tx, { job: "photoCopy", tab, key, col, path, url, folder, name, share });
+}
+async function photo(tok: unknown, idIn: unknown, slotIn: unknown, data: unknown, nonce: unknown, takenAt: unknown) {
+  const u = await user(tok), id = clean(idIn, 40).toUpperCase(), slot = +(slotIn as number) === 2 ? 2 : 1, p = photoIn(data), nk = nonce ? "n_" + clean(nonce, 60) : "";
+  const chk = async (q: typeof sql) => {
+    const c = ((await q`select * from cartons where carton = ${id}`) as unknown as Row[])[0]; if (!c) throw new UserErr("Carton not found.");
+    if (c.status === "void") throw new UserErr("This carton number was voided. Do not use this sticker.");
+    const b = ((await q`select status from batches where batch = ${c.batch}`) as unknown as Row[])[0]; if (!b) throw new UserErr("Batch not found.");
+    if (b.status !== "open") throw new UserErr("Packing for this batch is already done.");
+    return c;
+  };
+  const c0 = await chk(sql);
+  if (nk && ((await sql`select 1 from photo_nonce where k = ${nk}`) as unknown as Row[]).length) return { carton: id, dup: true };
+  const path = "cartons/" + safe(c0.batch) + "/" + safe(id) + "_" + slot + "_" + Date.now() + ".jpg", url = await stPut(path, p);
+  const r = await sql.begin(async (tx) => {
+    const v = Date.now();
+    await tx`select carton from cartons where carton = ${id} for update`;
+    const c = await chk(tx as unknown as typeof sql);
+    if (nk && ((await tx`insert into photo_nonce (k) values (${nk}) on conflict do nothing returning k`) as unknown as Row[]).length === 0) return { carton: id, dup: true } as Row;
+    const col = "photo" + slot, at = stamp(), ch: Row = { [col]: "sb:" + path, photoBy: u.name, photoAt: clean(takenAt, 30) || at, updatedAt: at };
+    const p1 = slot === 1 || !!c.photo1;
+    if (p1) ch.status = "packed"; else if (c.status === "printed") ch.status = "photo";
+    await setRow(tx, "cartons", id, ch, v);
+    await photoJob(tx, "Cartons", id, col, path, url, c.batch, id + "_" + slot + ".jpg", false);
+    await logRow(tx, u.name, "photo " + slot, id, "", v);
+    return { carton: id, status: ch.status || c.status, p1: p1, p2: slot === 2 || !!c.photo2 } as Row;
+  });
+  pullSoon();
+  return r;
+}
+async function deliveryPhoto(tok: unknown, idIn: unknown, data: unknown) {
+  const u = await user(tok), id = String(idIn), p = photoIn(data);
+  const d0 = ((await sql`select status, invoice, ref from deliveries where id = ${id}`) as unknown as Row[])[0]; if (!d0) throw new UserErr("Delivery not found.");
+  if (d0.status !== "open") throw new UserErr("This delivery is already " + d0.status + ".");
+  const path = "deliveries/" + safe(id) + "_" + Date.now() + ".jpg", url = await stPut(path, p);
+  await sql.begin(async (tx) => {
+    const v = Date.now(), d = await delLock(tx, id);
+    if (d.status !== "open") throw new UserErr("This delivery is already " + d.status + ".");
+    await setRow(tx, "deliveries", id, { photo: "sb:" + path, photoBy: u.name, photoAt: stamp() }, v);
+    await photoJob(tx, "Deliveries", id, "photo", path, url, "Deliveries", id + "_" + clean(refOf(d), 30) + "_dispatch.jpg", true);
+    await logRow(tx, u.name, "dispatch photo", id, "", v);
+  });
+  pullSoon();
+  return await deliveryGet(tok, id);
+}
+async function transferPhoto(tok: unknown, idIn: unknown, data: unknown, kind: unknown) {
+  const u = await user(tok), id = String(idIn), stock = kind === "stock", p = photoIn(data);
+  const t0 = ((await sql`select status from transfers where id = ${id}`) as unknown as Row[])[0]; if (!t0) throw new UserErr("Transfer not found.");
+  if (!stock && t0.status !== "sent" && t0.status !== "received") throw new UserErr("Send the transfer first, then upload the signed list.");
+  const path = "transfers/" + safe(id) + (stock ? "_stock_" : "_signed_") + Date.now() + ".jpg", url = await stPut(path, p);
+  const st = await sql.begin(async (tx) => {
+    const v = Date.now(), t = ((await tx`select * from transfers where id = ${id} for update`) as unknown as Row[])[0]; if (!t) throw new UserErr("Transfer not found.");
+    if (!stock && t.status !== "sent" && t.status !== "received") throw new UserErr("Send the transfer first, then upload the signed list.");
+    const at = stamp(), col = stock ? "stockPhoto" : "photo";
+    await setRow(tx, "transfers", id, stock ? { stockPhoto: "sb:" + path, stockPhotoBy: u.name, stockPhotoAt: at } : { photo: "sb:" + path, photoBy: u.name, photoAt: at }, v);
+    await photoJob(tx, "Transfers", id, col, path, url, "BEKU Transfers", "BEKU transfer " + id + (stock ? " stock loaded.jpg" : " signed list.jpg"), true);
+    await logRow(tx, u.name, stock ? "transfer stock photo" : "transfer photo", id, t.status, v);
+    if (t.status === "received") await jobRow(tx, { job: "transferPhotoPdf", id, stock });   // the PDF is made again (and the signed list posted) in the background
+    return t.status;
+  });
+  pullSoon();
+  return { id: id, photo: true, pdf: "", rebuilding: st === "received" };
+}
+async function stRead(tab: string, key: string, col: string, val: unknown) {
+  const v = String(val || ""); if (!v) throw new UserErr("No photo yet.");
+  let path = v.indexOf("sb:") === 0 ? v.slice(3) : "";
+  if (!path) { const r = ((await sql`select path from photo_store where tab = ${tab} and key = ${key} and col = ${col}`) as unknown as Row[])[0]; if (r) path = String(r.path); }
+  if (!path) throw new Error("GAS");   // an older photo: Apps Script reads it from Drive
+  return await stGet(path);
+}
+async function photoData(tok: unknown, idIn: unknown, slotIn: unknown) {
+  await user(tok); const id = clean(idIn, 40).toUpperCase(), slot = +(slotIn as number) === 2 ? 2 : 1;
+  const c = ((await sql`select * from cartons where carton = ${id}`) as unknown as Row[])[0]; if (!c) throw new UserErr("Carton not found.");
+  return { slot: slot, data: await stRead("Cartons", id, "photo" + slot, c["photo" + slot]) };
+}
+async function deliveryPhotoData(tok: unknown, idIn: unknown) {
+  await user(tok); const id = String(idIn), d = ((await sql`select photo from deliveries where id = ${id}`) as unknown as Row[])[0]; if (!d || !d.photo) throw new UserErr("No photo yet.");
+  return { data: await stRead("Deliveries", id, "photo", d.photo) };
+}
+async function transferPhotoData(tok: unknown, idIn: unknown, kind: unknown) {
+  await user(tok); const id = String(idIn), col = kind === "stock" ? "stockPhoto" : "photo", t = ((await sql`select * from transfers where id = ${id}`) as unknown as Row[])[0];
+  if (!t || !t[col]) throw new UserErr("No photo yet.");
+  return { data: await stRead("Transfers", id, col, t[col]) };
 }
 async function shadow(b: Row) {
   const u = await user(b.tok);

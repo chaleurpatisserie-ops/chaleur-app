@@ -2460,7 +2460,7 @@ fetch('https://wjmxczrwkmgvyjapwkqc.supabase.co/functions/v1/beku', { method: 'P
   .then(r => r.json()).then(j => { if (!j.ok) return; const m = {}; (j.result || []).forEach(f => { if (SB_SHADOW[f] || SB_W[f]) m[f] = 1; }); SB_LIVE = m; try { localStorage.setItem('beku_sblive', JSON.stringify(m)); } catch (e) {} }).catch(() => {});
 /* step 3 (8 Dec): saves made in Supabase first (Apps Script copies them into the sheet within seconds). On when listed in config 'live';
    localStorage beku_sbw = '1' turns it on for one phone only, for testing. Any error: the save goes to Apps Script as before. */
-const SB_W = { scanSave: 1, checkResolve: 1, voidCartons: 1, cancelBatch: 1, pick: 1, unpick: 1, receiveSave: 1, checkSave: 1, newBatch: 1, cartonUnpack: 1, closeBatch: 1, transferNew: 1, transferCancel: 1, transferUnscan: 1, transferSend: 1, transferClose: 1, deliverySend: 1, deliveryConfirm: 1, orderConfirm: 1, dateSet: 1, dateConfirm: 1, readyQueue: 1, orderReady: 1, deliveryDelivered: 1, releaseUndo: 1, orderSource: 1, checkStart: 1, checkMove: 1, checkFinish: 1, checkCancel: 1, deliveryEdit: 1, deliveryCancel: 1, stickerDone: 1 };   // 11 Dec: receiveSave / checkSave are switches only (receiving and stock check scans through scanSave)
+const SB_W = { scanSave: 1, checkResolve: 1, voidCartons: 1, cancelBatch: 1, pick: 1, unpick: 1, receiveSave: 1, checkSave: 1, newBatch: 1, cartonUnpack: 1, closeBatch: 1, transferNew: 1, transferCancel: 1, transferUnscan: 1, transferSend: 1, transferClose: 1, deliverySend: 1, deliveryConfirm: 1, orderConfirm: 1, dateSet: 1, dateConfirm: 1, readyQueue: 1, orderReady: 1, deliveryDelivered: 1, releaseUndo: 1, orderSource: 1, checkStart: 1, checkMove: 1, checkFinish: 1, checkCancel: 1, deliveryEdit: 1, deliveryCancel: 1, stickerDone: 1, photo: 1, deliveryPhoto: 1, transferPhoto: 1 };   // 11 Dec: receiveSave / checkSave are switches only (receiving and stock check scans through scanSave)
 let SB_DIRTY = false;
 /* 9 Dec: a save that runs on Supabase when switched on (config 'live'), else on Apps Script. Same arguments, same answer. */
 function save(fn, ...args) { if (!sbW(fn)) return api(fn, ...args); for (const k in RC) delete RC[k]; rcSave(); return sbSave(fn, args, fn, args); }
@@ -2476,7 +2476,7 @@ function sbLive(fn, args) {
   const gasCall = () => { const t0 = Date.now(); return fetch(API, { method: 'POST', credentials: 'omit', redirect: 'follow', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ fn: fn, args: args }) }).then(r => r.json()).then(j => { if (j.sb) sbFwd(j.sb); return { j: j, ms: Date.now() - t0 }; }); };
   return wait.then(() => sbRead(fn, args)).then(x => {
     if (!x.j.ok) throw 0;   // any Supabase error: ask Apps Script instead
-    gasCall().then(g => { if (g.j.ok) sbCompare(fn, args, g.j.result, g.ms, Promise.resolve(x)); }).catch(() => {});
+    if (!/^(photoData|deliveryPhotoData|transferPhotoData)$/.test(fn)) gasCall().then(g => { if (g.j.ok) sbCompare(fn, args, g.j.result, g.ms, Promise.resolve(x)); }).catch(() => {});   // 11 Dec: photos are not compared
     return x.j.result;
   }).catch(e => {
     if (e && e.server) throw e;
@@ -2530,7 +2530,7 @@ async function flush() {
   try {
     const all = await qAll(); showPend(all.length);
     for (const x of all) {
-      try { await api('photo', S.tok, x.cid, x.slot, x.data, x.nonce, x.at); await qDel(x.nonce);
+      try { await save('photo', S.tok, x.cid, x.slot, x.data, x.nonce, x.at); await qDel(x.nonce);
         const cc = CC[x.cid]; if (cc && cc.staff) { cc.staff['p' + x.slot] = true; if (cc.staff.p1) cc.staff.status = 'packed'; if (location.hash === '#carton/' + encodeURIComponent(x.cid)) cartonView(x.cid, true); } }
       catch (e) { if (e.server) { await qDel(x.nonce); toast(x.cid + ': ' + e.message, 5000); } else break; }
       showPend((await qAll()).length);
@@ -3431,12 +3431,12 @@ function bindXfer(t, id) {
     if (PV[k]) show(PV[k]); else api('transferPhotoData', S.tok, id, 'stock').then(r => { PV[k] = r.data; show(r.data); }).catch(() => {}); }
   ['#xsk', '#xsg'].forEach(sel => { const inp = $(sel); if (inp) inp.onchange = async () => {
     const f = inp.files[0]; if (!f) return; toast('Uploading photo…', 8000);
-    try { const data = await compress(f); await api('transferPhoto', S.tok, id, data, 'stock'); toast('Stock photo saved. It goes in the transfer PDF.', 4000); moveView(id); } catch (e) { fail(e); }
+    try { const data = await compress(f); await save('transferPhoto', S.tok, id, data, 'stock'); toast('Stock photo saved. It goes in the transfer PDF.', 4000); moveView(id); } catch (e) { fail(e); }
   }; });
   const cx = $('#tcx'); if (cx) cx.onclick = async () => { if (!confirm('Cancel transfer ' + id + '?\n\nAny cartons loaded go back on the shelf. This cannot be undone.')) return; cx.disabled = true; try { const r = await save('transferCancel', S.tok, id); toast('Transfer cancelled' + (r.back ? ' · ' + r.back + ' carton(s) back on the shelf' : ''), 4000); location.hash = '#move'; } catch (e) { cx.disabled = false; fail(e); } };
   ['#xph', '#xpg2'].forEach(sel => { const inp = $(sel); if (inp) inp.onchange = async () => {
     const f = inp.files[0]; if (!f) return; toast('Uploading photo…', 8000);
-    try { const data = await compress(f); const r = await api('transferPhoto', S.tok, id, data); toast(r.pdf ? 'Saved. PDF rebuilt and queued for the PowerPro group.' : 'Signed list saved. It goes in the PDF when you finish receiving.', 5000); moveView(id); } catch (e) { fail(e); }
+    try { const data = await compress(f); const r = await save('transferPhoto', S.tok, id, data); toast(r.pdf || r.rebuilding ? 'Saved. PDF rebuilt and queued for the PowerPro group.' : 'Signed list saved. It goes in the PDF when you finish receiving.', 5000); moveView(id); } catch (e) { fail(e); }
   }; });
 }
 function printXfer(t, w, ids) {
@@ -3770,7 +3770,7 @@ async function deliveryView(id) {
   ['#dpi', '#dpg'].forEach(sel => { const inp = $(sel); if (inp) inp.onchange = async () => {
     const f = inp.files[0]; if (!f) return; if (!d.count && !(d.samples && d.samples.length)) { toast('Scan the cartons first.'); return; }
     toast('Uploading photo…', 8000);
-    try { const data = await compress(f); await api('deliveryPhoto', S.tok, id, data); PV['D_' + id + '_up'] = data; toast('Dispatch photo saved'); deliveryView(id); } catch (e) { fail(e); }
+    try { const data = await compress(f); await save('deliveryPhoto', S.tok, id, data); PV['D_' + id + '_up'] = data; toast('Dispatch photo saved'); deliveryView(id); } catch (e) { fail(e); }
   }; });
   const ddp = $('#ddp'); if (ddp) ddp.onchange = async () => { if (!ddp.value) return; try { await save('dateSet', S.tok, id, ddp.value); toast('Date saved · confirmed'); deliveryView(id); } catch (e) { fail(e); } };
   /* 10 Dec (Alfred: all the pictures): one box per photo, each loaded on its own so the first shows quickly */
