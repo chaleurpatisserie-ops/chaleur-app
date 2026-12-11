@@ -3671,6 +3671,11 @@ function drParty(o) {
   return '<div style="margin-top:4px">' + row('Company', '<b>' + esc(o.customer || '—') + '</b>') + row('Shop', shop ? '<b>' + esc(shop) + '</b>' : '') + row('WhatsApp group', o.gname && o.gname.toLowerCase() !== shop.toLowerCase() ? esc(o.gname) : '') +
     row('Deliver to', rest.length ? rest.map(esc).join('<br>') : '<span class="sub">no address on the order (Bukku default shipping)</span>') + row('Delivery date', '<b>' + esc(o.ddDmy || 'not set') + '</b>') + '</div>';
 }
+/* Alfred 11 Dec: "show too delivered . not paid, so we know what to do for each": delivery state (packing deliveries) + payment state, side by side */
+const DL_DONE = ['delivered', 'part', 'sent'];
+function drDlTxt(o) { const d = o.dl || { k: 'none', t: '' }; return d.k === 'delivered' ? '🚚 Delivered' + (d.at ? ' ' + d.at : '') : d.k === 'sent' ? '🚚 Sent' + (d.at ? ' ' + d.at : '') + ', on the way' : d.k === 'part' ? '🚚 ' + d.t : d.k === 'released' ? '📦 At PowerPro, going out' : '📦 ' + (d.t || 'Not delivered yet'); }
+function drPill(t, c) { return '<span style="display:inline-block;padding:3px 9px;border-radius:99px;font-size:12px;font-weight:600;background:' + c + ';color:var(--ink);margin:2px 4px 0 0">' + t + '</span>'; }
+function drStat(o, payTxt) { const d = (o.dl || {}).k; return '<div style="margin-top:6px">' + drPill(esc(drDlTxt(o)), DL_DONE.includes(d) ? 'var(--pistachio-l)' : 'var(--sugar)') + drPill(payTxt, 'var(--bubblegum-l)') + '</div>'; }
 function drGrp(o) { return o.link ? '<a class="btn w" href="' + esc(o.link) + '" target="_blank" rel="noopener" style="' + drGhost + ';text-decoration:none">💬 Open the customer\'s WhatsApp group</a>' : ''; }
 async function draftsView() {
   app.innerHTML = drTop('Bot drafts &amp; payments') + '<div class="wrap" id="dlist"><div class="card" style="color:var(--muted)">Loading…</div></div>';
@@ -3679,12 +3684,15 @@ async function draftsView() {
   const L = r.list || [], P = r.pay || [];
   const ccard = o => '<a class="card" href="#drafts/' + encodeURIComponent(o.invoice) + '" style="display:flex;gap:12px;align-items:center;text-decoration:none;color:var(--ink);box-shadow:inset 4px 0 0 ' + (o.readyAt ? 'var(--pistachio-d)' : o.warn.length || drFail(o.bot) ? 'var(--bubblegum-d)' : 'var(--lemon-d)') + '"><div style="flex:1;min-width:0"><b style="font-size:16px">' + esc(o.customer || '—') + '</b>' + drShop(o) + '<div class="sub" style="font-size:13px">' + esc(o.invoice) + ' · ' + o.items.filter(i => !i.sample).reduce((a, i) => a + i.n, 0) + ' ctn · delivery ' + esc(o.ddDmy || 'not set') + '</div>' +
     '<div style="font-size:12.5px;font-weight:600;margin-top:3px;color:' + (o.readyAt ? 'var(--pistachio-d)' : drFail(o.bot) || o.warn.length ? 'var(--bubblegum-d)' : 'var(--lemon-d)') + '">' + (o.readyAt ? '✓ Sent to the customer ' + drWhen(o.readyAt) : drFail(o.bot) ? '⚠ The bot could not apply the change' : o.editAt ? '⏳ Change sent to the bot ' + drWhen(o.editAt) : o.warn.length ? '⚠ ' + o.warn.length + ' thing' + (o.warn.length > 1 ? 's' : '') + ' to check' : 'Ready to check') + '</div></div><span style="color:var(--muted);font-size:22px">›</span></a>';
-  const pcard = o => '<a class="card" href="#pay/' + encodeURIComponent(o.invoice) + '" style="display:flex;gap:12px;align-items:center;text-decoration:none;color:var(--ink);box-shadow:inset 4px 0 0 ' + (o.paidAt && !drFail(o.bot) ? 'var(--pistachio-d)' : drFail(o.bot) ? 'var(--bubblegum-d)' : 'var(--baby-d)') + '"><div style="flex:1;min-width:0"><b style="font-size:16px">' + esc(o.customer || '—') + '</b>' + drShop(o) + '<div class="sub" style="font-size:13px">' + esc(o.invoice) + (o.ddDmy ? ' · delivery ' + esc(o.ddDmy) : '') + '</div>' +
+  const pcard = o => '<a class="card" href="#pay/' + encodeURIComponent(o.invoice) + '" style="display:flex;gap:12px;align-items:center;text-decoration:none;color:var(--ink);box-shadow:inset 4px 0 0 ' + (o.paidAt && !drFail(o.bot) ? 'var(--pistachio-d)' : drFail(o.bot) ? 'var(--bubblegum-d)' : 'var(--baby-d)') + '"><div style="flex:1;min-width:0"><b style="font-size:16px">' + esc(o.customer || '—') + '</b>' + drShop(o) + '<div class="sub" style="font-size:13px">' + esc(o.invoice) + (o.ddDmy ? ' · delivery ' + esc(o.ddDmy) : '') + '</div>' + '<div style="font-size:12.5px;font-weight:600;margin-top:3px;color:' + (DL_DONE.includes((o.dl || {}).k) ? 'var(--ink)' : 'var(--muted)') + '">' + esc(drDlTxt(o)) + ' · not paid</div>' +
     '<div style="font-size:12.5px;font-weight:600;margin-top:3px;color:' + (drFail(o.bot) ? 'var(--bubblegum-d)' : o.paidAt ? 'var(--pistachio-d)' : 'var(--muted)') + '">' + (drWait(o.bot) ? '⏳ Waiting for the money in the bank' : drFail(o.bot) ? '⚠ Payment refused by the bot' : o.paidAt ? '⏳ Payment sent ' + drWhen(o.paidAt) : o.hold ? 'Pay before production' : esc(o.status || 'Not paid yet')) + '</div></div><div style="text-align:right"><span class="sub" style="font-size:11px">Amount due</span><br><b class="disp" style="font-size:18px">' + drAmt(o.amt) + '</b></div><span style="color:var(--muted);font-size:22px">›</span></a>';
   el.innerHTML = '<div class="eb">To check (' + L.length + ')</div><div class="sub" style="font-size:13px;margin-top:-6px">Invoices the bot drafted from the customer\'s chat. Tap one to check it.</div>' +
     (L.length ? L.map(ccard).join('') : '<div class="card" style="color:var(--muted)">Nothing to check right now. ✓</div>') +
-    '<div class="eb">Waiting for payment (' + P.length + ')</div>' +
-    (P.length ? P.map(pcard).join('') : '<div class="card" style="color:var(--muted)">No unpaid invoices. ✓</div>') +
+    (() => { const P1 = P.filter(o => DL_DONE.includes((o.dl || {}).k)), P2 = P.filter(o => !DL_DONE.includes((o.dl || {}).k));
+      return '<div class="eb">Delivered, not paid (' + P1.length + ')</div><div class="sub" style="font-size:13px;margin-top:-6px">The goods are with the customer. Chase the payment.</div>' +
+        (P1.length ? P1.map(pcard).join('') : '<div class="card" style="color:var(--muted)">None. ✓</div>') +
+        '<div class="eb">Not delivered yet, not paid (' + P2.length + ')</div><div class="sub" style="font-size:13px;margin-top:-6px">Pay-before-delivery customers go out once paid.</div>' +
+        (P2.length ? P2.map(pcard).join('') : '<div class="card" style="color:var(--muted)">None. ✓</div>'); })() +
     '<button class="btn w" id="drf" style="' + drGhost + '">Refresh</button>';
   $('#drf').onclick = () => draftsView();
 }
@@ -3706,7 +3714,7 @@ async function draftPage(inv) {
       '<div class="card" style="display:flex;flex-direction:column;gap:4px;padding:16px">' +
         '<div class="row" style="align-items:flex-start"><div>' + LOGO + '</div><div style="text-align:right"><div class="sub" style="font-size:11px;letter-spacing:.08em">DRAFT INVOICE</div><b style="font-size:17px">' + esc(o.invoice) + '</b></div></div>' +
         '<div style="height:1px;background:var(--hair);margin:8px 0"></div>' +
-        '<div class="sub" style="font-size:12px">' + (o.src === 'web' ? 'Website order' : 'Customer group order') + ' · ordered ' + esc(o.date ? o.date.slice(8, 10) + '/' + o.date.slice(5, 7) + '/' + o.date.slice(0, 4) : '—') + (o.held ? ' · <b style="color:var(--bubblegum-d)">HELD</b>' : '') + '</div>' + drParty(o) + '</div>' +
+        '<div class="sub" style="font-size:12px">' + (o.src === 'web' ? 'Website order' : 'Customer group order') + ' · ordered ' + esc(o.date ? o.date.slice(8, 10) + '/' + o.date.slice(5, 7) + '/' + o.date.slice(0, 4) : '—') + (o.held ? ' · <b style="color:var(--bubblegum-d)">HELD</b>' : '') + '</div>' + drParty(o) + drStat(o, 'Not sent to the customer yet') + '</div>' +
       (drFail(o.bot) ? '<div class="alert r" style="font-size:13px"><b>The bot could not apply the last change:</b> ' + esc(String(o.bot.res).replace(/^FAILED:?\s*/i, '')) + '</div>' : '') +
       (o.warn.length ? '<div class="alert y" style="font-size:13px;display:flex;flex-direction:column;gap:6px"><b>Please check</b>' + o.warn.map(w => '<div>⚠ ' + esc(w) + '</div>').join('') + '</div>' : '') +
       (o.editAt && !drFail(o.bot) ? '<div class="alert y" style="font-size:13px">⏳ Change sent to the bot ' + drWhen(o.editAt) + '. It rebuilds the draft in Bukku in a few minutes with a new INV number; the list then shows the new one.</div>' : '') +
@@ -3759,7 +3767,8 @@ async function payPage(inv) {
       drParty(o) +
       (o.items.length ? '<div style="margin-top:8px;font-size:13.5px">' + o.items.map(i => '<div class="row" style="padding:3px 0;border-bottom:1px dashed var(--hair)"><span>' + esc(i.name) + '</span><b>' + i.n + ' ctn</b></div>').join('') + '</div>' : '') +
       '<div class="row" style="margin-top:10px;padding:10px 12px;background:var(--milk);border-radius:12px"><b>Amount due</b><b class="disp" style="font-size:24px">' + drAmt(o.amt) + '</b></div>' +
-      '<div class="sub" style="font-size:12.5px">Payment: ' + esc(o.status || 'not paid yet') + (o.hold ? ' · pay before production' : '') + '</div></div>' +
+      drStat(o, '💰 Not paid' + (o.hold ? ' · pays before delivery' : '')) +
+      (o.status && !/^unpaid$/i.test(o.status) ? '<div class="sub" style="font-size:12.5px">Bot note: ' + esc(o.status) + '</div>' : '') + '</div>' +
     drGrp(o) +
     (drWait(o.bot) ? '<div class="alert y" style="font-size:13px;display:flex;flex-direction:column;gap:8px"><div><b>⏳ Waiting for the money to reach the bank.</b> ' + esc(String(o.bot.res).replace(/^FAILED:?\s*/i, '')) + '</div><button class="btn w" id="pretry">Try again now (same receipt and ref)</button><div class="sub" style="font-size:12px">Or fix the details below and send a new one.</div></div>'
       : drFail(o.bot) ? '<div class="alert r" style="font-size:13px"><b>The bot refused the last payment:</b> ' + esc(String(o.bot.res).replace(/^FAILED:?\s*/i, '')) + '<br>Check the receipt and send again.</div>' : '') +
