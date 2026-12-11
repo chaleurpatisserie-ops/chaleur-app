@@ -3109,7 +3109,16 @@ function scanCardHtml(c) {
   const st = !c.wh ? '' : c.need > c.have ? '<div style="margin-top:6px;padding:8px 10px;border-radius:12px;background:#FFE8D6;color:#B4501A;font-weight:700;font-size:15px">' + stkDots(c.need) + ' Stick ' + c.need + ' orange sticker' + (c.need > 1 ? 's' : '') + (c.have ? ' (has ' + c.have + ')' : '') + '<br><span style="font-weight:500;font-size:12px">' + esc(c.why) + '</span></div>'
     : c.need ? '<div style="margin-top:6px;font-size:13px;color:var(--pistachio-d);font-weight:700">' + stkDots(c.need) + ' sticker already on ✓</div>' : '<div style="margin-top:6px;font-size:13px;color:var(--muted)">No sticker</div>';
   return '<div style="display:flex;gap:12px;align-items:flex-start;margin-top:10px;padding-top:10px;border-top:1px solid var(--line,#e6e0d8)"><div style="width:72px;height:72px;flex:none;border-radius:14px;overflow:hidden;background:var(--milk)" class="scpic">' + pimg({ sku: c.sku, name: c.name }) + '</div>' +
-    '<div style="flex:1;min-width:0;font-size:13px"><b style="font-size:15px">' + esc(c.name) + '</b><br>' + esc(c.code) + ' · ' + esc(c.ctype) + '<br>Batch <b>' + esc(c.batch) + '</b> · carton <b>' + c.n + '/' + c.of + '</b><br>BB ' + esc(c.bb) + ' · ' + life + st + '</div></div>';
+    '<div style="flex:1;min-width:0;font-size:13px"><b style="font-size:15px">' + esc(c.name) + '</b>' + (c.msg ? ' <span style="font-size:12px;font-weight:700;color:' + (c.ok ? 'var(--pistachio-d)' : '#E5484D') + '">' + esc(c.msg) + '</span>' : '') + '<br>' + esc(c.code) + ' · ' + esc(c.ctype) + '<br>Batch <b>' + esc(c.batch) + '</b> · carton <b>' + c.n + '/' + c.of + '</b><br>BB ' + esc(c.bb) + ' · ' + life + st + '</div></div>';
+}
+/* 11 Dec (Alfred): keep the last 5 scan cards under the scan box, newest on top; the oldest drops off */
+function pushScanCard(p) {
+  if (!p || !p.card) return; const sl = $('#sl'); if (!sl) return;
+  let box = $('#scards'); if (!box) { box = document.createElement('div'); box.id = 'scards'; box.className = 'card'; box.style.cssText = 'padding:4px 12px 10px'; sl.parentNode.insertBefore(box, sl.nextSibling); }
+  const k = p.card.carton; box.querySelectorAll('[data-sc]').forEach(e => { if (e.dataset.sc === k) e.remove(); });
+  const d = document.createElement('div'); d.dataset.sc = k; d.innerHTML = scanCardHtml(Object.assign({}, p.card, { msg: p.msg, ok: p.ok }));
+  box.insertBefore(d, box.firstChild); while (box.children.length > 5) box.lastChild.remove();
+  Array.from(box.children).forEach((e, i) => { const x = e.firstChild; if (x) { x.style.borderTop = i ? '1px solid var(--line,#e6e0d8)' : 'none'; x.style.marginTop = i ? '10px' : '6px'; } });
 }
 async function scanView(target) {
   const del = /^D\d{6}-\d+$/.test(target || '') ? target : '', chk = /^SC\d{6}-\d+$/.test(target || '') ? target : '';
@@ -3134,7 +3143,7 @@ async function scanView(target) {
     api('transferGet', S.tok, trf).then(cnt).catch(() => {});
     const okSet = new Set();
     const pre = id => sbWait().then(() => sbRead('scanCheck', [S.tok, 'transfer', trf, id])).then(x => { if (!x.j.ok || /not found\.$/i.test(x.j.result.msg) && /^Transfer/.test(x.j.result.msg)) return null; const p = x.j.result; if (p.ok && okSet.has(id)) p.msg = /receiv/i.test(p.msg) ? 'Already received' : 'Already loaded'; if (p.ok) okSet.add(id);
-      const sl = $('#sl'); if (sl) sl.innerHTML = (p.ok ? '<b style="color:var(--pistachio-d);font-size:16px">✓ ' + esc(p.msg) + '</b><br>' + esc(id) + (p.name ? ' · ' + esc(p.name) : '') : '<span style="color:var(--bubblegum-d)"><b>Not scanned:</b> ' + esc(p.msg) + '</span>') + scanCardHtml(p.card);
+      const sl = $('#sl'); if (sl) sl.innerHTML = (p.ok ? '<b style="color:var(--pistachio-d);font-size:16px">✓ ' + esc(p.msg) + '</b><br>' + esc(id) + (p.name ? ' · ' + esc(p.name) : '') : '<span style="color:var(--bubblegum-d)"><b>Not scanned:</b> ' + esc(p.msg) + '</span>'); pushScanCard(p);
       snd(p.ok ? 'ok' : 'bad'); if (!p.ok) { toast(p.msg, 4000); if (navigator.vibrate) navigator.vibrate([60, 60, 60]); } return p; });
     const many = ids => (sbW('scanSave') ? sbSave('scanSave', [S.tok, sbW('receiveSave') ? 'receive' : 'transfer', trf, ids], 'scanMany', [S.tok, 'transfer', trf, ids]) : api('scanMany', S.tok, 'transfer', trf, ids)).then(r => { cnt(r.info); renderXl(r.info); return r.results.map(x => (!x.ok && /not in this transfer/i.test(x.err || '') && r.info.status !== 'loading' && okSet.has(x.id)) ? { id: x.id, ok: true, msg: 'Already received' } : { id: x.id, ok: x.ok, msg: x.msg, err: x.err }); });
     startScanner($('#cam'), hit, { pre: pre, many: many }); return;
@@ -3150,7 +3159,7 @@ async function scanView(target) {
     const okSet = new Set();
     const pre = id => sbWait().then(() => sbRead('scanCheck', [S.tok, 'check', chk, id])).then(x => { if (!x.j.ok || /^Stock check not found/.test(x.j.result.msg)) return null; const p = x.j.result; if (okSet.has(id)) { p.ok = true; p.verdict = 'dup'; p.msg = 'Already counted'; } else if (p.ok) okSet.add(id);
       const col = p.verdict === 'found' ? 'var(--pistachio-d)' : p.verdict === 'dup' ? 'var(--muted)' : '#E5484D', sl = $('#sl');
-      if (sl) sl.innerHTML = '<b style="color:' + col + ';font-size:16px">' + (p.verdict === 'found' ? '✓ ' : p.verdict === 'dup' ? '' : '⚠️ ') + esc(p.msg) + '</b><br>' + esc(id) + (p.name ? ' · ' + esc(p.name) : '') + (p.expired ? '<br><b style="color:#E5484D">EXPIRED (' + esc(p.bb) + ') – take it out</b>' : '') + scanCardHtml(p.card);
+      if (sl) sl.innerHTML = '<b style="color:' + col + ';font-size:16px">' + (p.verdict === 'found' ? '✓ ' : p.verdict === 'dup' ? '' : '⚠️ ') + esc(p.msg) + '</b><br>' + esc(id) + (p.name ? ' · ' + esc(p.name) : '') + (p.expired ? '<br><b style="color:#E5484D">EXPIRED (' + esc(p.bb) + ') – take it out</b>' : ''); pushScanCard(Object.assign({}, p, { ok: p.verdict === 'found' || p.verdict === 'dup' }));
       snd(p.verdict === 'found' ? 'ok' : p.verdict === 'dup' ? 'scan' : 'bad'); if (!p.ok) { toast(p.msg, 4000); if (navigator.vibrate) navigator.vibrate([60, 60, 60]); } return p; });
     const many = ids => (sbW('checkSave') ? sbSave('scanSave', [S.tok, 'check', chk, ids], 'scanMany', [S.tok, 'check', chk, ids]) : api('scanMany', S.tok, 'check', chk, ids)).then(r => { cnt(r.info); return r.results.map(x => ({ id: x.id, ok: x.ok && (x.verdict === 'found' || x.verdict === 'dup'), msg: x.msg, err: x.ok ? x.msg : x.err })); });
     startScanner($('#cam'), hit, { pre: pre, many: many }); return;
