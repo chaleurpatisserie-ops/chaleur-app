@@ -675,8 +675,57 @@ async function unpick(tok: unknown, idIn: unknown, cidIn: unknown) {
   pullSoon();
   return await deliveryGet(tok, id);
 }
+/* 11 Dec (Alfred 9 Dec: monthly report with unpacked/void + reasons, stock check results + corrections, transfers, stock by location,
+   deliveries with invoice no.). Same packed / sent / customers / loss / stock / expired counts as Apps Script monthReport, plus those sections. */
+async function monthReport(tok: unknown, ymIn: unknown) {
+  await user(tok);
+  const ym = /^\d{4}-\d{2}$/.test(String(ymIn || "")) ? String(ymIn) : todayIso().slice(0, 7), today = todayIso();
+  const [B, cs, ds, T, K, CAT, L] = await Promise.all([rows("Batches"), rows("Cartons"), rows("Deliveries"), rows("Transfers"), rows("Checks"), cfg("catalog"),
+    sql`select at, who, action, ref, detail from log where left(at, 7) = ${ym} order by (sheet_row < 0), abs(sheet_row)` as unknown as Promise<Row[]>]);
+  const bs = bmapOf(B), inM = (v: unknown) => String(v || "").slice(0, 7) === ym;
+  const nm = (sku: string) => tc(((CAT as Row[]).find((x) => x.sku === sku) || {}).name || sku);
+  const packed: Record<string, number> = {}, sent: Record<string, number> = {}, cust: Record<string, number> = {}, loss: string[] = [];
+  cs.forEach((c) => { const b = bs[c.batch]; if (!b) return;
+    if (c.status !== "void" && c.photoAt && inM(c.photoAt) && c.photo1) packed[b.sku] = (packed[b.sku] || 0) + 1;
+    if ((c.status === "lost" || c.status === "damaged") && inM(c.updatedAt)) loss.push(c.carton + " · " + nm(b.sku) + " · " + c.status);
+  });
+  const sentDs = ds.filter((d) => d.status === "sent" && inM(d.sentAt));
+  const dl = sentDs.map((d) => { const mine = cs.filter((c) => c.delivery === d.id && c.status === "sent"); mine.forEach((c) => { const b = bs[c.batch]; if (!b) return; sent[b.sku] = (sent[b.sku] || 0) + 1; cust[d.customer] = (cust[d.customer] || 0) + 1; });
+    return { id: d.id, customer: d.customer, invoice: d.invoice || d.ref || "", date: String(d.sentAt).slice(0, 10), by: d.sentBy || "", n: mine.length, delivered: d.deliveredAt ? String(d.deliveredAt).slice(0, 10) : "" }; })
+    .sort((a, b) => a.date.localeCompare(b.date) || a.id.localeCompare(b.id));
+  const st: Record<string, number> = {}, exp: string[] = [], loc: Record<string, Record<string, number>> = {};
+  cs.forEach((c) => { const b = bs[c.batch]; if (!b || c.status !== "packed" || b.status === "cancelled") return; st[b.sku] = (st[b.sku] || 0) + 1; if (String(b.bestBefore) < today && exp.indexOf(b.batch) < 0) exp.push(b.batch);
+    const l = locName(c.location); (loc[l] = loc[l] || {})[b.sku] = (loc[l][b.sku] || 0) + 1; });
+  const arr = (o: Record<string, number>) => Object.keys(o).sort().map((k) => ({ name: nm(k), n: o[k] }));
+  const label = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"][+ym.slice(5, 7) - 1] + " " + ym.slice(0, 4);
+  /* unpacked / void: 'unpack' (carton taken out of stock, with reason), 'void' with a transfer ref and "| reason", packing voids per batch, cancelled batches */
+  const cname = (cid: string) => { const c = cs.find((x) => x.carton === cid), b = c && bs[c.batch]; return b ? nm(b.sku) : ""; };
+  const unpacked: Row[] = [], voids: Row[] = [];
+  L.forEach((l) => {
+    const at = String(l.at).slice(0, 16), s = String(l.detail || "");
+    if (l.action === "unpack") unpacked.push({ at, by: l.who, carton: l.ref, name: cname(String(l.ref)), why: s.replace(/^unpacked:\s*/, "") });
+    else if (l.action === "void" && s.indexOf("|") >= 0) { const k = s.indexOf("|"), why = s.slice(k + 1).replace(/^\s*unpacked:\s*/, "").trim(); s.slice(0, k).split(/\s+/).filter(Boolean).forEach((cid) => unpacked.push({ at, by: l.who, carton: cid, name: cname(cid), why: why + " · " + l.ref })); }
+    else if (l.action === "void") { const ids = s.split(/\s+/).filter(Boolean); if (ids.length) voids.push({ at, by: l.who, batch: l.ref, n: ids.length, why: "label not used (packing)" }); }
+    else if (l.action === "cancel batch") voids.push({ at, by: l.who, batch: l.ref, n: cs.filter((c) => c.batch === l.ref).length, why: "batch cancelled" + (s ? ": " + s : "") });
+  });
+  /* stock checks finished this month + every correction made on them */
+  const checks = K.filter((k) => k.status === "done" && inM(k.doneAt)).sort((a, b) => String(a.doneAt).localeCompare(String(b.doneAt))).map((k) => {
+    const done = L.filter((l) => l.ref === k.id && l.action === "stock check done").pop(), m = /^(\d+)\/(\d+)/.exec(String(done ? done.detail : "")) || [];
+    const fix = L.filter((l) => l.ref === k.id && /^stock check (swap|found|lost|damaged)/.test(String(l.action))).map((l) => ({ at: String(l.at).slice(0, 16), by: l.who, what: String(l.action).replace(/^stock check /, ""), detail: String(l.detail || "") }));
+    return { id: k.id, loc: locName(k.location), at: String(k.doneAt).slice(0, 16), by: k.doneBy, found: m[1] ? +m[1] : null, expected: m[2] ? +m[2] : String(k.expected || "").split(" ").filter(Boolean).length, fixes: fix };
+  });
+  /* transfers made this month */
+  const recv: Record<string, number> = {}; L.forEach((l) => { if (l.action === "transfer receive") recv[l.ref] = (recv[l.ref] || 0) + 1; });
+  const trs = T.filter((t) => t.status !== "cancelled" && inM(t.createdAt)).map((t) => {
+    const transit = cs.filter((c) => c.delivery === t.id && c.status === "transit").length, miss = String(t.missing || "").split(" ").filter(Boolean).length;
+    return { id: t.id, from: t.from, to: t.to, status: t.status, at: String(t.sentAt || t.createdAt).slice(0, 10), n: (recv[t.id] || 0) + transit, received: recv[t.id] || 0, missing: miss };
+  });
+  return { ym: ym, label: label, packed: arr(packed), sent: arr(sent), customers: Object.keys(cust).sort((a, b) => cust[b] - cust[a]).map((k) => ({ name: k, n: cust[k] })), loss: loss, stock: arr(st), expired: exp, deliveries: sentDs.length,
+    deliveryList: dl, unpacked: unpacked, voids: voids, checks: checks, transfers: trs,
+    byLoc: Object.keys(loc).sort().map((l) => ({ loc: l, n: Object.keys(loc[l]).reduce((a, k) => a + loc[l][k], 0), items: arr(loc[l]) })) };
+}
 const WRITES: Record<string, (...a: any[]) => Promise<unknown>> = { scanSave, checkResolve, voidCartons, cancelBatch, pick, unpick };
-const READS: Record<string, (...a: any[]) => Promise<unknown>> = { stock, batches, batchGet, carton, deliveries, toMake, transfers, transferGet, checkStatus, checkGet, scanCheck, ordersToPack, ordersNew, deliveryGet, whOverview };
+const READS: Record<string, (...a: any[]) => Promise<unknown>> = { stock, batches, batchGet, carton, deliveries, toMake, transfers, transferGet, checkStatus, checkGet, scanCheck, ordersToPack, ordersNew, deliveryGet, whOverview, monthReport };
 /* shadow mode: the page sends whether the Supabase answer matched the Apps Script one */
 async function shadow(b: Row) {
   const u = await user(b.tok);
