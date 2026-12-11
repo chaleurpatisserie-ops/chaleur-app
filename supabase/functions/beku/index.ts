@@ -33,7 +33,7 @@ async function push(b: { p?: unknown; s?: unknown }) {
   const out: Record<string, number> = {};
   for (const t of p.t || []) {
     if (TABS[t.t] !== t.k || !Array.isArray(t.r)) throw new Error("bad table");
-    if (t.t === "config" && t.r.some((x: { k?: string }) => x.k !== "orders")) throw new Error("bad table");
+    if (t.t === "config" && t.r.some((x: { k?: string }) => x.k !== "orders" && x.k !== "rel")) throw new Error("bad table");
     const r = await sql`select sb_push(${t.t}, ${t.k}, ${sql.json(t.r)}::jsonb, ${v}::bigint) as n`;
     out[t.t] = r[0].n;
   }
@@ -226,6 +226,168 @@ async function toMake(tok: unknown) {
   const p = planAll(ds, cs, bmapOf(B));
   return { make: p.make.map((m) => ({ sku: m.sku, name: m.name, n: m.n, first: m.orders[0].date || "", orders: m.orders.map((o: Row) => ({ customer: o.customer, key: o.key, id: o.id, date: o.date, dmy: o.date ? dmy(o.date) : "", n: o.n })) })),
     samples: p.samples.map((s) => ({ customer: s.customer, key: s.key, id: s.id, dmy: s.date ? dmy(s.date) : "", detail: s.detail })), cartons: p.make.reduce((a, m) => a + m.n, 0) };
+}
+/* ---------- 11 Dec 2026: Orders, order page and PowerPro page reads (same answers as Apps Script ordersToPack / ordersNew / deliveryGet / whOverview).
+   Read-only here: the order sync, auto-confirm, release and proof jobs run in Apps Script (orderWatch every minute, warmUp every 5 minutes).
+   Release rules and the "messages live" switch come from config 'rel' (sent by Apps Script with the order list). ---------- */
+const WH = "PowerPro Warehouse", WH_ADDR = "11 Jalan Perniagaan Setia 6, Setia Business Park 2, Johor Bahru", OLD_DAYS = 30;
+const RULE_NAMES: Record<string, string> = { paid: "Paid first", credit: "Credit terms", manual: "Manual only" };
+const addDays = (iso: string, n: number) => { const d = new Date(iso + "T00:00:00Z"); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
+const isOld = (b: Row | undefined) => { const m = b && isoOf(b.made); return !!m && addDays(m, OLD_DAYS) < todayIso(); };
+const mytHour = () => new Date(Date.now() + 8 * 3600e3).getUTCHours();   // Malaysia has no daylight saving
+type Rel = { rules: Record<string, string>; live: boolean };
+async function relCfg(): Promise<Rel> { const r = await cfg("rel"); return { rules: (r && r.rules) || {}, live: !!(r && r.live) }; }
+const custRule = (R: Rel, c: unknown) => { const r = R.rules[String(c || "").trim().toUpperCase()]; return RULE_NAMES[r] ? r : "paid"; };
+function whPlan(D: Row[], C: Row[], bs: Record<string, Row>) {
+  const today = todayIso(), sup: Record<string, Record<string, number>> = { wh: {}, hq: {} };
+  C.forEach((c) => { const b = bs[c.batch]; if (c.status !== "packed" || !b || b.status === "cancelled" || String(b.bestBefore) < today) return; const k = isWh(locName(c.location)) ? "wh" : "hq"; sup[k][b.sku] = (sup[k][b.sku] || 0) + 1; });
+  const open = D.filter((d) => d.status === "open" && d.confirmedAt && d.need && !d.bulk).sort((a, b) => (isoOf(a.deliveryDate) || "9").localeCompare(isoOf(b.deliveryDate) || "9") || String(a.confirmedAt).localeCompare(String(b.confirmedAt)));
+  const per: Record<string, Row> = {};
+  open.forEach((d) => {
+    let need: Row[] = []; try { need = JSON.parse(d.need).filter((i: Row) => !i.sample); } catch { /* */ }
+    const picked = need.some(() => C.some((c) => c.delivery === d.id && c.status === "picked"));
+    const covers = (k: string) => need.length && need.every((i) => i.sku && (sup[k][i.sku] || 0) >= (+i.n || 0));
+    const whCov = !!covers("wh"), hqCov = !!covers("hq") || picked;
+    let src = String(d.source || ""); const auto = !src;
+    if (d.releasedAt) src = "wh"; else if (!src) src = covers("wh") ? "wh" : (picked || covers("hq")) ? "hq" : "make";
+    if (src === "wh" || src === "hq") need.forEach((i) => { if (i.sku) sup[src][i.sku] = Math.max(0, (sup[src][i.sku] || 0) - (+i.n || 0)); });
+    per[d.id] = { source: src, auto: auto, whReady: whCov || !!d.releasedAt, hqReady: hqCov, released: !!d.releasedAt };
+  });
+  return { per: per, free: sup };
+}
+type Plan = ReturnType<typeof whPlan>;
+/* why can this delivery not go to PowerPro yet ('' = it can). Read-only copy of Apps Script relTry_ (doIt false, not a manager's button press). */
+function relTry(R: Rel, d: Row, pl: Plan, force: boolean, all: Row[], orders: Row[]) {
+  if (d.releasedAt) return "Already released to PowerPro.";
+  if (!d.confirmedAt || !d.need) return "The order is not confirmed yet.";
+  const dd = isoOf(d.deliveryDate);
+  if (!force) {
+    if (!dd) return "No delivery date yet. Set the date, or use Send from PowerPro.";
+    const eve = addDays(dd, -1), td = todayIso(), hr = mytHour();
+    if (td < eve || (td === eve && hr < 18)) return "Goes to PowerPro automatically " + (td === eve ? "today" : dmy(eve)) + " at 6 PM.";
+  }
+  const rule = custRule(R, d.customer);
+  if (rule === "manual" && !force) return "Rule for this customer: manual only (use the Send from PowerPro button).";
+  const p = pl.per[d.id]; if (!p || p.source !== "wh" || !p.whReady) return "PowerPro does not hold all of this delivery yet.";
+  const par = d.parent ? all.find((x) => x.id === d.parent) : null;
+  if (par && par.bulk === "split") {
+    const sibs = all.filter((x) => x.parent === d.parent && x.status !== "cancelled");
+    const ready = (x: Row) => { const q = pl.per[x.id]; return !!x.releasedAt || !!(q && ((q.source === "wh" && q.whReady) || (q.source === "hq" && q.hqReady))); };
+    if (sibs.length < 2 || !sibs.every(ready)) return "Waiting: the other part of this split order is not ready yet (nothing leaves early).";
+  }
+  if (rule !== "credit") { const pk = String(par ? par.invoice || "" : d.invoice || d.ref); const o = orders.find((x) => x.invoice === pk || (x.web && x.web === pk)); if (!o || !/^(paid|bank credit seen)/i.test(String(o.paid || ""))) return "Not paid yet (this customer pays first)."; }
+  return "";
+}
+function splitPlan(d: Row, pl: Plan) {
+  if (d.releasedAt || d.status !== "open" || !d.confirmedAt || d.bulk || d.parent) return { ok: false, why: "" } as Row;
+  let all: Row[] = []; try { all = JSON.parse(d.need || "[]"); } catch { /* */ }
+  if (all.some((i) => i.sample)) return { ok: false, why: "Has sample lines, cannot split." } as Row;
+  const need = all.filter((i) => i.sku && (+i.n || 0) > 0), p = pl.per[d.id] || {}, free: Record<string, Record<string, number>> = { wh: Object.assign({}, pl.free.wh), hq: Object.assign({}, pl.free.hq) };
+  if (p.source === "wh" || p.source === "hq") need.forEach((i) => { free[p.source][i.sku] = (free[p.source][i.sku] || 0) + (+i.n || 0); });
+  if (!need.length) return { ok: false, why: "" } as Row;
+  const cov = (k: string) => need.every((i) => (free[k][i.sku] || 0) >= (+i.n || 0));
+  if (cov("wh") || cov("hq")) return { ok: false, why: "" } as Row;
+  const wh: Row[] = [], hq: Row[] = [];
+  for (const i of need) { const n = +i.n || 0, w = Math.min(n, free.wh[i.sku] || 0), h = n - w; if (h > (free.hq[i.sku] || 0)) return { ok: false, why: "Not enough stock between PowerPro and HQ: part is still to make." } as Row; if (w) wh.push({ sku: i.sku, n: w, name: tc(i.name) }); if (h) hq.push({ sku: i.sku, n: h, name: tc(i.name) }); }
+  if (!wh.length || !hq.length) return { ok: false, why: "" } as Row;
+  return { ok: true, wh: wh, hq: hq } as Row;
+}
+const splitText = (sp: Row) => sp.ok ? "PowerPro: " + sp.wh.map((i: Row) => i.n + "× " + i.name).join(", ") + " · HQ: " + sp.hq.map((i: Row) => i.n + "× " + i.name).join(", ") : sp.why || "";
+function bulkInfo(d: Row, all: Row[]) {
+  const lots = all.filter((l) => l.parent === d.id && l.status !== "cancelled"), items = needOf(d);
+  const used: Record<string, number> = {}; lots.forEach((l) => needOf(l).forEach((i: Row) => { used[i.sku] = (used[i.sku] || 0) + (+i.n || 0); }));
+  return { id: d.id, invoice: d.invoice || d.ref, customer: d.customer,
+    items: items.map((i: Row) => ({ sku: i.sku, name: tc(i.name), n: +i.n || 0, scheduled: used[i.sku] || 0, left: Math.max(0, (+i.n || 0) - (used[i.sku] || 0)) })),
+    lots: lots.map((l) => ({ id: l.id, ref: l.ref, date: l.deliveryDate ? dmy(isoOf(l.deliveryDate)) : "", released: !!l.releasedAt, sent: l.status === "sent", items: needOf(l).map((i: Row) => ({ name: tc(i.name), n: +i.n || 0 })) })) };
+}
+/* Log rows by ref, in sheet order (rows made in Supabase first have a negative sheet_row and come last) */
+async function logBy(refs: string[], actions: string[] | null): Promise<Row[]> {
+  if (!refs.length) return [];
+  return actions
+    ? await sql`select at, action, ref from log where ref = any(${refs}) and action = any(${actions}) order by (sheet_row < 0), abs(sheet_row)` as unknown as Row[]
+    : await sql`select at, action, ref from log where ref = any(${refs}) and (action like 'release to PowerPro%' or action like 'resend release%') order by (sheet_row < 0), abs(sheet_row)` as unknown as Row[];
+}
+const readyAtOf = (L: Row[], id: string) => { const l = L.filter((x) => String(x.ref) === id && x.action === "ready queued").pop(); return l ? String(l.at || "").slice(0, 16) : ""; };
+const relDraftOf = (L: Row[], id: string) => { const last = L.filter((x) => String(x.ref) === id && /^(release to PowerPro|resend release)/.test(String(x.action))).pop(); return !!last && /\(draft\)/.test(String(last.action)); };
+const payOf = (o: Row) => /^paid/i.test(String(o.paid || "")) ? "paid" : /^(cancel|refund)/i.test(String(o.paid || "")) ? "void" : "unpaid";
+function toPack(mgr: boolean, R: Rel, D: Row[], C: Row[], B: Row[], ORD: Row[]) {
+  const ds = D.filter((d) => d.status !== "cancelled"), cut = addDays(todayIso(), -3), cs = C, out: Row[] = [];
+  let PL: Plan = { per: {}, free: { wh: {}, hq: {} } }; try { PL = whPlan(D, C, bmapOf(B)); } catch { /* */ }
+  const OPEN: Record<string, number> = {}; ds.forEach((x) => { if (x.status === "open") OPEN[String(x.invoice || x.ref)] = 1; });
+  const why = (d: Row | undefined) => { if (!d || !d.confirmedAt || d.status !== "open" || d.releasedAt || d.bulk) return ""; const p = PL.per[d.id] || {}; if (p.source !== "wh") return ""; try { return relTry(R, d, PL, false, ds, ORD); } catch { return ""; } };
+  const mk = (o: Row, d: Row | undefined, over?: Row) => {
+    const got = d ? cs.filter((c) => c.delivery === d.id && (c.status === "picked" || c.status === "sent")).length : 0, items: Row[] = over && over.items || o.items;
+    return Object.assign({ invoice: o.invoice, web: o.web, isWeb: o.isWeb, customer: o.customer, deliveryDate: o.deliveryDate, ddDmy: o.deliveryDate ? dmy(o.deliveryDate) : "", items: items,
+      need: items.filter((i) => !i.sample).reduce((a, i) => a + i.n, 0), samples: items.filter((i) => i.sample).length, confirmed: !!(d && d.confirmedAt), packed: !!(d && d.packedAt), got: got, delivery: d ? d.id : "", status: d ? d.status : "new", pay: mgr ? payOf(o) : "",
+      ship: d && d.confirmedAt && d.status === "open" ? (() => { const p = PL.per[d.id] || {}; return { src: p.source || "", whReady: !!p.whReady, hqReady: !!p.hqReady, released: !!d.releasedAt, at: d.releasedAt ? String(d.releasedAt).slice(0, 16) : "" }; })() : null, why: why(d) }, over && over.f || {});
+  };
+  ORD.filter((o) => !o.deliveryDate || o.deliveryDate >= cut || OPEN[o.invoice] || (o.web && OPEN[o.web])).forEach((o) => {
+    const d = ds.find((x) => { if (x.parent) return false; const k = String(x.invoice || x.ref); return k === o.invoice || (o.web && k === o.web); });
+    if (d && d.bulk) {
+      ds.filter((l) => l.parent === d.id).forEach((l) => { const dd = isoOf(l.deliveryDate); out.push(mk(o, l, { items: needOf(l).map((i: Row) => ({ name: i.name, n: +i.n || 0, sku: i.sku })), f: { invoice: l.ref, web: "", deliveryDate: dd, ddDmy: dd ? dmy(dd) : "" } })); });
+      return;
+    }
+    out.push(mk(o, d));
+  });
+  return out.filter((o) => o.status !== "sent").sort((a, b) => (a.deliveryDate || "9").localeCompare(b.deliveryDate || "9"));
+}
+async function ordersToPack(tok: unknown) {
+  const mgr = isMgr(await user(tok));
+  const [D, C, B, ORD, R] = await Promise.all([rows("Deliveries"), rows("Cartons"), rows("Batches"), cfg("orders"), relCfg()]);
+  return toPack(mgr, R, D, C, B, ORD || []);
+}
+async function ordersNew(tok: unknown) {
+  const mgrN = isMgr(await user(tok));
+  const [D, C, B, ORD0, R] = await Promise.all([rows("Deliveries"), rows("Cartons"), rows("Batches"), cfg("orders"), relCfg()]);
+  const ORD: Row[] = ORD0 || [], os = toPack(mgrN, R, D, C, B, ORD).filter((o) => !o.confirmed), DR: Record<string, number> = {}; ORD.forEach((o) => { if (o.draft) DR[o.invoice] = 1; });
+  const L = await logBy(os.filter((o) => DR[o.invoice]).map((o) => String(o.invoice)), ["ready queued"]);
+  const free: Record<string, number> = Object.assign({}, planAll(D, C, bmapOf(B)).free);
+  return os.map((o) => {
+    const lines = o.items.filter((i: Row) => !i.sample).map((i: Row) => { const n = +i.n || 0, fs = i.sku ? Math.max(0, Math.min(n, free[i.sku] || 0)) : 0; if (i.sku) free[i.sku] = (free[i.sku] || 0) - fs; return { name: i.name, sku: i.sku || "", n: n, fromStock: fs, toMake: n - fs }; });
+    return { invoice: o.invoice, web: o.web, isWeb: o.isWeb, customer: o.customer, deliveryDate: o.deliveryDate, ddDmy: o.ddDmy, draft: !!DR[o.invoice], mgr: mgrN, readyAt: DR[o.invoice] ? readyAtOf(L, String(o.invoice)) : "", lines: lines, samples: o.items.filter((i: Row) => i.sample).map((i: Row) => i.detail || ""), toMake: lines.reduce((a: number, l: Row) => a + l.toMake, 0) };
+  });
+}
+function proofIds(s: unknown) { const out: string[] = []; String(s || "").split(/\s+/).forEach((u) => { const m = /\/d\/([\w-]{10,})/.exec(u) || /[?&]id=([\w-]{10,})/.exec(u); if (m && out.indexOf(m[1]) < 0) out.push(m[1]); }); return out; }
+async function deliveryGet(tok: unknown, id: unknown) {
+  const uu = await user(tok), mgr = isMgr(uu);
+  const [D, cs, B, ORD0, R, L] = await Promise.all([rows("Deliveries"), rows("Cartons"), rows("Batches"), cfg("orders"), relCfg(), logBy([String(id)], null)]);
+  const d = D.find((x) => x.id === id); if (!d) throw new Error("Delivery not found.");
+  const ORD: Row[] = ORD0 || [], bs = bmapOf(B), info: Row = deliveryInfo(d, cs, bs);
+  info.proof = proofIds(d.proof).length || (d.proof ? 1 : 0);
+  if (mgr && d.status === "open" && d.need && d.confirmedAt && d.bulk !== "split") info.man = 1;
+  if (mgr && d.status === "open" && d.need && d.confirmedAt && !d.parent && !d.releasedAt && /^INV-\d+/i.test(String(d.invoice || d.ref || ""))) info.ready = { at: readyAtOf(await logBy([String(id)], ["ready queued"]), String(id)) };
+  if (mgr && d.status === "open" && d.need && !d.parent && !d.releasedAt && d.bulk !== "split") info.bulkd = d.bulk ? bulkInfo(d, D) : { off: true };
+  if (mgr) { const pk = String(d.parent ? ((D.find((p) => p.id === d.parent) || {}).invoice || "") : (d.invoice || d.ref || "")), po = ORD.find((x) => x.invoice === pk || (x.web && x.web === pk)); if (po) info.pay = payOf(po); }
+  if (d.status === "open" && d.need) {
+    if (d.confirmedAt) info.plan = planAll(D, cs, bs).per[String(id)] || [];
+    else { const ds = D.map((x) => x.id === id ? Object.assign({}, x, { confirmedAt: "9999" }) : x); info.plan = planAll(ds, cs, bs).per[String(id)] || []; }
+  }
+  if (d.status === "open" && d.need && d.confirmedAt && !d.bulk && d.releasedAt) {
+    info.wh = { released: true, src: "wh", at: String(d.releasedAt).slice(0, 16), draft: relDraftOf(L, String(id)), live: R.live, mgr: mgr };
+  }
+  if (d.status === "open" && d.need && d.confirmedAt && !d.bulk && !d.releasedAt) {
+    try {
+      const pl = whPlan(D, cs, bs), p = pl.per[d.id] || {}, sp = splitPlan(d, pl), par = d.parent ? D.find((x) => x.id === d.parent) : null;
+      info.wh = { src: p.source || "", ready: !!p.whReady, why: relTry(R, d, pl, true, D, ORD), rule: custRule(R, d.customer), rules: RULE_NAMES, split: par && par.bulk === "split" ? par.id : "", hqPart: !!(par && par.bulk === "split" && p.source === "hq"), canSplit: !!sp.ok, splitText: splitText(sp) };
+    } catch { /* */ }
+  }
+  return info;
+}
+async function whOverview(tok: unknown) {
+  await user(tok);
+  const [D, C, B, ORD0, R] = await Promise.all([rows("Deliveries"), rows("Cartons"), rows("Batches"), cfg("orders"), relCfg()]);
+  const ORD: Row[] = ORD0 || [], bs = bmapOf(B), lm: Record<string, Row> = {};
+  C.forEach((c) => {
+    if (c.status !== "packed" || locName(c.location).toUpperCase() !== WH.toUpperCase()) return;
+    const b = bs[c.batch]; if (!b || b.status === "cancelled") return;
+    const k = b.sku + "|" + b.ctype, l = lm[k] || (lm[k] = { sku: b.sku, name: b.name, ctype: b.ctype, n: 0, old: 0, stickered: 0 });
+    l.n++; if (isOld(b)) l.old++; if (c.sticker) l.stickered++;
+  });
+  const st = Object.keys(lm).map((k) => lm[k]).sort((a, b) => String(a.sku).localeCompare(String(b.sku)));
+  const pl = whPlan(D, C, bs), all = D, ds = all.filter((d) => d.status === "open" && d.confirmedAt && d.need && !d.bulk);
+  return { address: WH_ADDR, loc: WH, live: R.live, stock: st.map((l) => ({ sku: l.sku, name: tc(l.name), ctype: l.ctype, n: l.n, old: l.old, stickered: l.stickered })), total: st.reduce((a, l) => a + l.n, 0),
+    bulk: all.filter((d) => d.bulk === "yes" && d.status === "open").map((d) => bulkInfo(d, all)), rules: RULE_NAMES,
+    orders: ds.map((d) => { const p = pl.per[d.id] || {}; const sp = splitPlan(d, pl), why = d.releasedAt ? "" : relTry(R, d, pl, true, all, ORD), par = d.parent ? all.find((x) => x.id === d.parent) : null; return { rule: custRule(R, d.customer), why: why, split: par && par.bulk === "split" ? par.id : "", canSplit: !!sp.ok, splitText: splitText(sp), bulkable: !d.parent && !d.releasedAt, lot: !!d.parent, id: d.id, invoice: d.invoice || d.ref, customer: d.customer, date: d.deliveryDate ? dmy(isoOf(d.deliveryDate)) : "", dateIso: isoOf(d.deliveryDate) || "", source: p.source || "", auto: !!p.auto, released: !!d.releasedAt, whReady: !!p.whReady, dateOk: !!d.dateOk, paid: (() => { const o = ORD.find((x) => x.invoice === String(d.invoice || d.ref)); return !!(o && /^paid/i.test(String(o.paid || ""))); })() }; }) };
 }
 /* Log rows a transfer needs ('transfer receive' and 'void' with ref = transfer id), in sheet order */
 async function logFor(ids: string[]): Promise<Row[]> {
@@ -451,7 +613,7 @@ async function cancelBatch(tok: unknown, idIn: unknown, reason: unknown) {
   return { cancelled: true };
 }
 const WRITES: Record<string, (...a: any[]) => Promise<unknown>> = { scanSave, checkResolve, voidCartons, cancelBatch };
-const READS: Record<string, (...a: any[]) => Promise<unknown>> = { stock, batches, batchGet, carton, deliveries, toMake, transfers, transferGet, checkStatus, checkGet, scanCheck };
+const READS: Record<string, (...a: any[]) => Promise<unknown>> = { stock, batches, batchGet, carton, deliveries, toMake, transfers, transferGet, checkStatus, checkGet, scanCheck, ordersToPack, ordersNew, deliveryGet, whOverview };
 /* shadow mode: the page sends whether the Supabase answer matched the Apps Script one */
 async function shadow(b: Row) {
   const u = await user(b.tok);

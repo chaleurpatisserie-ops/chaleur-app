@@ -2450,7 +2450,7 @@ function api0(fn, ...args) {
 }
 /* Supabase step 2b (8 Dec): side-by-side test. For these reads the page also asks Supabase, compares the two answers quietly and logs the result.
    The screen still shows the Apps Script answer. */
-const SB_SHADOW = { stock: 1, batches: 1, batchGet: 1, carton: 1, deliveries: 1, toMake: 1, transfers: 1, transferGet: 1, checkStatus: 1, checkGet: 1 };
+const SB_SHADOW = { stock: 1, batches: 1, batchGet: 1, carton: 1, deliveries: 1, toMake: 1, transfers: 1, transferGet: 1, checkStatus: 1, checkGet: 1, ordersToPack: 1, ordersNew: 1, deliveryGet: 1, whOverview: 1 };   // 11 Dec: Orders, order page, PowerPro page
 /* Switched screens (list kept in Supabase config 'live', so a screen is switched on or off without a page update).
    A switched read waits for this phone's own unsent change packets (at most 1.5 s), asks Supabase, and falls back to Apps Script on any error.
    Apps Script is still asked in the background and the two answers are compared, so the log keeps checking switched screens too. */
