@@ -64,7 +64,7 @@ const isMgr = (u: { role?: string }) => /owner|manager|office|admin|director/.te
 const isChecker = (u: { role?: string }) => /checker/.test(String(u.role || ""));
 /* Alfred 11 Dec: bot drafts & payments page = manager roles or a customer-facing role (Team role with sales / customer / front / foh in it) */
 const canInv = (u: { role?: string }) => isMgr(u) || /sales|customer|front|foh/.test(String(u.role || ""));
-const CHECKER_FNS: Record<string, 1> = { draftsToCheck: 1, orderReady: 1, me: 1, catalog: 1, draftEdit: 1, invoicePaid: 1 };
+const CHECKER_FNS: Record<string, 1> = { draftsToCheck: 1, orderReady: 1, me: 1, catalog: 1, draftEdit: 1, invoicePaid: 1, paidRetry: 1 };
 const ROLE_C = new Map<string, { r: string; t: number }>();
 async function checkerGate(fn: string, tok: unknown) {
   if (CHECKER_FNS[fn]) return;
@@ -902,7 +902,7 @@ async function monthReport(tok: unknown, ymIn: unknown) {
 }
 const WRITES: Record<string, (...a: any[]) => Promise<unknown>> = { scanSave, checkResolve, voidCartons, cancelBatch, pick, unpick, newBatch, cartonUnpack, closeBatch, transferNew, transferCancel, transferUnscan, transferSend, transferClose,
   deliverySend, deliveryConfirm, orderConfirm, dateSet, dateConfirm, readyQueue, orderReady, deliveryDelivered, releaseUndo, orderSource,
-  checkStart, checkMove, checkFinish, checkCancel, deliveryEdit, deliveryCancel, stickerDone, photo, deliveryPhoto, transferPhoto, draftEdit, invoicePaid };
+  checkStart, checkMove, checkFinish, checkCancel, deliveryEdit, deliveryCancel, stickerDone, photo, deliveryPhoto, transferPhoto, draftEdit, invoicePaid, paidRetry };
 /* 11 Dec (Alfred: "move all to supabase ... everything within 0.2 s"): new batch and unpack saved here first, same rules and messages as Apps Script. */
 // deno-lint-ignore no-explicit-any
 async function insRows(tx: any, tab: "cartons" | "batches" | "transfers" | "checks", list: Row[], v: number) {
@@ -1272,9 +1272,9 @@ async function draftsToCheck(tok: unknown) {
     const ch = /(^|[^A-Z])(CHANGED[^\n]{0,200})/.exec(note); if (ch && !warn.some((w) => /CHANGED/.test(w))) warn.push(ch[2].trim());
     return { invoice: o.invoice, customer: o.customer, src: o.isWeb ? "web" : "group", date: o.date, deliveryDate: o.deliveryDate, ddDmy: o.deliveryDate ? dmy(String(o.deliveryDate)) : "",
       items: (o.items || []).map((i: Row) => ({ name: i.name, sku: skuOf(i), n: +i.n || 0, sample: !!i.sample, detail: i.detail || "", known: !!skuOf(i) || !!i.sample })),
-      warn, note, res, held: /^held/i.test(String(o.res || "")), readyAt: readyAtOf(L, String(o.invoice)), editAt: lastAt(String(o.invoice), "draft edit queued"), link: o.link || "", bot: o.botEdit || null };
+      warn, note, res, held: /^held/i.test(String(o.res || "")), readyAt: readyAtOf(L, String(o.invoice)), editAt: lastAt(String(o.invoice), "draft edit queued"), link: o.link || "", bot: o.botEdit || null, address: String(o.address || "").slice(0, 400), gname: clean(o.gname, 80) };
   }).sort((a, b) => String(a.deliveryDate || "9").localeCompare(String(b.deliveryDate || "9")) || String(a.invoice).localeCompare(String(b.invoice)));
-  const pay = PAY.map((o) => ({ invoice: o.invoice, customer: o.customer, ddDmy: o.deliveryDate ? dmy(String(o.deliveryDate)) : "", deliveryDate: o.deliveryDate || "", amt: +o.amt || 0, status: clean(o.paid, 80), hold: !!o.hold, link: o.link || "", paidAt: lastAt(String(o.invoice), "paid queued"), bot: o.botPaid || null, items: (o.items || []).filter((i: Row) => !i.sample).map((i: Row) => ({ name: i.name, n: +i.n || 0 })) }))
+  const pay = PAY.map((o) => ({ invoice: o.invoice, customer: o.customer, ddDmy: o.deliveryDate ? dmy(String(o.deliveryDate)) : "", deliveryDate: o.deliveryDate || "", amt: +o.amt || 0, status: clean(o.paid, 80), hold: !!o.hold, link: o.link || "", paidAt: lastAt(String(o.invoice), "paid queued"), bot: o.botPaid || null, address: String(o.address || "").slice(0, 400), gname: clean(o.gname, 80), items: (o.items || []).filter((i: Row) => !i.sample).map((i: Row) => ({ name: i.name, n: +i.n || 0 })) }))
     .sort((a, b) => String(a.deliveryDate || "9").localeCompare(String(b.deliveryDate || "9")) || String(a.invoice).localeCompare(String(b.invoice)));
   const products = CAT.map((p: Row) => ({ sku: p.sku, name: tc(String(p.name)), ct: ck(p) })).sort((a: Row, b: Row) => a.name.localeCompare(b.name));
   return { name: u.name, role: isChecker(u) ? "checker" : isMgr(u) ? "manager" : "staff", list, pay, products };
@@ -1323,6 +1323,28 @@ async function invoicePaid(tok: unknown, invIn: unknown, refIn: unknown, methodI
     await photoJob(tx, "Deliveries", "rcpt_" + inv, "receipt", path, url, "BEKU payment receipts", safe(inv + "_" + ref).slice(0, 80) + ".jpg", false);
     await jobRow(tx, { job: "notify", a: ["paid", inv, o.customer, JSON.stringify({ ref, method, date, by: u.name }), "", "", "sb:" + path] });
     await logRow(tx, u.name, "paid queued", inv, clean(ref + " · " + method + " · " + date, 200), Date.now());
+  });
+  pullSoon();
+  return { ok: true, at: stamp().slice(0, 16) };
+}
+/* 11 Dec (bot thread): the bot records a payment only when the money is in the bank (an unused Hong Leong credit email of that amount).
+   "money not in the bank yet" is a waiting state: send the same payment (same ref, same receipt) again once the bank email is in. */
+async function paidRetry(tok: unknown, invIn: unknown) {
+  const u = await user(tok); if (!canInv(u)) throw new UserErr("Only managers and customer-facing staff can open this.");
+  const inv = String(invIn), o = ((await cfg("orders")) || []).find((x: Row) => x.invoice === inv); if (!o) throw new UserErr("Order " + inv + " not found.");
+  if (payOf(o) !== "unpaid") throw new UserErr("This invoice is already " + (payOf(o) === "paid" ? "paid" : "cancelled") + ".");
+  const bp = o.botPaid as Row | null; if (!bp || !/not in the bank/i.test(String(bp.res || ""))) throw new UserErr("Nothing to try again. Record the payment with the form.");
+  const L = (await sql`select at, detail from log where ref = ${inv} and action = 'paid queued' order by (sheet_row < 0), abs(sheet_row)`) as unknown as Row[], last = L.pop();
+  if (!last) throw new UserErr("Record the payment with the form.");
+  if (Date.now() - new Date(String(last.at).replace(" ", "T") + "+08:00").getTime() < 5 * 60000 && String(bp.at || "") < String(last.at || "").slice(0, 16)) throw new UserErr("Already sent again at " + String(last.at).slice(11, 16) + ". Wait for the bot (about 5 minutes).");
+  const [ref, method, date] = String(last.detail || "").split(" · ");
+  const ps = ((await sql`select path from photo_store where tab = 'Deliveries' and key = ${"rcpt_" + inv} and col = 'receipt'`) as unknown as Row[])[0];
+  if (!ps || !ref) throw new UserErr("Attach the receipt again with the form.");
+  const path = String(ps.path), url = await stSign(path);
+  await sql.begin(async (tx) => {
+    await photoJob(tx, "Deliveries", "rcpt_" + inv, "receipt", path, url, "BEKU payment receipts", safe(inv + "_" + ref).slice(0, 80) + ".jpg", false);
+    await jobRow(tx, { job: "notify", a: ["paid", inv, o.customer, JSON.stringify({ ref, method: method === "qr" ? "qr" : "bank", date: date || todayIso(), by: u.name }), "", "", "sb:" + path] });
+    await logRow(tx, u.name, "paid queued", inv, clean(ref + " · " + (method || "bank") + " · " + (date || todayIso()) + " · retry", 200), Date.now());
   });
   pullSoon();
   return { ok: true, at: stamp().slice(0, 16) };
@@ -1510,6 +1532,9 @@ async function stPut(path: string, p: { type: string; bytes: Uint8Array }) {
   if (!SB_URL || !SB_SVC) throw new Error("no storage key");
   const r = await fetch(SB_URL + "/storage/v1/object/photos/" + path, { method: "POST", headers: { Authorization: "Bearer " + SB_SVC, apikey: SB_SVC, "Content-Type": p.type, "x-upsert": "true" }, body: p.bytes });
   if (!r.ok) throw new Error("storage " + r.status + " " + (await r.text()).slice(0, 120));
+  return await stSign(path);
+}
+async function stSign(path: string) {
   const s = await fetch(SB_URL + "/storage/v1/object/sign/photos/" + path, { method: "POST", headers: { Authorization: "Bearer " + SB_SVC, apikey: SB_SVC, "Content-Type": "application/json" }, body: JSON.stringify({ expiresIn: 7 * 86400 }) });
   if (!s.ok) throw new Error("storage sign " + s.status);
   const j = await s.json(); return SB_URL + "/storage/v1" + String(j.signedURL || j.signedUrl);
