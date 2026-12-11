@@ -2440,6 +2440,7 @@ function api(fn, ...args) {
     return net;
   }
   if (!/^(catalog|login|logout|me|photoData|deliveryPhotoData|monthReport|deliveryHistory|loginCA|printLog)$/.test(fn)) { for (const k in RC) delete RC[k]; rcSave(); }
+  if (SB_DIRTY && fn !== 'pull' && !RD[fn]) { SB_DIRTY = false; return api0('pull').catch(() => {}).then(() => api0(fn, ...args)); }   // 11 Dec: an Apps Script save right after a Supabase save sees it in the sheet
   return api0(fn, ...args);
 }
 function api0(fn, ...args) {
@@ -2459,13 +2460,14 @@ fetch('https://wjmxczrwkmgvyjapwkqc.supabase.co/functions/v1/beku', { method: 'P
   .then(r => r.json()).then(j => { if (!j.ok) return; const m = {}; (j.result || []).forEach(f => { if (SB_SHADOW[f] || SB_W[f]) m[f] = 1; }); SB_LIVE = m; try { localStorage.setItem('beku_sblive', JSON.stringify(m)); } catch (e) {} }).catch(() => {});
 /* step 3 (8 Dec): saves made in Supabase first (Apps Script copies them into the sheet within seconds). On when listed in config 'live';
    localStorage beku_sbw = '1' turns it on for one phone only, for testing. Any error: the save goes to Apps Script as before. */
-const SB_W = { scanSave: 1, checkResolve: 1, voidCartons: 1, cancelBatch: 1 };
+const SB_W = { scanSave: 1, checkResolve: 1, voidCartons: 1, cancelBatch: 1, pick: 1, unpick: 1 };
+let SB_DIRTY = false;
 /* 9 Dec: a save that runs on Supabase when switched on (config 'live'), else on Apps Script. Same arguments, same answer. */
 function save(fn, ...args) { if (!sbW(fn)) return api(fn, ...args); for (const k in RC) delete RC[k]; rcSave(); return sbSave(fn, args, fn, args); }
 const sbW = f => !!(SB_LIVE[f] || localStorage.getItem('beku_sbw') === '1');
 function sbSave(fn, args, gasFn, gasArgs) {
-  return sbWait().then(() => sbRead(fn, args)).then(x => { if (!x.j.ok) throw (x.j.error === 'GAS' ? 1 : 0); return x.j.result; })
-    .catch(e => e === 1 ? api(gasFn, ...gasArgs) : api('pull').catch(() => {}).then(() => api(gasFn, ...gasArgs)));   // copy any half-done Supabase save into the sheet first
+  return sbWait().then(() => sbRead(fn, args)).then(x => { if (!x.j.ok) { if (x.j.user) { const er = new Error(x.j.error); er.server = true; er.user = true; throw er; } throw (x.j.error === 'GAS' ? 1 : 0); } SB_DIRTY = true; return x.j.result; })
+    .catch(e => e && e.user ? Promise.reject(e) : e === 1 ? api(gasFn, ...gasArgs) : api('pull').catch(() => {}).then(() => api(gasFn, ...gasArgs)));   // user: a rule message from Supabase, shown as is   // copy any half-done Supabase save into the sheet first
 }
 const SB_PEND = new Set();
 const sbWait = () => SB_PEND.size ? Promise.race([Promise.allSettled([...SB_PEND]), new Promise(r => setTimeout(r, 1500))]) : Promise.resolve();
@@ -3158,8 +3160,8 @@ async function scanView(target) {
 }
 async function pickInto(del, id, say) {
   try {
-    let r = await api('pick', S.tok, del, id, false);
-    if (r.warn) { if (!confirm(r.warn + '\n\nOK = add it anyway. Cancel = skip it.')) { say('Skipped ' + esc(id) + '. Scan an older carton.'); toast('Skipped ' + id); return; } r = await api('pick', S.tok, del, id, true); }
+    let r = await save('pick', S.tok, del, id, false);
+    if (r.warn) { if (!confirm(r.warn + '\n\nOK = add it anyway. Cancel = skip it.')) { say('Skipped ' + esc(id) + '. Scan an older carton.'); toast('Skipped ' + id); return; } r = await save('pick', S.tok, del, id, true); }
     const n = r.info ? r.info.count : 0, inf = r.info || {};
     const prog = (inf.need || []).map(i => '<div style="display:flex;justify-content:space-between;gap:8px;padding:4px 0"><span>' + esc(i.name) + '</span><b style="color:' + (i.got === i.n ? 'var(--pistachio-d)' : 'inherit') + '">' + i.got + ' / ' + i.n + (i.got === i.n ? ' ✓' : '') + '</b></div>').join('');
     const list = (inf.lines || []).map(l => l.cartons.slice().reverse().map(c => '<div style="padding:5px 0;border-top:1px solid rgba(0,0,0,.08)">✓ <b>' + esc(c.carton) + '</b> <span style="color:var(--muted)">· ' + esc(l.name) + (c.bestBefore ? ' · BB ' + esc(c.bestBefore) : '') + '</span></div>').join('')).join('');
@@ -3509,7 +3511,7 @@ async function whView() {
 /* ---------------- monthly report ---------------- */
 async function reportView(ym) {
   app.innerHTML = hdr('monthly report', '#stock') + '<div class="wrap"><div class="card">Loading…</div></div>';
-  const r = await api('monthReport', S.tok, ym || '');
+  const r = await sbRead('monthReport', [S.tok, ym || '']).then(x => x.j.ok ? x.j.result : api('monthReport', S.tok, ym || ''));   // 11 Dec: Supabase report with the extra sections; Apps Script if it fails
   const sec = (t, arr, unit) => '<div class="line tbl" style="padding:0"><div style="font-weight:700"><span>' + t + '</span><b>' + arr.reduce((a, x) => a + x.n, 0) + ' ' + unit + '</b></div>' + (arr.length ? arr.map(x => '<div><span>' + esc(title(x.name)) + '</span><b>' + x.n + '</b></div>').join('') : '<div><span class="sub">none</span><b></b></div>') + '</div>';
   app.innerHTML = hdr('monthly report', '#stock') + '<div class="wrap">' +
     '<label class="lb">Month<input type="month" id="rym" value="' + esc(r.ym) + '" style="width:100%;min-height:52px;border-radius:16px;border:2px solid var(--hair);background:var(--milk);font:500 17px DM Sans,sans-serif;padding:0 14px;box-sizing:border-box"></label>' +
@@ -3519,6 +3521,12 @@ async function reportView(ym) {
     '<div class="line tbl" style="padding:0"><div style="font-weight:700"><span>Lost / damaged</span><b>' + r.loss.length + '</b></div>' + r.loss.map(x => '<div><span style="font-size:13px">' + esc(x) + '</span><b></b></div>').join('') + '</div>' +
     sec('In stock now', r.stock, 'ctn') +
     (r.expired.length ? '<div class="alert r"><b>Expired still in stock:</b> ' + r.expired.map(esc).join(', ') + '</div>' : '') +
+    (r.byLoc ? '<div class="line tbl" style="padding:0"><div style="font-weight:700"><span>Stock by location</span><b>ctn</b></div>' + r.byLoc.map(l => '<div style="font-weight:700;background:var(--milk)"><span>' + esc(l.loc) + '</span><b>' + l.n + '</b></div>' + l.items.map(x => '<div><span>' + esc(title(x.name)) + '</span><b>' + x.n + '</b></div>').join('')).join('') + '</div>' : '') +
+    (r.deliveryList ? '<div class="line tbl" style="padding:0"><div style="font-weight:700"><span>Deliveries sent</span><b>' + r.deliveryList.length + '</b></div>' + (r.deliveryList.length ? r.deliveryList.map(d => '<div><span style="font-size:13px">' + esc(dmyIso(d.date)) + ' · <b>' + esc(d.invoice || d.id) + '</b> · ' + esc(d.customer) + (d.delivered ? ' · delivered ' + esc(dmyIso(d.delivered)) : '') + '</span><b>' + d.n + '</b></div>').join('') : '<div><span class="sub">None</span><b></b></div>') + '</div>' : '') +
+    (r.unpacked ? '<div class="line tbl" style="padding:0"><div style="font-weight:700"><span>Unpacked / taken out</span><b>' + r.unpacked.length + '</b></div>' + (r.unpacked.length ? r.unpacked.map(x => '<div><span style="font-size:13px">' + esc(dmyIso(x.at.slice(0, 10))) + ' · <b>' + esc(x.carton) + '</b>' + (x.name ? ' · ' + esc(x.name) : '') + '<br><span class="sub">' + esc(x.why || 'no reason given') + ' · ' + esc(title(x.by || '')) + '</span></span><b></b></div>').join('') : '<div><span class="sub">None</span><b></b></div>') + '</div>' : '') +
+    (r.voids ? '<div class="line tbl" style="padding:0"><div style="font-weight:700"><span>Voided labels</span><b>' + r.voids.reduce((a, v) => a + v.n, 0) + '</b></div>' + (r.voids.length ? r.voids.map(v => '<div><span style="font-size:13px">' + esc(dmyIso(v.at.slice(0, 10))) + ' · <b>' + esc(v.batch) + '</b><br><span class="sub">' + esc(v.why) + ' · ' + esc(title(v.by || '')) + '</span></span><b>' + v.n + '</b></div>').join('') : '<div><span class="sub">None</span><b></b></div>') + '</div>' : '') +
+    (r.checks ? '<div class="line tbl" style="padding:0"><div style="font-weight:700"><span>Stock checks</span><b>' + r.checks.length + '</b></div>' + (r.checks.length ? r.checks.map(k => '<div><span style="font-size:13px">' + esc(dmyIso(k.at.slice(0, 10))) + ' · <b>' + esc(k.id) + '</b> · ' + esc(k.loc) + ' · ' + esc(title(k.by || '')) + (k.fixes.length ? '<br><span class="sub">' + k.fixes.map(f => esc(f.what) + ': ' + esc(f.detail)).join('<br>') + '</span>' : '') + '</span><b>' + (k.found == null ? '' : k.found + '/') + k.expected + '</b></div>').join('') : '<div><span class="sub">None</span><b></b></div>') + '</div>' : '') +
+    (r.transfers ? '<div class="line tbl" style="padding:0"><div style="font-weight:700"><span>Transfers</span><b>' + r.transfers.length + '</b></div>' + (r.transfers.length ? r.transfers.map(t => '<div><span style="font-size:13px">' + esc(dmyIso(t.at)) + ' · <b>' + esc(t.id) + '</b> · ' + esc(t.from) + ' → ' + esc(t.to) + '<br><span class="sub">' + esc(t.status) + ' · received ' + t.received + (t.missing ? ' · <b style="color:#E5484D">' + t.missing + ' missing</b>' : '') + '</span></span><b>' + t.n + '</b></div>').join('') : '<div><span class="sub">None</span><b></b></div>') + '</div>' : '') +
     '<div class="sub" style="font-size:12px">The report for last month is posted to the BEKU ORDER group by itself on the 1st.</div></div>';
   $('#rym').onchange = () => reportView($('#rym').value);
 }
@@ -3749,7 +3757,7 @@ async function deliveryView(id) {
       '<button class="btn s" id="cx" style="min-height:44px;font-size:14px;color:var(--bubblegum-d)">Cancel this delivery</button>' : (d.photo ? '<div class="eb">Dispatch photo</div><img class="dpv" alt="Dispatch photo" style="width:100%;max-height:260px;object-fit:cover;border-radius:16px;background:#eee;min-height:160px"><div class="sub" style="font-size:13px">by ' + esc(title(d.photoBy)) + ' · ' + esc(d.photoAt.slice(0, 16)) + '</div>' : '') + delivHtml + '<div id="rep"></div>') +
     '</div>';
   foldMore();
-  app.querySelectorAll('[data-un]').forEach(bt => bt.onclick = async () => { if (!confirm('Take ' + bt.dataset.un + ' out of this delivery? Put it back in the freezer.')) return; try { await api('unpick', S.tok, id, bt.dataset.un); deliveryView(id); } catch (e) { fail(e); } });
+  app.querySelectorAll('[data-un]').forEach(bt => bt.onclick = async () => { if (!confirm('Take ' + bt.dataset.un + ' out of this delivery? Put it back in the freezer.')) return; try { await save('unpick', S.tok, id, bt.dataset.un); deliveryView(id); } catch (e) { fail(e); } });
   const dpv = $('.dpv'); if (dpv) { const k = 'D_' + id + '_' + d.photoAt; const show = src => { dpv.src = src; dpv.style.minHeight = ''; dpv.onclick = e => { e.preventDefault(); e.stopPropagation(); showPhoto(src, d.customer + ' · dispatch'); }; };
     if (PV[k]) show(PV[k]); else api('deliveryPhotoData', S.tok, id).then(r => { PV[k] = r.data; show(r.data); }).catch(() => {}); }
   ['#dpi', '#dpg'].forEach(sel => { const inp = $(sel); if (inp) inp.onchange = async () => {

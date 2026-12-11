@@ -612,8 +612,120 @@ async function cancelBatch(tok: unknown, idIn: unknown, reason: unknown) {
   pullSoon();
   return { cancelled: true };
 }
-const WRITES: Record<string, (...a: any[]) => Promise<unknown>> = { scanSave, checkResolve, voidCartons, cancelBatch };
-const READS: Record<string, (...a: any[]) => Promise<unknown>> = { stock, batches, batchGet, carton, deliveries, toMake, transfers, transferGet, checkStatus, checkGet, scanCheck, ordersToPack, ordersNew, deliveryGet, whOverview };
+/* 11 Dec (Alfred: "move and on"): pick / unpick saved here first, same rules and messages as Apps Script pick / unpick.
+   A pick that completes an order throws GASPULL: the page copies the outbox into the sheet and lets Apps Script save that last carton,
+   because Apps Script sends the ORDER PACKED message to the WhatsApp group. Rule errors come back with user: true (no fallback). */
+class UserErr extends Error {}
+async function pick(tok: unknown, idIn: unknown, cidIn: unknown, force: unknown) {
+  const u = await user(tok), id = String(idIn), cid = clean(cidIn, 40).toUpperCase(), today = todayIso();
+  const r = await sql.begin(async (tx) => {
+    const v = Date.now();
+    const d = ((await tx`select * from deliveries where id = ${id} for update`) as unknown as Row[])[0]; if (!d) throw new UserErr("Delivery not found.");
+    if (d.status !== "open") throw new UserErr("This delivery is already " + d.status + ".");
+    if (d.need && !d.confirmedAt) throw new UserErr("Confirm the order first.");
+    const c = ((await tx`select * from cartons where carton = ${cid} for update`) as unknown as Row[])[0]; if (!c) throw new UserErr("Carton not found: " + cid);
+    const b = ((await tx`select * from batches where batch = ${c.batch}`) as unknown as Row[])[0] || {};
+    if (c.status === "void") throw new UserErr(cid + " is void. Do not send it.");
+    if (c.delivery === id && c.status === "picked") return { already: true } as Row;
+    if (c.status === "picked") throw new UserErr(cid + " is already in delivery " + c.delivery + ".");
+    if (c.status === "sent") throw new UserErr(cid + " was already sent (" + c.delivery + ").");
+    if (c.status !== "packed") throw new UserErr(cid + " has no packing photos yet. Finish packing first.");
+    if (String(b.bestBefore) < today) throw new UserErr(cid + " is past its best-before date (" + dmy(String(b.bestBefore)) + "). Do not send.");
+    const mine = (await tx`select c.carton, c.batch, c.status, c.delivery from cartons c where c.delivery = ${id} and c.status in ('picked', 'sent') order by c.sheet_row nulls last`) as unknown as Row[];
+    const bids = [...new Set(mine.map((x) => x.batch).concat([c.batch]))];
+    const bs = bmapOf((await tx`select * from batches where batch = any(${bids})`) as unknown as Row[]);
+    if (!force && d.need) {
+      let need: Row[] = []; try { need = JSON.parse(d.need); } catch { /* */ }
+      const it = need.find((i) => i.sku === b.sku);
+      if (need.length && !it) return { warn: tc(b.name) + " is NOT in order " + (d.invoice || d.ref) + ". Add it anyway?", carton: cid } as Row;
+      if (it) { const got = mine.filter((x) => x.status === "picked" && bs[x.batch] && bs[x.batch].sku === b.sku).length; if (got >= +it.n) return { warn: "Order " + (d.invoice || d.ref) + " needs only " + it.n + " carton(s) of " + tc(b.name) + " and you already have " + got + ". Add one more anyway?", carton: cid } as Row; }
+    }
+    if (!force) {
+      const older = (await tx`select x.carton, x.batch from cartons x join batches y on y.batch = x.batch where x.status = 'packed' and x.carton <> ${cid} and y.sku = ${b.sku} and y.ctype = ${b.ctype} and y."bestBefore" < ${String(b.bestBefore)} and y."bestBefore" >= ${today} order by x.sheet_row nulls last`) as unknown as Row[];
+      if (older.length) {
+        const ob = ((await tx`select batch, "bestBefore" from batches where batch = ${older[0].batch}`) as unknown as Row[])[0];
+        return { warn: "Older stock first: " + older.length + " carton(s) of " + tc(b.name) + " have an earlier best-before (" + dmy(String(ob.bestBefore)) + ", batch " + ob.batch + "). Send those first?", carton: cid } as Row;
+      }
+    }
+    if (d.need && !d.packedAt) {   // would this carton complete the order? Then Apps Script saves it (ORDER PACKED message)
+      const info = deliveryInfo(d, mine.concat([{ carton: cid, batch: c.batch, status: "picked", delivery: id }]), bs);
+      if (info.need.length && info.complete) throw new Error("GASPULL");
+    }
+    await setRow(tx, "cartons", cid, { status: "picked", delivery: id, updatedAt: stamp() }, v);
+    await logRow(tx, u.name, "pick", id, cid + (force ? " (newer first, confirmed)" : ""), v);
+    return { picked: cid, name: tc(b.name) } as Row;
+  });
+  if (r.warn) return r;
+  if (r.already) {
+    const [D, C, B] = await Promise.all([rows("Deliveries"), rows("Cartons"), rows("Batches")]);
+    return { already: true, info: deliveryInfo(D.find((x) => x.id === id)!, C, bmapOf(B)) };
+  }
+  pullSoon();
+  return { picked: r.picked, name: r.name, info: await deliveryGet(tok, id) };
+}
+async function unpick(tok: unknown, idIn: unknown, cidIn: unknown) {
+  const u = await user(tok), id = String(idIn), cid = clean(cidIn, 40).toUpperCase();
+  await sql.begin(async (tx) => {
+    const v = Date.now();
+    const d = ((await tx`select status from deliveries where id = ${id} for update`) as unknown as Row[])[0]; if (!d || d.status !== "open") throw new UserErr("This delivery cannot be changed.");
+    const c = ((await tx`select carton from cartons where carton = ${cid} and delivery = ${id} and status = 'picked' for update`) as unknown as Row[])[0]; if (!c) throw new UserErr("Carton not in this delivery.");
+    await setRow(tx, "cartons", cid, { status: "packed", delivery: "", updatedAt: stamp() }, v);
+    await logRow(tx, u.name, "unpick", id, cid, v);
+  });
+  pullSoon();
+  return await deliveryGet(tok, id);
+}
+/* 11 Dec (Alfred 9 Dec: monthly report with unpacked/void + reasons, stock check results + corrections, transfers, stock by location,
+   deliveries with invoice no.). Same packed / sent / customers / loss / stock / expired counts as Apps Script monthReport, plus those sections. */
+async function monthReport(tok: unknown, ymIn: unknown) {
+  await user(tok);
+  const ym = /^\d{4}-\d{2}$/.test(String(ymIn || "")) ? String(ymIn) : todayIso().slice(0, 7), today = todayIso();
+  const [B, cs, ds, T, K, CAT, L] = await Promise.all([rows("Batches"), rows("Cartons"), rows("Deliveries"), rows("Transfers"), rows("Checks"), cfg("catalog"),
+    sql`select at, who, action, ref, detail from log where left(at, 7) = ${ym} order by (sheet_row < 0), abs(sheet_row)` as unknown as Promise<Row[]>]);
+  const bs = bmapOf(B), inM = (v: unknown) => String(v || "").slice(0, 7) === ym;
+  const nm = (sku: string) => tc(((CAT as Row[]).find((x) => x.sku === sku) || {}).name || sku);
+  const packed: Record<string, number> = {}, sent: Record<string, number> = {}, cust: Record<string, number> = {}, loss: string[] = [];
+  cs.forEach((c) => { const b = bs[c.batch]; if (!b) return;
+    if (c.status !== "void" && c.photoAt && inM(c.photoAt) && c.photo1) packed[b.sku] = (packed[b.sku] || 0) + 1;
+    if ((c.status === "lost" || c.status === "damaged") && inM(c.updatedAt)) loss.push(c.carton + " · " + nm(b.sku) + " · " + c.status);
+  });
+  const sentDs = ds.filter((d) => d.status === "sent" && inM(d.sentAt));
+  const dl = sentDs.map((d) => { const mine = cs.filter((c) => c.delivery === d.id && c.status === "sent"); mine.forEach((c) => { const b = bs[c.batch]; if (!b) return; sent[b.sku] = (sent[b.sku] || 0) + 1; cust[d.customer] = (cust[d.customer] || 0) + 1; });
+    return { id: d.id, customer: d.customer, invoice: d.invoice || d.ref || "", date: String(d.sentAt).slice(0, 10), by: d.sentBy || "", n: mine.length, delivered: d.deliveredAt ? String(d.deliveredAt).slice(0, 10) : "" }; })
+    .sort((a, b) => a.date.localeCompare(b.date) || a.id.localeCompare(b.id));
+  const st: Record<string, number> = {}, exp: string[] = [], loc: Record<string, Record<string, number>> = {};
+  cs.forEach((c) => { const b = bs[c.batch]; if (!b || c.status !== "packed" || b.status === "cancelled") return; st[b.sku] = (st[b.sku] || 0) + 1; if (String(b.bestBefore) < today && exp.indexOf(b.batch) < 0) exp.push(b.batch);
+    const l = locName(c.location); (loc[l] = loc[l] || {})[b.sku] = (loc[l][b.sku] || 0) + 1; });
+  const arr = (o: Record<string, number>) => Object.keys(o).sort().map((k) => ({ name: nm(k), n: o[k] }));
+  const label = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"][+ym.slice(5, 7) - 1] + " " + ym.slice(0, 4);
+  /* unpacked / void: 'unpack' (carton taken out of stock, with reason), 'void' with a transfer ref and "| reason", packing voids per batch, cancelled batches */
+  const cname = (cid: string) => { const c = cs.find((x) => x.carton === cid), b = c && bs[c.batch]; return b ? nm(b.sku) : ""; };
+  const unpacked: Row[] = [], voids: Row[] = [];
+  L.forEach((l) => {
+    const at = String(l.at).slice(0, 16), s = String(l.detail || "");
+    if (l.action === "unpack") unpacked.push({ at, by: l.who, carton: l.ref, name: cname(String(l.ref)), why: s.replace(/^unpacked:\s*/, "") });
+    else if (l.action === "void" && s.indexOf("|") >= 0) { const k = s.indexOf("|"), why = s.slice(k + 1).replace(/^\s*unpacked:\s*/, "").trim(); s.slice(0, k).split(/\s+/).filter(Boolean).forEach((cid) => unpacked.push({ at, by: l.who, carton: cid, name: cname(cid), why: why + " · " + l.ref })); }
+    else if (l.action === "void") { const ids = s.split(/\s+/).filter(Boolean); if (ids.length) voids.push({ at, by: l.who, batch: l.ref, n: ids.length, why: "label not used (packing)" }); }
+    else if (l.action === "cancel batch") voids.push({ at, by: l.who, batch: l.ref, n: cs.filter((c) => c.batch === l.ref).length, why: "batch cancelled" + (s ? ": " + s : "") });
+  });
+  /* stock checks finished this month + every correction made on them */
+  const checks = K.filter((k) => k.status === "done" && inM(k.doneAt)).sort((a, b) => String(a.doneAt).localeCompare(String(b.doneAt))).map((k) => {
+    const done = L.filter((l) => l.ref === k.id && l.action === "stock check done").pop(), m = /^(\d+)\/(\d+)/.exec(String(done ? done.detail : "")) || [];
+    const fix = L.filter((l) => l.ref === k.id && /^stock check (swap|found|lost|damaged)/.test(String(l.action))).map((l) => ({ at: String(l.at).slice(0, 16), by: l.who, what: String(l.action).replace(/^stock check /, ""), detail: String(l.detail || "") }));
+    return { id: k.id, loc: locName(k.location), at: String(k.doneAt).slice(0, 16), by: k.doneBy, found: m[1] ? +m[1] : null, expected: m[2] ? +m[2] : String(k.expected || "").split(" ").filter(Boolean).length, fixes: fix };
+  });
+  /* transfers made this month */
+  const recv: Record<string, number> = {}; L.forEach((l) => { if (l.action === "transfer receive") recv[l.ref] = (recv[l.ref] || 0) + 1; });
+  const trs = T.filter((t) => t.status !== "cancelled" && inM(t.createdAt)).map((t) => {
+    const transit = cs.filter((c) => c.delivery === t.id && c.status === "transit").length, miss = String(t.missing || "").split(" ").filter(Boolean).length;
+    return { id: t.id, from: t.from, to: t.to, status: t.status, at: String(t.sentAt || t.createdAt).slice(0, 10), n: (recv[t.id] || 0) + transit, received: recv[t.id] || 0, missing: miss };
+  });
+  return { ym: ym, label: label, packed: arr(packed), sent: arr(sent), customers: Object.keys(cust).sort((a, b) => cust[b] - cust[a]).map((k) => ({ name: k, n: cust[k] })), loss: loss, stock: arr(st), expired: exp, deliveries: sentDs.length,
+    deliveryList: dl, unpacked: unpacked, voids: voids, checks: checks, transfers: trs,
+    byLoc: Object.keys(loc).sort().map((l) => ({ loc: l, n: Object.keys(loc[l]).reduce((a, k) => a + loc[l][k], 0), items: arr(loc[l]) })) };
+}
+const WRITES: Record<string, (...a: any[]) => Promise<unknown>> = { scanSave, checkResolve, voidCartons, cancelBatch, pick, unpick };
+const READS: Record<string, (...a: any[]) => Promise<unknown>> = { stock, batches, batchGet, carton, deliveries, toMake, transfers, transferGet, checkStatus, checkGet, scanCheck, ordersToPack, ordersNew, deliveryGet, whOverview, monthReport };
 /* shadow mode: the page sends whether the Supabase answer matched the Apps Script one */
 async function shadow(b: Row) {
   const u = await user(b.tok);
@@ -634,7 +746,7 @@ Deno.serve(async (req) => {
     else if (READS[b.fn]) res = { ok: true, result: await READS[b.fn](...(Array.isArray(b.args) ? b.args : [])) };
     else throw new Error("Unknown action.");
   } catch (e) {
-    res = { ok: false, error: String((e as Error)?.message || e) };
+    res = { ok: false, error: String((e as Error)?.message || e), user: e instanceof UserErr || undefined };   // user: a rule message to show as is (no Apps Script retry)
   }
   return new Response(JSON.stringify(res), { headers: { ...h, "Content-Type": "application/json" } });
 });
