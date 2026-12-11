@@ -62,6 +62,8 @@ const isWh = (l: unknown) => /warehouse/i.test(String(l || ""));
 const isMgr = (u: { role?: string }) => /owner|manager|office|admin|director/.test(String(u.role || ""));
 /* 11 Dec (Alfred): a 'checker' sign-in only sees the bot's draft invoices (no prices) and can mark them Ready. Every other call is refused. */
 const isChecker = (u: { role?: string }) => /checker/.test(String(u.role || ""));
+/* Alfred 11 Dec: bot drafts & payments page = manager roles or a customer-facing role (Team role with sales / customer / front / foh in it) */
+const canInv = (u: { role?: string }) => isMgr(u) || /sales|customer|front|foh/.test(String(u.role || ""));
 const CHECKER_FNS: Record<string, 1> = { draftsToCheck: 1, orderReady: 1, me: 1, catalog: 1, draftEdit: 1, invoicePaid: 1 };
 const ROLE_C = new Map<string, { r: string; t: number }>();
 async function checkerGate(fn: string, tok: unknown) {
@@ -1238,9 +1240,8 @@ async function readyQueue(tok: unknown, idIn: unknown) {
   return { ok: true, at: stamp().slice(0, 16) };
 }
 async function orderReady(tok: unknown, invIn: unknown) {
-  const u = await user(tok); if (!isMgr(u) && !isChecker(u)) throw new UserErr("Managers only.");
+  const u = await user(tok); if (!canInv(u)) throw new UserErr("Managers only.");
   const invoice = String(invIn), o = ((await cfg("orders")) || []).find((x: Row) => x.invoice === invoice); if (!o) throw new UserErr("Order " + invoice + " not found. The bot may have replaced the draft: refresh the list.");
-  if (!isMgr(u) && !o.check) throw new UserErr("This invoice does not need checking any more.");
   if (!o.draft && !o.check) throw new UserErr("This invoice is not a draft any more.");
   if (!/^INV-\d+/i.test(invoice)) throw new UserErr("Only Bukku invoices (INV-…) can be marked Ready.");
   await sql.begin(async (tx) => {
@@ -1254,7 +1255,7 @@ async function orderReady(tok: unknown, invIn: unknown) {
    check = bot Orders "Bukku result" starts "DRAFT created" or "HELD" and source is the customer group or the website (Apps Script V99). No prices. */
 const noMoney = (s: unknown) => String(s || "").replace(/(RM|S\$|SGD|MYR)\s?-?[\d,]+(\.\d+)?/gi, "$1 …");
 async function draftsToCheck(tok: unknown) {
-  const u = await user(tok); if (!isMgr(u) && !isChecker(u)) throw new UserErr("Not allowed.");
+  const u = await user(tok); if (!canInv(u)) throw new UserErr("Only managers and customer-facing staff can open this.");   // Alfred 11 Dec: manager or customer-facing role only
   const [ALL0, CAT0] = await Promise.all([cfg("orders"), cfg("catalog")]);
   const ALL: Row[] = ALL0 || [], CAT: Row[] = (CAT0 || []).filter((p: Row) => !p.private);
   const ORD: Row[] = ALL.filter((o: Row) => o.check);
@@ -1281,7 +1282,7 @@ async function draftsToCheck(tok: unknown) {
 /* 11 Dec (Alfred): the checker fixes item / pack / quantity of a bot draft (never the price). The bot rebuilds the Bukku draft at the
    customer's own price (job 'draftEdit' in the bot tab 'BEKU packing'; the INV number changes). */
 async function draftEdit(tok: unknown, invIn: unknown, linesIn: unknown) {
-  const u = await user(tok); if (!isMgr(u) && !isChecker(u)) throw new UserErr("Not allowed.");
+  const u = await user(tok); if (!canInv(u)) throw new UserErr("Only managers and customer-facing staff can open this.");   // Alfred 11 Dec: manager or customer-facing role only
   const inv = String(invIn), o = ((await cfg("orders")) || []).find((x: Row) => x.invoice === inv); if (!o) throw new UserErr("Order " + inv + " not found. The bot may have replaced the draft: refresh the list.");
   if (!o.check) throw new UserErr("Only drafts the bot made can be changed here. Change this one in Bukku.");
   const CAT: Row[] = (await cfg("catalog")) || [], arr = Array.isArray(linesIn) ? linesIn as Row[] : [];
@@ -1304,7 +1305,7 @@ async function draftEdit(tok: unknown, invIn: unknown, linesIn: unknown) {
    with the receipt (job 'paid'); its paid watcher then marks the order Paid, sends "payment received" and the PowerPro release follows.
    The receipt goes to Supabase Storage, then Apps Script copies it to Drive folder "BEKU payment receipts" before the job reaches the bot. */
 async function invoicePaid(tok: unknown, invIn: unknown, refIn: unknown, methodIn: unknown, dateIn: unknown, data: unknown) {
-  const u = await user(tok); if (!isMgr(u) && !isChecker(u)) throw new UserErr("Not allowed.");
+  const u = await user(tok); if (!canInv(u)) throw new UserErr("Only managers and customer-facing staff can open this.");   // Alfred 11 Dec: manager or customer-facing role only
   const inv = String(invIn), o = ((await cfg("orders")) || []).find((x: Row) => x.invoice === inv); if (!o) throw new UserErr("Order " + inv + " not found.");
   if (!/^INV-\d+/i.test(inv)) throw new UserErr("Only Bukku invoices (INV-…) can be marked paid here.");
   if (o.draft || o.check) throw new UserErr("This invoice is still a draft. Check it and mark it Ready first.");
@@ -1323,7 +1324,7 @@ async function invoicePaid(tok: unknown, invIn: unknown, refIn: unknown, methodI
   pullSoon();
   return { ok: true, at: stamp().slice(0, 16) };
 }
-async function me(tok: unknown) { const u = await user(tok); return { name: u.name, role: u.role, checker: isChecker(u), mgr: isMgr(u) }; }
+async function me(tok: unknown) { const u = await user(tok); return { name: u.name, role: u.role, checker: isChecker(u), mgr: isMgr(u), inv: canInv(u) }; }
 async function deliveryDelivered(tok: unknown, idIn: unknown, note: unknown) {
   const u = await user(tok), id = String(idIn);
   await sql.begin(async (tx) => {
