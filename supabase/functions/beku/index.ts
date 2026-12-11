@@ -1262,13 +1262,15 @@ async function draftsToCheck(tok: unknown) {
   const PAY: Row[] = ALL.filter((o: Row) => /^INV-\d+/i.test(String(o.invoice)) && !o.check && !o.draft && payOf(o) === "unpaid");
   const L = ORD.length || PAY.length ? await logBy(ORD.concat(PAY).map((o) => String(o.invoice)), ["ready queued", "draft edit queued", "paid queued"]) : [];
   const lastAt = (id: string, a: string) => { const l = L.filter((x) => String(x.ref) === id && x.action === a).pop(); return l ? String(l.at || "").slice(0, 16) : ""; };
-  const ck = (p: Row) => (p.ct || []).map((c: Row) => String(c.t || "")).find((t: string) => /CTN 12|CTN 6|INDIV/i.test(t)) || ((p.ct || [])[0] || {}).t || "";
+  const ck = (p: Row) => { const c = (p.ct || [])[0] || {}; return c.pcs ? "carton of " + c.pcs : String(c.t || ""); };
+  const nm = (x: unknown) => String(x || "").toLowerCase().replace(/[–—]/g, "-").replace(/\s*-\s*(individual|retail)\s*$/, " ($1)").replace(/\s+/g, " ").trim();
+  const skuOf = (i: Row) => i.sku || ((CAT.find((p: Row) => nm(p.name) === nm(i.name)) || {}).sku || "");
   const list = ORD.map((o) => {
     const note = noMoney(o.note), res = noMoney(o.res);
     const warn = note.split("⚠").slice(1).map((x) => x.trim().replace(/\s+/g, " ")).filter(Boolean).map((x) => x.length > 240 ? x.slice(0, 237) + "…" : x);
     const ch = /(^|[^A-Z])(CHANGED[^\n]{0,200})/.exec(note); if (ch && !warn.some((w) => /CHANGED/.test(w))) warn.push(ch[2].trim());
     return { invoice: o.invoice, customer: o.customer, src: o.isWeb ? "web" : "group", date: o.date, deliveryDate: o.deliveryDate, ddDmy: o.deliveryDate ? dmy(String(o.deliveryDate)) : "",
-      items: (o.items || []).map((i: Row) => ({ name: i.name, n: +i.n || 0, sample: !!i.sample, detail: i.detail || "", known: !!i.sku || !!i.sample })),
+      items: (o.items || []).map((i: Row) => ({ name: i.name, sku: skuOf(i), n: +i.n || 0, sample: !!i.sample, detail: i.detail || "", known: !!skuOf(i) || !!i.sample })),
       warn, note, res, held: /^held/i.test(String(o.res || "")), readyAt: readyAtOf(L, String(o.invoice)), editAt: lastAt(String(o.invoice), "draft edit queued"), link: o.link || "" };
   }).sort((a, b) => String(a.deliveryDate || "9").localeCompare(String(b.deliveryDate || "9")) || String(a.invoice).localeCompare(String(b.invoice)));
   const pay = PAY.map((o) => ({ invoice: o.invoice, customer: o.customer, ddDmy: o.deliveryDate ? dmy(String(o.deliveryDate)) : "", deliveryDate: o.deliveryDate || "", amt: +o.amt || 0, status: clean(o.paid, 80), hold: !!o.hold, link: o.link || "", paidAt: lastAt(String(o.invoice), "paid queued") }))
