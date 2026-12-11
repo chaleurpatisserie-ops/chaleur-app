@@ -444,7 +444,10 @@ async function checkGet(tok: unknown, id: unknown) {
   const u = await user(tok);
   const [K, C, B, CAT, S] = await Promise.all([rows("Checks"), rows("Cartons"), rows("Batches"), cfg("catalog"), sql`select "check", carton, "by", at, verdict from checkscans where "check" = ${String(id)} order by (sheet_row < 0), abs(sheet_row)`]);
   const k = K.find((x) => x.id === id); if (!k) throw new Error("Stock check not found.");
-  const scans = (S as unknown as Row[]).filter((s) => s.verdict !== "removed"), bs = bmapOf(B);
+  return checkSum(k, C, bmapOf(B), CAT || [], S as unknown as Row[], isMgr(u));
+}
+function checkSum(k: Row, C: Row[], bs: Record<string, Row>, CAT: Row[], S: Row[], mgr: boolean) {
+  const scans = S.filter((s) => s.verdict !== "removed");
   const nm = (sku: string) => ((CAT as Row[]).find((x) => x.sku === sku) || {}).name;
   const exp = String(k.expected || "").split(" ").filter(Boolean), seen: Row = {}, odd: Row[] = [];
   scans.forEach((s) => { seen[s.carton] = s; });
@@ -457,7 +460,7 @@ async function checkGet(tok: unknown, id: unknown) {
   const expired = scans.map((s) => byId[s.carton]).filter((c) => c && bs[c.batch] && String(bs[c.batch].bestBefore) < today).map((c) => c.carton);
   return { id: k.id, status: k.status, startedBy: k.startedBy, startedAt: String(k.startedAt), doneBy: k.doneBy, doneAt: String(k.doneAt || ""), expected: exp.length,
     found: exp.length - missing.length, scanned: scans.length, products: Object.keys(prod).map((x) => prod[x]).sort((a, b) => String(a.sku).localeCompare(String(b.sku))),
-    missing: missing, odd: odd, expired: expired, resolved: k.resolved ? JSON.parse(k.resolved) : {}, mgr: isMgr(u), loc: locName(k.location) };
+    missing: missing, odd: odd, expired: expired, resolved: k.resolved ? JSON.parse(k.resolved) : {}, mgr: mgr, loc: locName(k.location) };
 }
 /* 8 Dec: instant check for a scanned carton (transfer load/receive, stock check). Same rules as Apps Script transferScan / checkScan;
    only for showing ✓ / ✗ at once. Apps Script still saves and has the last word. */
@@ -758,10 +761,11 @@ async function monthReport(tok: unknown, ymIn: unknown) {
     byLoc: Object.keys(loc).sort().map((l) => ({ loc: l, n: Object.keys(loc[l]).reduce((a, k) => a + loc[l][k], 0), items: arr(loc[l]) })) };
 }
 const WRITES: Record<string, (...a: any[]) => Promise<unknown>> = { scanSave, checkResolve, voidCartons, cancelBatch, pick, unpick, newBatch, cartonUnpack, closeBatch, transferNew, transferCancel, transferUnscan, transferSend, transferClose,
-  deliverySend, deliveryConfirm, orderConfirm, dateSet, dateConfirm, readyQueue, orderReady, deliveryDelivered, releaseUndo, orderSource };
+  deliverySend, deliveryConfirm, orderConfirm, dateSet, dateConfirm, readyQueue, orderReady, deliveryDelivered, releaseUndo, orderSource,
+  checkStart, checkMove, checkFinish, checkCancel };
 /* 11 Dec (Alfred: "move all to supabase ... everything within 0.2 s"): new batch and unpack saved here first, same rules and messages as Apps Script. */
 // deno-lint-ignore no-explicit-any
-async function insRows(tx: any, tab: "cartons" | "batches" | "transfers", list: Row[], v: number) {
+async function insRows(tx: any, tab: "cartons" | "batches" | "transfers" | "checks", list: Row[], v: number) {
   const now = new Date(), key = tab === "cartons" ? "carton" : tab === "batches" ? "batch" : "id";
   const got = (await tx`insert into ${tx(tab)} ${tx(list.map((r) => ({ ...r, src_v: v, synced_at: now })))} returning *`) as unknown as Row[];
   for (const r of got) await tx`insert into outbox (tab, key, row) values (${tab}, ${String(r[key])}, ${tx.json(plain(tab, r))})`;
@@ -1127,6 +1131,94 @@ async function orderSource(tok: unknown, idIn: unknown, srcIn: unknown) {
   });
   pullSoon();
   return { id: id, source: src };
+}
+/* 11 Dec: stock check start / move / finish / cancel saved here first, same rules, report text and message as Apps Script.
+   The scans already live here (checkscans), so the finish report counts every scan, even ones not yet copied into the sheet. */
+const expAt = (C: Row[], bs: Record<string, Row>, loc: string) => C.filter((c) => (c.status === "packed" || c.status === "picked") && locName(c.location).toUpperCase() === loc.toUpperCase() && bs[c.batch] && bs[c.batch].status !== "cancelled").map((c) => c.carton);
+async function checkStart(tok: unknown, locIn: unknown) {
+  const u = await user(tok), loc = locName(clean(locIn || "", 60));
+  const id = await sql.begin(async (tx) => {
+    const v = Date.now();
+    await tx`select pg_advisory_xact_lock(424203)`;   // one new stock check at a time (number)
+    const K = (await tx`select id, status, location from checks`) as unknown as Row[];
+    const ex = K.find((k) => k.status === "open" && locName(k.location).toUpperCase() === loc.toUpperCase()); if (ex) return String(ex.id);
+    const [C, B] = await Promise.all([rows("Cartons"), rows("Batches")]), exp = expAt(C, bmapOf(B), loc);
+    const pre = "SC" + todayIso().slice(2).replace(/-/g, "") + "-", n = K.filter((k) => String(k.id).indexOf(pre) === 0).length + 1, cid = pre + ("0" + n).slice(-2);
+    await insRows(tx, "checks", [{ id: cid, status: "open", location: loc, startedBy: u.name, startedAt: stamp(), expected: exp.join(" "), doneBy: "", doneAt: "", report: "", note: "", resolved: "" }], v);
+    await logRow(tx, u.name, "stock check start", cid, exp.length + " expected", v);
+    return cid;
+  });
+  pullSoon();
+  return await checkGet(tok, id);
+}
+async function checkMove(tok: unknown, idIn: unknown, locIn: unknown) {
+  const u = await user(tok), id = String(idIn), loc = locName(clean(locIn || "", 60));
+  const moved = await sql.begin(async (tx) => {
+    const v = Date.now();
+    const k = ((await tx`select * from checks where id = ${id} for update`) as unknown as Row[])[0]; if (!k) throw new UserErr("Stock check not found.");
+    if (k.status !== "open") throw new UserErr("This stock check is finished.");
+    const from = locName(k.location); if (from.toUpperCase() === loc.toUpperCase()) return false;
+    const K = (await tx`select id, status, location from checks where id <> ${id} and status = 'open'`) as unknown as Row[];
+    if (K.some((x) => locName(x.location).toUpperCase() === loc.toUpperCase())) throw new UserErr("A stock check at " + loc + " is already open. Finish or cancel that one first.");
+    const [C, B] = await Promise.all([rows("Cartons"), rows("Batches")]), exp = expAt(C, bmapOf(B), loc);
+    await setRow(tx, "checks", id, { location: loc, expected: exp.join(" ") }, v);
+    await logRow(tx, u.name, "stock check move", id, from + " -> " + loc + ", " + exp.length + " expected", v);
+    return true;
+  });
+  if (moved) pullSoon();
+  return await checkGet(tok, id);
+}
+async function checkFinish(tok: unknown, idIn: unknown, noteIn: unknown) {
+  const u = await user(tok), id = String(idIn), note = noteIn ? clean(noteIn, 300) : "";
+  const out = await sql.begin(async (tx) => {
+    const v = Date.now();
+    const k = ((await tx`select * from checks where id = ${id} for update`) as unknown as Row[])[0]; if (!k) throw new UserErr("Stock check not found.");
+    if (k.status !== "open") throw new UserErr("This stock check is already finished.");
+    const [C0, B, CAT0, S0] = await Promise.all([rows("Cartons"), rows("Batches"), cfg("catalog"), tx`select "check", carton, "by", at, verdict from checkscans where "check" = ${id} order by (sheet_row < 0), abs(sheet_row)`]);
+    const bs = bmapOf(B), CAT: Row[] = CAT0 || [], S = S0 as unknown as Row[];
+    const C = C0.map((c) => Object.assign({}, c)), byId: Record<string, Row> = {}; C.forEach((c) => { byId[c.carton] = c; });
+    const loc = locName(k.location), swaps: Row[] = [];
+    if (isWh(loc)) {   // PowerPro do not scan: a counted carton the system thinks was delivered swaps places with a missing carton of the same product
+      const skuOf = (x: string) => { const c = byId[x], b = c && bs[c.batch]; return b ? b.sku : ""; };
+      const sm0 = checkSum(k, C, bs, CAT, S, false), miss = sm0.missing.slice(); let exp = String(k.expected || "").split(" ").filter(Boolean);
+      for (const o of sm0.odd.filter((o: Row) => byId[o.carton] && byId[o.carton].status === "sent" && byId[o.carton].delivery)) {
+        const i = miss.findIndex((m: Row) => skuOf(m.carton) === skuOf(o.carton)); if (i < 0) continue;
+        const m = miss.splice(i, 1)[0], co = byId[o.carton], cm = byId[m.carton], dl = co.delivery, at = stamp();
+        Object.assign(cm, { status: "sent", delivery: dl, location: co.location, updatedAt: at }); await setRow(tx, "cartons", cm.carton, { status: "sent", delivery: dl, location: co.location, updatedAt: at }, v);
+        Object.assign(co, { status: "packed", delivery: "", location: loc, updatedAt: at }); await setRow(tx, "cartons", co.carton, { status: "packed", delivery: "", location: loc, updatedAt: at }, v);
+        exp = exp.map((x) => x === m.carton ? o.carton : x); swaps.push({ here: o.carton, gone: m.carton, delivery: dl, name: m.name });
+        await logRow(tx, u.name, "stock check swap", id, o.carton + " here / " + m.carton + " delivered (" + dl + ")", v);
+      }
+      if (swaps.length) k.expected = exp.join(" ");
+    }
+    const sm = checkSum(k, C, bs, CAT, S, false), at = stamp();
+    const text = ["🧊 *BEKU STOCK CHECK* – " + loc, "Counted by " + tc(u.name) + " · " + at.slice(0, 16), "",
+      (sm.missing.length || sm.odd.length ? "⚠️ " : "✅ ") + "*" + sm.found + " of " + sm.expected + " cartons found*", ""]
+      .concat(sm.products.map((p: Row) => (p.found === p.exp ? "✓ " : "✗ ") + tc(p.name) + ": " + p.found + " / " + p.exp))
+      .concat(swaps.length ? ["", "🔁 *Corrected (" + swaps.length + ")* – PowerPro took a different carton than the system picked:"].concat(swaps.map((w) => "• " + w.here + " is here; " + w.gone + " was delivered (" + w.delivery + ")")) : [])
+      .concat(sm.missing.length ? ["", "❌ *Missing (" + sm.missing.length + ")*"].concat(sm.missing.map((m: Row) => "• " + m.carton + " · " + tc(m.name))) : [])
+      .concat(sm.odd.length ? ["", "⚠️ *Should not be here (" + sm.odd.length + ")*"].concat(sm.odd.map((o: Row) => "• " + o.carton + " · " + (o.name === "?" ? "unknown" : tc(o.name)) + " · system: " + o.status + (o.delivery ? " " + o.delivery : ""))) : [])
+      .concat(sm.expired.length ? ["", "📅 *Expired, take out (" + sm.expired.length + ")*"].concat(sm.expired.map((x: string) => "• " + x)) : [])
+      .concat(note ? ["", "Note: " + note] : []).concat(["", "Ref " + id]).join("\n");
+    const ch: Row = { status: "done", doneBy: u.name, doneAt: at, report: text, note: note }; if (swaps.length) ch.expected = k.expected;
+    await setRow(tx, "checks", id, ch, v);
+    await jobRow(tx, { job: "notify", a: ["stockcheck", id, "", text, sm.missing.map((m: Row) => m.carton).join(" "), ""] });
+    await logRow(tx, u.name, "stock check done", id, sm.found + "/" + sm.expected, v);
+    const res = checkSum(Object.assign({}, k, ch), C, bs, CAT, S, isMgr(u)); res.report = text; res.queued = true; return res;
+  });
+  pullSoon();
+  return out;
+}
+async function checkCancel(tok: unknown, idIn: unknown) {
+  const u = await user(tok), id = String(idIn);
+  await sql.begin(async (tx) => {
+    const v = Date.now();
+    const k = ((await tx`select status from checks where id = ${id} for update`) as unknown as Row[])[0]; if (!k || k.status !== "open") throw new UserErr("Nothing to cancel.");
+    await setRow(tx, "checks", id, { status: "cancelled", doneBy: u.name, doneAt: stamp() }, v);
+    await logRow(tx, u.name, "stock check cancel", id, "", v);
+  });
+  pullSoon();
+  return await checkStatus(tok, "");
 }
 async function shadow(b: Row) {
   const u = await user(b.tok);
