@@ -1272,9 +1272,9 @@ async function draftsToCheck(tok: unknown) {
     const ch = /(^|[^A-Z])(CHANGED[^\n]{0,200})/.exec(note); if (ch && !warn.some((w) => /CHANGED/.test(w))) warn.push(ch[2].trim());
     return { invoice: o.invoice, customer: o.customer, src: o.isWeb ? "web" : "group", date: o.date, deliveryDate: o.deliveryDate, ddDmy: o.deliveryDate ? dmy(String(o.deliveryDate)) : "",
       items: (o.items || []).map((i: Row) => ({ name: i.name, sku: skuOf(i), n: +i.n || 0, sample: !!i.sample, detail: i.detail || "", known: !!skuOf(i) || !!i.sample })),
-      warn, note, res, held: /^held/i.test(String(o.res || "")), readyAt: readyAtOf(L, String(o.invoice)), editAt: lastAt(String(o.invoice), "draft edit queued"), link: o.link || "" };
+      warn, note, res, held: /^held/i.test(String(o.res || "")), readyAt: readyAtOf(L, String(o.invoice)), editAt: lastAt(String(o.invoice), "draft edit queued"), link: o.link || "", bot: o.botEdit || null };
   }).sort((a, b) => String(a.deliveryDate || "9").localeCompare(String(b.deliveryDate || "9")) || String(a.invoice).localeCompare(String(b.invoice)));
-  const pay = PAY.map((o) => ({ invoice: o.invoice, customer: o.customer, ddDmy: o.deliveryDate ? dmy(String(o.deliveryDate)) : "", deliveryDate: o.deliveryDate || "", amt: +o.amt || 0, status: clean(o.paid, 80), hold: !!o.hold, link: o.link || "", paidAt: lastAt(String(o.invoice), "paid queued") }))
+  const pay = PAY.map((o) => ({ invoice: o.invoice, customer: o.customer, ddDmy: o.deliveryDate ? dmy(String(o.deliveryDate)) : "", deliveryDate: o.deliveryDate || "", amt: +o.amt || 0, status: clean(o.paid, 80), hold: !!o.hold, link: o.link || "", paidAt: lastAt(String(o.invoice), "paid queued"), bot: o.botPaid || null, items: (o.items || []).filter((i: Row) => !i.sample).map((i: Row) => ({ name: i.name, n: +i.n || 0 })) }))
     .sort((a, b) => String(a.deliveryDate || "9").localeCompare(String(b.deliveryDate || "9")) || String(a.invoice).localeCompare(String(b.invoice)));
   const products = CAT.map((p: Row) => ({ sku: p.sku, name: tc(String(p.name)), ct: ck(p) })).sort((a: Row, b: Row) => a.name.localeCompare(b.name));
   return { name: u.name, role: isChecker(u) ? "checker" : isMgr(u) ? "manager" : "staff", list, pay, products };
@@ -1311,10 +1311,13 @@ async function invoicePaid(tok: unknown, invIn: unknown, refIn: unknown, methodI
   if (o.draft || o.check) throw new UserErr("This invoice is still a draft. Check it and mark it Ready first.");
   if (payOf(o) !== "unpaid") throw new UserErr("This invoice is already " + (payOf(o) === "paid" ? "paid" : "cancelled") + ".");
   const ref = clean(refIn, 60).replace(/\s+/g, " "); if (ref.replace(/\s/g, "").length < 4) throw new UserErr("Type the payment reference number (at least 4 characters).");
+  /* Alfred 11 Dec: it must be the bank's payment reference, not an invoice / DO / receipt number of ours */
+  if (/^(INV|DO|OR|BKW|CN|DN|QT|SO|PO|D\d{6})[\s-]?\d/i.test(ref) || ref.toUpperCase().replace(/\s/g, "") === inv.toUpperCase()) throw new UserErr("That looks like an invoice / DO number. Type the bank's payment reference from the receipt.");
   const method = methodIn === "qr" ? "qr" : "bank", date = /^\d{4}-\d{2}-\d{2}$/.test(String(dateIn || "")) ? String(dateIn) : todayIso();
   if (date > todayIso()) throw new UserErr("The payment date can't be in the future.");
   const p = photoIn(data);
-  const L = await logBy([inv], ["paid queued"]), last = L.pop(); if (last && Date.now() - new Date(String(last.at).replace(" ", "T") + "+08:00").getTime() < 15 * 60000) throw new UserErr("This payment was already sent at " + String(last.at).slice(11, 16) + ". Wait for the bot (about 5 minutes).");
+  const L = await logBy([inv], ["paid queued"]), last = L.pop(), bp = o.botPaid as Row | null, refused = !!(bp && /^FAILED/i.test(String(bp.res || "")) && last && String(bp.at || "") >= String(last.at || "").slice(0, 16));
+  if (last && !refused && Date.now() - new Date(String(last.at).replace(" ", "T") + "+08:00").getTime() < 15 * 60000) throw new UserErr("This payment was already sent at " + String(last.at).slice(11, 16) + ". Wait for the bot (about 5 minutes).");
   const path = "receipts/" + safe(inv) + "_" + Date.now() + ".jpg", url = await stPut(path, p);
   await sql.begin(async (tx) => {
     await photoJob(tx, "Deliveries", "rcpt_" + inv, "receipt", path, url, "BEKU payment receipts", safe(inv + "_" + ref).slice(0, 80) + ".jpg", false);
