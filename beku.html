@@ -2416,7 +2416,7 @@ const PPN = 'Power Pro Transport Sdn Bhd', pp = s => s === 'PowerPro Warehouse' 
 function ppFix() { const w = document.createTreeWalker(app, NodeFilter.SHOW_TEXT); let n; while ((n = w.nextNode())) { if (/powerpro warehouse/i.test(n.nodeValue)) n.nodeValue = n.nodeValue.replace(/powerpro warehouse/ig, PPN); } }
 const ppObs = new MutationObserver(() => { ppObs.disconnect(); try { ppFix(); } catch (e) {} ppObs.observe(app, { childList: true, subtree: true, characterData: true }); });
 ppObs.observe(app, { childList: true, subtree: true, characterData: true });
-let S = { tok: localStorage.getItem('beku_tok') || '', name: localStorage.getItem('beku_name') || '', cat: null };
+let S = { tok: localStorage.getItem('beku_tok') || '', name: localStorage.getItem('beku_name') || '', role: localStorage.getItem('beku_role') || '', cat: null };
 
 /* logo -> back to the CA app the staff came from (back office or staff app) */
 try { if (/\/office\.html/.test(document.referrer)) sessionStorage.setItem('beku_from', 'office.html'); else if (/\/(index\.html)?(\?|#|$)/.test(document.referrer.replace(/^https?:\/\/[^/]+\/chaleur-app/, ''))) sessionStorage.setItem('beku_from', 'index.html'); } catch (e) {}
@@ -2503,7 +2503,10 @@ function snd(k) { try {
 ['touchstart', 'click'].forEach(ev => document.addEventListener(ev, () => { try { AC = AC || new (window.AudioContext || window.webkitAudioContext)(); if (AC.state === 'suspended') AC.resume(); } catch (e) {} }, { passive: true }));
 function toast(m, ms) { const t = document.createElement('div'); t.className = 'toast'; t.textContent = m; document.body.appendChild(t); setTimeout(() => t.remove(), ms || 2600); }
 function fail(e) { if (/sign in/i.test(e.message)) { signOut(true); return; } toast(e.message || 'Something went wrong.', 4000); }
-function signOut(silent) { if (S.tok) api('logout', S.tok).catch(() => {}); S.tok = ''; localStorage.removeItem('beku_tok'); for (const k in RC) delete RC[k]; try { localStorage.removeItem('beku_rc'); localStorage.removeItem('beku_bs'); } catch (e) {} if (silent) toast('Please sign in again.'); route(); }
+/* 11 Dec (Alfred): a 'checker' sign-in (e.g. someone who only checks the bot's draft invoices) sees only the Drafts to check page */
+function sbOnly(fn, ...args) { return sbRead(fn, args).then(x => { if (!x.j.ok) { const e = new Error(x.j.error || 'Something went wrong.'); e.server = true; throw e; } return x.j.result; }); }
+function whoAmI() { if (!S.tok) return Promise.resolve(); return sbWait().then(() => sbOnly('me', S.tok)).catch(() => api0('me', S.tok)).then(u => { const r = /checker/.test(String(u && u.role || '')) ? 'checker' : 'staff'; const was = S.role; S.role = r; localStorage.setItem('beku_role', r); if ((was === 'checker') !== (r === 'checker')) route(); }).catch(() => {}); }
+function signOut(silent) { if (S.tok) api('logout', S.tok).catch(() => {}); S.tok = ''; S.role = ''; localStorage.removeItem('beku_role'); localStorage.removeItem('beku_tok'); for (const k in RC) delete RC[k]; try { localStorage.removeItem('beku_rc'); localStorage.removeItem('beku_bs'); } catch (e) {} if (silent) toast('Please sign in again.'); route(); }
 const TZ = 'Asia/Kuala_Lumpur';
 function nowParts() { const d = new Date(); return { today: d.toLocaleDateString('en-GB', { timeZone: TZ, weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' }).replace(',', ''), now: d.toLocaleTimeString('en-US', { timeZone: TZ, hour: 'numeric', minute: '2-digit' }).toLowerCase(), iso: d.toLocaleDateString('en-CA', { timeZone: TZ }) }; }
 setInterval(() => document.querySelectorAll('[data-clock]').forEach(e => { const p = nowParts(); e.textContent = p.today + ' · ' + p.now; }), 20000);
@@ -2542,9 +2545,9 @@ window.addEventListener('online', flush); setInterval(flush, 30000);
 
 /* ---------------- router ---------------- */
 /* 9 Dec (Alfred: "make it like a normal app"): one menu at the bottom of every screen */
-const NAV = [['#', 'home', 'Home', /^(|new|batch|close|prints|make|keys)$/], ['#orders', 'truck', 'Orders', /^(orders|send|history)$/], ['#scan', 'scan', 'Scan', /^(scan|carton)$/], ['#stock', 'stack', 'Stock', /^(stock|check|move|wh|report)$/]];
+const NAV = [['#', 'home', 'Home', /^(|new|batch|close|prints|make|keys)$/], ['#orders', 'truck', 'Orders', /^(orders|send|history|drafts)$/], ['#scan', 'scan', 'Scan', /^(scan|carton)$/], ['#stock', 'stack', 'Stock', /^(stock|check|move|wh|report)$/]];
 function setNav(v) {
-  let n = document.getElementById('nav'); const show = !!S.tok && !/^(print|barcode)$/.test(v);
+  let n = document.getElementById('nav'); const show = !!S.tok && S.role !== 'checker' && !/^(print|barcode)$/.test(v);
   document.body.classList.toggle('hasnav', show);
   if (!show) { if (n) n.remove(); return; }
   if (!n) { n = document.createElement('nav'); n.id = 'nav'; n.className = 'nav'; document.body.appendChild(n); }
@@ -2559,6 +2562,9 @@ async function route(force) {
     if (!S.tok && !S.caTried) { S.caTried = true; if (await caSignIn()) return route(); }
     if (c && !S.tok) return pub(c);
     if (!S.tok) return signin();
+    if (!S.who) { S.who = 1; whoAmI(); }
+    if (S.role === 'checker') return draftsView();   // checker: this page only
+    if (v === 'drafts') return draftsView();
     if (c && !v) return cartonView(c);
     if (v === 'new') return newBatch();
     if (v === 'print') return printView(decodeURIComponent(a));
@@ -2606,7 +2612,7 @@ async function caSignIn() {
   try { const raw = localStorage.getItem('chaleur.s') || sessionStorage.getItem('chaleur.s'); const o = raw && JSON.parse(raw); if (o && o.t && (!o.exp || o.exp > Date.now())) t = o.t; } catch (e) {}
   if (!/^s1\.[a-f0-9]{64}$/.test(t)) return false;
   app.innerHTML = '<div class="top"><div class="t">' + LOGO + '</div></div><div class="wrap"><div class="card" style="color:var(--muted)">Signing you in from the Chaleur app…</div></div>';
-  try { const r = await api('loginCA', t, true); S.tok = r.token; S.name = r.name; localStorage.setItem('beku_tok', r.token); localStorage.setItem('beku_name', r.name); flush(); return true; } catch (e) { return false; }
+  try { const r = await api('loginCA', t, true); S.tok = r.token; S.name = r.name; localStorage.setItem('beku_tok', r.token); localStorage.setItem('beku_name', r.name); flush(); whoAmI(); return true; } catch (e) { return false; }
 }
 function signin() {
   app.innerHTML = '<div class="top"><div class="t">' + LOGO + '<h1 class="disp" style="margin-top:14px">sign in</h1><div class="sub">Same phone and PIN as the Chaleur back office.</div></div></div>' +
@@ -2615,7 +2621,7 @@ function signin() {
     '<button class="btn" id="go">Sign in</button></form>';
   $('#f').onsubmit = async e => {
     e.preventDefault(); $('#go').disabled = true;
-    try { const r = await api('login', $('#ph').value, $('#pin').value, $('#rm').checked); S.tok = r.token; S.name = r.name; localStorage.setItem('beku_tok', r.token); localStorage.setItem('beku_name', r.name); flush(); route(); }
+    try { const r = await api('login', $('#ph').value, $('#pin').value, $('#rm').checked); S.tok = r.token; S.name = r.name; localStorage.setItem('beku_tok', r.token); localStorage.setItem('beku_name', r.name); flush(); whoAmI(); route(); }
     catch (er) { toast(er.message, 4000); $('#go').disabled = false; }
   };
 }
@@ -2626,7 +2632,7 @@ async function home() {
   const first = title(S.name.split(' ')[0] || '');
   app.innerHTML = '<div class="top" style="justify-content:space-between"><a href="' + caBack() + '" aria-label="Switch to the Chaleur Atelier app" title="Switch to Chaleur Atelier" style="display:flex;align-items:center;gap:8px;text-decoration:none;color:var(--muted);font:500 12px DM Sans,sans-serif">' + LOGO + '<span style="border:1px solid currentColor;border-radius:999px;padding:2px 8px">⇄ CA</span></a><div style="display:flex;gap:8px;align-items:center"><button class="ib" style="width:auto;padding:0 14px;font:500 14px DM Sans" onclick="if(confirm(\'Sign out?\'))signOut()">' + esc(first) + '</button><button class="ib" aria-label="Refresh" onclick="route(true)">' + ic('refresh') + '</button></div></div>' +
     '<div class="wrap"><div><h1 class="disp" style="margin:0;font-size:40px;line-height:1">hi ' + esc(first.toLowerCase()) + '.</h1><div style="font-size:15px;color:var(--muted)"><span data-clock>' + nowParts().today + ' · ' + nowParts().now + '</span></div></div>' +
-    '<div id="dn"></div><div class="tiles">' +
+    '<div id="dn"></div><div id="dchk"></div><div class="tiles">' +
     /* 9 Dec: one Orders tile (Orders and Pick & send opened the same page); Move stock on the home screen */
     '<a class="tile" id="tsend" href="#orders" style="background:var(--bubblegum-l);color:var(--bubblegum-d)">' + ic('truck', null, 28) + '<div><div class="st">ORDERS</div><div class="n">Orders</div><small id="tords">Pick &amp; send</small></div></a>' +
     '<a class="tile" id="tmake" href="#make" style="background:var(--lemon-l);color:var(--lemon-d)">' + ic('box', null, 28) + '<div><div class="st">KITCHEN</div><div class="n">To make</div><small>for orders</small></div></a>' +
@@ -2634,9 +2640,10 @@ async function home() {
     '<a class="tile" href="#scan" style="background:var(--baby-l);color:var(--baby-d)">' + ic('scan', null, 28) + '<div><div class="st">PACK · 2</div><div class="n">Scan carton</div><small>Photo while packing</small></div></a>' +
     '<a class="tile" id="tstock" href="#stock" style="background:var(--cocoa-l);color:var(--cocoa-d)">' + ic('stack', null, 28) + '<div><div class="st">FREEZER</div><div class="n">Stock</div><small>HQ + PowerPro</small></div></a>' +
     '<a class="tile" href="#move" style="background:var(--lilac-l);color:var(--lilac-d)">' + ic('swap', null, 28) + '<div><div class="st">TRANSFER</div><div class="n">Move stock</div><small>HQ ⇄ PowerPro</small></div></a></div>' +
-    '<div class="more"><a href="#prints">Print history</a><a href="#history">Sent history</a><a href="#report">Monthly report</a><a href="#wh">PowerPro</a><a href="#keys">Settings (managers)</a></div>' +
+    '<div class="more"><a href="#drafts">Bot drafts to check</a><a href="#prints">Print history</a><a href="#history">Sent history</a><a href="#report">Monthly report</a><a href="#wh">PowerPro</a><a href="#keys">Settings (managers)</a></div>' +
     '<div class="eb">Open batches</div><div id="bl"><div class="card" style="color:var(--muted)">Loading…</div></div></div>';
   cat().catch(() => {});
+  sbOnly('draftsToCheck', S.tok).then(r => { const el = $('#dchk'), n = (r.list || []).filter(o => !o.readyAt).length; if (el && n) el.innerHTML = '<a href="#drafts" class="alert y" style="display:block;text-decoration:none;font-weight:600">🔎 ' + n + ' bot draft invoice' + (n > 1 ? 's' : '') + ' to check and mark Ready ›</a>'; }).catch(() => {});
   api('ordersNew', S.tok).then(os => { const t = $('#tords'), n = os.filter(o => o.draft).length; if (t && n) t.textContent = 'Pick & send · ' + n + ' draft' + (n > 1 ? 's' : ''); }).catch(() => {});
   api('toMake', S.tok).then(m => { const t = $('#tmake'), n = m.cartons + (m.par ? m.par.cartons : 0); if (t && n) t.insertAdjacentHTML('beforeend', '<span class="bdg">' + n + '</span>'); }).catch(() => {});
   Promise.all(CHECK_LOCS.map(l => api('checkStatus', S.tok, l).catch(() => ({})))).then(a => { const cs = { due: a.some(x => x.due), open: a.some(x => x.open) }, t = $('#tstock'); if (t && (cs.due || cs.open)) t.insertAdjacentHTML('beforeend', '<span class="bdg" style="font-size:12px">' + (cs.open ? 'COUNTING' : 'CHECK DUE') + '</span>'); }).catch(() => {});
@@ -3644,6 +3651,31 @@ async function ordersView() {
 }
 
 /* ---------------- orders (clean-up part 1, 8 Dec): one page for every order. Late · Today · Coming up · At PowerPro · Drafts. Each order shows one status line; tap opens it. ---------------- */
+/* 11 Dec (Alfred: Haizul checks the invoices the bot drafted from customer groups / the website and marks them Ready, without seeing totals).
+   Only drafts that need a person (bot status "DRAFT created" or "HELD"). No prices: amounts in the bot's notes are hidden. */
+async function draftsView() {
+  const chk = S.role === 'checker';
+  app.innerHTML = '<div class="top" style="justify-content:space-between">' + (chk ? LOGO : '<a class="ib" href="#orders" aria-label="Back">' + ic('back') + '</a>') + '<b style="font-size:17px">Drafts to check</b>' + (chk ? '<button class="ib" style="width:auto;padding:0 12px;font:500 13px DM Sans" onclick="if(confirm(\'Sign out?\'))signOut()">Sign out</button>' : '<span style="width:44px"></span>') + '</div><div class="wrap" id="dlist"><div class="card" style="color:var(--muted)">Loading…</div></div>';
+  let r; try { r = await sbOnly('draftsToCheck', S.tok); } catch (e) { const el = $('#dlist'); if (el) el.innerHTML = '<div class="alert r">' + esc(e.message || 'Could not load.') + '</div>'; if (/sign in/i.test(e.message)) fail(e); return; }
+  const el = $('#dlist'); if (!el) return;
+  const when = t => t ? esc(t.slice(8, 10) + '/' + t.slice(5, 7) + ' ' + t.slice(11, 16)) : '';
+  const card = o => '<div class="card" style="display:flex;flex-direction:column;gap:10px;box-shadow:inset 4px 0 0 ' + (o.readyAt ? 'var(--pistachio-d)' : 'var(--lemon-d)') + '">' +
+    '<div class="row" style="align-items:flex-start"><div><b style="font-size:16px">' + esc(o.customer || '—') + '</b><div class="sub" style="font-size:13px">' + esc(o.invoice) + ' · ' + (o.src === 'web' ? 'website order' : 'customer group') + (o.held ? ' · <b style="color:var(--bubblegum-d)">HELD</b>' : '') + '</div></div><div style="text-align:right;font-size:13px"><span class="sub">Delivery</span><br><b>' + esc(o.ddDmy || 'not set') + '</b></div></div>' +
+    (o.warn.length ? '<div class="alert y" style="font-size:13px;display:flex;flex-direction:column;gap:6px"><b>Please check</b>' + o.warn.map(w => '<div>⚠ ' + esc(w) + '</div>').join('') + '</div>' : '') +
+    '<div style="display:flex;flex-direction:column;gap:2px">' + o.items.map(i => '<div class="row" style="font-size:14px;padding:4px 0;border-bottom:1px solid var(--line,#e6e0d8)"><span>' + esc(i.sample ? 'Sample box' + (i.detail ? ': ' + i.detail : '') : i.name) + (i.known ? '' : ' <b style="color:var(--bubblegum-d);font-size:12px">not in catalogue</b>') + '</span><b>' + (i.sample ? '' : i.n + ' ctn') + '</b></div>').join('') + '</div>' +
+    (o.note ? '<details><summary class="sub" style="font-size:13px;cursor:pointer">What the customer wrote</summary><div style="white-space:pre-wrap;font-size:13px;background:var(--milk);border-radius:12px;padding:8px 10px;margin-top:6px">' + esc(o.note) + '</div></details>' : '') +
+    (o.readyAt ? '<div class="sub" style="font-size:13px;color:var(--pistachio-d)">Sent to Bukku to mark <b>Ready</b> (' + when(o.readyAt) + '). It leaves this list once Bukku shows Ready.</div><button class="btn w" data-dr="' + esc(o.invoice) + '" style="background:var(--card);color:var(--ink);border:1px solid var(--line)">Send again</button>'
+      : '<div class="sub" style="font-size:13px">Open ' + esc(o.invoice) + ' in Bukku, fix anything wrong, then tap below.</div><button class="btn w" data-dr="' + esc(o.invoice) + '">' + ic('check', '#fff') + 'Checked: mark Ready in Bukku</button>') + '</div>';
+  const L = r.list || [];
+  el.innerHTML = (chk ? '<div><h1 class="disp" style="margin:0;font-size:32px">hi ' + esc(title(S.name.split(' ')[0] || '').toLowerCase()) + '.</h1><div class="sub">Invoices the bot drafted that need a check.</div></div>' : '') +
+    (L.length ? L.map(card).join('') : '<div class="card" style="color:var(--muted)">Nothing to check right now. ✓</div>') +
+    '<button class="btn w" id="drf" style="background:var(--card);color:var(--ink);border:1px solid var(--line)">Refresh</button>';
+  $('#drf').onclick = () => draftsView();
+  el.querySelectorAll('[data-dr]').forEach(bt => bt.onclick = async () => {
+    if (!confirm('Mark ' + bt.dataset.dr + ' Ready in Bukku? The customer gets the invoice.')) return;
+    bt.disabled = true; try { await save('orderReady', S.tok, bt.dataset.dr); toast('Sent to Bukku (Ready)', 3500); draftsView(); } catch (e) { fail(e); bt.disabled = false; }
+  });
+}
 async function ordersHub() {
   app.innerHTML = hdr('orders', '#') + '<div class="wrap"><div class="card">Loading…</div></div>';
   const [ords, drafts, r] = await Promise.all([api('ordersToPack', S.tok).catch(() => []), api('ordersNew', S.tok).catch(() => []), api('deliveries', S.tok).catch(() => ({ list: [], customers: [] }))]);
