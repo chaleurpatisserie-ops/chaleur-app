@@ -756,7 +756,62 @@ async function monthReport(tok: unknown, ymIn: unknown) {
     deliveryList: dl, unpacked: unpacked, voids: voids, checks: checks, transfers: trs,
     byLoc: Object.keys(loc).sort().map((l) => ({ loc: l, n: Object.keys(loc[l]).reduce((a, k) => a + loc[l][k], 0), items: arr(loc[l]) })) };
 }
-const WRITES: Record<string, (...a: any[]) => Promise<unknown>> = { scanSave, checkResolve, voidCartons, cancelBatch, pick, unpick };
+const WRITES: Record<string, (...a: any[]) => Promise<unknown>> = { scanSave, checkResolve, voidCartons, cancelBatch, pick, unpick, newBatch, cartonUnpack };
+/* 11 Dec (Alfred: "move all to supabase ... everything within 0.2 s"): new batch and unpack saved here first, same rules and messages as Apps Script. */
+// deno-lint-ignore no-explicit-any
+async function insRows(tx: any, tab: "cartons" | "batches", list: Row[], v: number) {
+  const now = new Date(), key = tab === "cartons" ? "carton" : "batch";
+  const got = (await tx`insert into ${tx(tab)} ${tx(list.map((r) => ({ ...r, src_v: v, synced_at: now })))} returning *`) as unknown as Row[];
+  for (const r of got) await tx`insert into outbox (tab, key, row) values (${tab}, ${String(r[key])}, ${tx.json(plain(tab, r))})`;
+}
+async function newBatch(tok: unknown, skuIn: unknown, ctypeIn: unknown, countIn: unknown, madeIn: unknown) {
+  const u = await user(tok), CAT: Row[] = (await cfg("catalog")) || [];
+  const p = CAT.find((x) => x.sku === skuIn); if (!p) throw new UserErr("Unknown product.");
+  const ct = (p.ct || []).find((c: Row) => c.t === ctypeIn); if (!ct) throw new UserErr("Pick a carton type.");
+  const count = Math.floor(+(countIn as number));
+  if (!(count >= 1 && count <= 200)) throw new UserErr("Number of cartons must be 1 to 200.");
+  const today = todayIso(), made = /^\d{4}-\d{2}-\d{2}$/.test(String(madeIn || "")) ? String(madeIn) : today;
+  if (made > today) throw new UserErr("Production date cannot be in the future.");
+  if (made < addMonths(today, -1)) throw new UserErr("Production date is more than a month ago. Please check.");
+  const batch = await sql.begin(async (tx) => {
+    const v = Date.now();
+    await tx`select pg_advisory_xact_lock(424201)`;   // one new batch at a time (run letter)
+    const used = ((await tx`select run from batches where code = ${p.code} and made = ${made}`) as unknown as Row[]).map((r) => String(r.run));
+    let run = "A"; while (used.indexOf(run) >= 0) run = String.fromCharCode(run.charCodeAt(0) + 1);
+    const id = p.code + "-" + made.slice(2).replace(/-/g, "") + "-" + run, at = stamp();
+    await insRows(tx, "batches", [{ batch: id, sku: p.sku, code: p.code, name: p.name, ctype: ct.t, pcs: ct.pcs, cartons: count, made, bestBefore: addMonths(made, 9), run, status: "open",
+      createdBy: u.name, createdAt: at, closedBy: "", closedAt: "", packed: "0", voided: "", madeChanged: made !== today ? "yes" : "" }], v);
+    const w = Math.max(2, String(count).length), cr: Row[] = [];
+    for (let i = 1; i <= count; i++) cr.push({ carton: id + "-" + ("000" + i).slice(-w), batch: id, n: i, of: count, status: "printed", photo1: "", photo2: "", photoBy: "", photoAt: "", location: "HQ Freezer", updatedAt: at, delivery: "", sticker: "" });
+    await insRows(tx, "cartons", cr, v);
+    await logRow(tx, u.name, "new batch", id, JSON.stringify({ sku: skuIn, ctype: ct.t, count, made }), v);
+    return id;
+  });
+  pullSoon();
+  try { return await batchGet(tok, batch); } catch { return { batch }; }   // saved already: never let the page retry on Apps Script
+}
+async function cartonUnpack(tok: unknown, idIn: unknown, reasonIn: unknown, refIn: unknown) {
+  const u = await user(tok); if (!isMgr(u)) throw new UserErr("Managers only.");
+  const id = clean(idIn, 40).toUpperCase(), reason = clean(reasonIn, 60) || "other", ref = clean(refIn, 60), why = "unpacked: " + reason + (ref ? " · " + ref : "");
+  const r = await sql.begin(async (tx) => {
+    const v = Date.now();
+    const c = ((await tx`select * from cartons where carton = ${id} for update`) as unknown as Row[])[0]; if (!c) throw new UserErr("Carton not found.");
+    if (c.status === "transit") {
+      const t = ((await tx`select * from transfers where id = ${String(c.delivery)} for update`) as unknown as Row[])[0];
+      if (!t || t.status !== "sent") throw new UserErr("Only a carton on a transfer that is being received can be unpacked here.");
+      await setRow(tx, "cartons", id, { status: "void", location: t.to, delivery: "", updatedAt: stamp() }, v);
+      await logRow(tx, u.name, "void", String(t.id), id + " | " + why, v);
+      return { transfer: String(t.id) };
+    }
+    if (c.status !== "packed" || c.delivery) throw new UserErr(id + " is " + c.status + (c.delivery ? " (" + c.delivery + ")" : "") + ". Only a packed carton on a shelf can be unpacked.");
+    await setRow(tx, "cartons", id, { status: "void", updatedAt: stamp() }, v);
+    await logRow(tx, u.name, "unpack", id, why + " · at " + locName(c.location), v);
+    return { transfer: "" };
+  });
+  pullSoon();
+  if (!r.transfer) return { ok: true, carton: id };
+  try { return { ok: true, carton: id, transfer: r.transfer, info: await transferGet(tok, r.transfer) }; } catch { return { ok: true, carton: id, transfer: r.transfer }; }
+}
 const READS: Record<string, (...a: any[]) => Promise<unknown>> = { stock, batches, batchGet, carton, deliveries, toMake, transfers, transferGet, checkStatus, checkGet, scanCheck, ordersToPack, ordersNew, deliveryGet, whOverview, monthReport };
 /* shadow mode: the page sends whether the Supabase answer matched the Apps Script one */
 async function shadow(b: Row) {
@@ -773,7 +828,7 @@ Deno.serve(async (req) => {
     if (b.fn === "push") res = { ok: true, result: await push(b) };
     else if (b.fn === "ping") res = { ok: true, result: "pong" };
     else if (b.fn === "shadow") res = { ok: true, result: await shadow(b) };
-    else if (b.fn === "live") res = { ok: true, result: ((await cfg("live")) || []).filter((f: string) => READS[f] || WRITES[f]) };   // screens switched to Supabase reads
+    else if (b.fn === "live") res = { ok: true, result: ((await cfg("live")) || []).filter((f: string) => READS[f] || WRITES[f] || f === "receiveSave" || f === "checkSave") };   // 11 Dec: receiveSave / checkSave are page switches for scanSave kinds   // screens switched to Supabase reads
     else if (WRITES[b.fn]) res = { ok: true, result: await WRITES[b.fn](...(Array.isArray(b.args) ? b.args : [])) };
     else if (READS[b.fn]) res = { ok: true, result: await READS[b.fn](...(Array.isArray(b.args) ? b.args : [])) };
     else throw new Error("Unknown action.");
