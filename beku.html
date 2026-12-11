@@ -2633,7 +2633,7 @@ async function home() {
   const first = title(S.name.split(' ')[0] || '');
   app.innerHTML = '<div class="top" style="justify-content:space-between"><a href="' + caBack() + '" aria-label="Switch to the Chaleur Atelier app" title="Switch to Chaleur Atelier" style="display:flex;align-items:center;gap:8px;text-decoration:none;color:var(--muted);font:500 12px DM Sans,sans-serif">' + LOGO + '<span style="border:1px solid currentColor;border-radius:999px;padding:2px 8px">⇄ CA</span></a><div style="display:flex;gap:8px;align-items:center"><button class="ib" style="width:auto;padding:0 14px;font:500 14px DM Sans" onclick="if(confirm(\'Sign out?\'))signOut()">' + esc(first) + '</button><button class="ib" aria-label="Refresh" onclick="route(true)">' + ic('refresh') + '</button></div></div>' +
     '<div class="wrap"><div><h1 class="disp" style="margin:0;font-size:40px;line-height:1">hi ' + esc(first.toLowerCase()) + '.</h1><div style="font-size:15px;color:var(--muted)"><span data-clock>' + nowParts().today + ' · ' + nowParts().now + '</span></div></div>' +
-    '<div id="dn"></div><div id="dchk"></div><div class="tiles">' +
+    '<div id="dn"></div><div class="tiles">' +
     /* 9 Dec: one Orders tile (Orders and Pick & send opened the same page); Move stock on the home screen */
     '<a class="tile" id="tsend" href="#orders" style="background:var(--bubblegum-l);color:var(--bubblegum-d)">' + ic('truck', null, 28) + '<div><div class="st">ORDERS</div><div class="n">Orders</div><small id="tords">Pick &amp; send</small></div></a>' +
     '<a class="tile" id="tmake" href="#make" style="background:var(--lemon-l);color:var(--lemon-d)">' + ic('box', null, 28) + '<div><div class="st">KITCHEN</div><div class="n">To make</div><small>for orders</small></div></a>' +
@@ -2641,10 +2641,9 @@ async function home() {
     '<a class="tile" href="#scan" style="background:var(--baby-l);color:var(--baby-d)">' + ic('scan', null, 28) + '<div><div class="st">PACK · 2</div><div class="n">Scan carton</div><small>Photo while packing</small></div></a>' +
     '<a class="tile" id="tstock" href="#stock" style="background:var(--cocoa-l);color:var(--cocoa-d)">' + ic('stack', null, 28) + '<div><div class="st">FREEZER</div><div class="n">Stock</div><small>HQ + PowerPro</small></div></a>' +
     '<a class="tile" href="#move" style="background:var(--lilac-l);color:var(--lilac-d)">' + ic('swap', null, 28) + '<div><div class="st">TRANSFER</div><div class="n">Move stock</div><small>HQ ⇄ PowerPro</small></div></a></div>' +
-    '<div class="more">' + (S.role === 'manager' ? '<a href="#drafts">Bot drafts &amp; payments</a>' : '') + '<a href="#prints">Print history</a><a href="#history">Sent history</a><a href="#report">Monthly report</a><a href="#wh">PowerPro</a><a href="#keys">Settings (managers)</a></div>' +
+    '<div class="more">' + '<a href="#prints">Print history</a><a href="#history">Sent history</a><a href="#report">Monthly report</a><a href="#wh">PowerPro</a><a href="#keys">Settings (managers)</a></div>' +
     '<div class="eb">Open batches</div><div id="bl"><div class="card" style="color:var(--muted)">Loading…</div></div></div>';
   cat().catch(() => {});
-  if (S.role === 'manager') sbOnly('draftsToCheck', S.tok).then(r => { const el = $('#dchk'), n = (r.list || []).filter(o => !o.readyAt).length, m = (r.pay || []).filter(o => !o.paidAt).length; if (el && (n || m)) el.innerHTML = '<a href="#drafts" class="alert y" style="display:block;text-decoration:none;font-weight:600">🔎 ' + (n ? n + ' bot draft' + (n > 1 ? 's' : '') + ' to check' : '') + (n && m ? ' · ' : '') + (m ? m + ' invoice' + (m > 1 ? 's' : '') + ' waiting for payment' : '') + ' ›</a>'; }).catch(() => {});
   api('ordersNew', S.tok).then(os => { const t = $('#tords'), n = os.filter(o => o.draft).length; if (t && n) t.textContent = 'Pick & send · ' + n + ' draft' + (n > 1 ? 's' : ''); }).catch(() => {});
   api('toMake', S.tok).then(m => { const t = $('#tmake'), n = m.cartons + (m.par ? m.par.cartons : 0); if (t && n) t.insertAdjacentHTML('beforeend', '<span class="bdg">' + n + '</span>'); }).catch(() => {});
   Promise.all(CHECK_LOCS.map(l => api('checkStatus', S.tok, l).catch(() => ({})))).then(a => { const cs = { due: a.some(x => x.due), open: a.some(x => x.open) }, t = $('#tstock'); if (t && (cs.due || cs.open)) t.insertAdjacentHTML('beforeend', '<span class="bdg" style="font-size:12px">' + (cs.open ? 'COUNTING' : 'CHECK DUE') + '</span>'); }).catch(() => {});
@@ -3849,7 +3848,7 @@ async function ordersHub() {
     '<div class="sub" style="font-size:12.5px">' + (o.ddDmy ? 'Deliver ' + esc(o.ddDmy) : 'No delivery date') + payTag(o.pay) + '</div>' + stat(o) + '</button>';
   const strayCard = d => '<a class="card" href="#send/' + encodeURIComponent(d.id) + '" style="text-decoration:none;display:flex;flex-direction:column;gap:4px' + (red(d.deliveryDate) ? ';box-shadow:inset 4px 0 0 #E5484D' : '') + '"><div class="row"><b style="font-size:15px">' + esc(d.customer) + '</b><span class="spec" style="color:var(--muted)">' + esc(d.invoice || d.ref || d.id) + '</span></div>' +
     '<div class="sub" style="font-size:12.5px">' + (d.ddDmy ? 'Deliver ' + esc(d.ddDmy) : 'No delivery date') + ' · ' + d.count + ' carton(s) scanned</div>' + pill(red(d.deliveryDate) ? 'Past its date and still open · open it to send or close' : 'Open', red(d.deliveryDate) ? 'bubblegum-d' : 'muted') + '</a>';
-  const draftCard = o => '<div class="card" style="display:flex;flex-direction:column;gap:6px;opacity:.8"><div class="row"><b style="font-size:15px">' + esc(o.customer) + '</b><span class="spec" style="color:var(--muted)">' + web(o) + esc(o.invoice) + '</span></div>' +
+  const draftCard = o => '<div class="card" data-dinv="' + esc(o.invoice) + '" style="display:flex;flex-direction:column;gap:6px;opacity:.8"><div class="row"><b style="font-size:15px">' + esc(o.customer) + '</b><span class="spec" style="color:var(--muted)">' + web(o) + esc(o.invoice) + '</span></div>' +
     '<div style="font-size:13px">' + o.lines.map(l => esc(title(l.name)) + ' × ' + l.n).join(' · ') + '</div>' +
     '<div class="sub" style="font-size:12.5px">' + (o.ddDmy ? 'Deliver ' + esc(o.ddDmy) : 'No delivery date') + (o.toMake ? ' · ' + o.toMake + ' ctn to make' : ' · all in stock') + '</div>' +
     pill(o.readyAt ? 'Asked Bukku to mark Ready ' + esc(dd(o.readyAt.slice(0, 10)) + ' ' + o.readyAt.slice(11, 16)) : 'Draft in Bukku · nothing reserved until it is Ready', 'muted') +
@@ -3862,12 +3861,15 @@ async function ordersHub() {
   const byDay = list => { const g = []; list.forEach(o => { const l = lab(o); let x = g.find(y => y.l === l); if (!x) g.push(x = { l: l, os: [] }); x.os.push(o); }); return g.map(x => sec(esc(x.l), x.os.length, 'var(--muted)', x.os.map(card).join(''))).join(''); };
   const lateAtPP = atPP.filter(o => o.deliveryDate && o.deliveryDate < today).length;
   const dlist = drafts.filter(o => o.draft);
-  app.innerHTML = hdr('orders', '#') + '<div class="wrap">' +
+  /* Alfred 11 Dec 7:08 PM: the bot drafts & payments page is a card on top of Orders and replaces the old "Mark Ready" drafts list.
+     Drafts the bot page covers (bot-made, from the customer group or website) leave the list below; drafts made by hand in Bukku stay. */
+  const inv = S.role === 'manager';
+  app.innerHTML = hdr('orders', '#') + '<div class="wrap">' + (inv ? '<a href="#drafts" id="odr" class="card" style="display:flex;gap:12px;align-items:center;text-decoration:none;color:var(--ink);background:#fff;border:1.5px solid var(--line);box-shadow:inset 6px 0 0 var(--lemon-m)"><span style="font-size:26px">🔎</span><div style="flex:1;min-width:0"><b style="font-size:16px">Bot drafts &amp; payments</b><div class="sub" id="odrs" style="font-size:13px">Checking…</div></div><span style="color:var(--muted);font-size:22px">›</span></a>' : '') +
     sec('Late', late.length + lateStray.length, '#E5484D', late.map(card).join('') + lateStray.map(strayCard).join('')) +
     sec('Today', now.length, '#E5484D', now.map(card).join('')) +
     (later.length ? '<div class="eb">Coming up</div>' + byDay(later) : '') +
     sec('At PowerPro · waiting for delivery' + (lateAtPP ? ' (' + lateAtPP + ' past date)' : ''), atPP.length, 'var(--pistachio-d)', atPP.map(card).join('')) +
-    sec('Drafts in Bukku', dlist.length, 'var(--muted)', dlist.map(draftCard).join('')) +
+    '<div id="odraft">' + sec(inv ? 'Other drafts in Bukku (made by hand)' : 'Drafts in Bukku', dlist.length, 'var(--muted)', dlist.map(draftCard).join('')) + '</div>' +
     (otherStray.length ? sec('Other open deliveries', otherStray.length, 'var(--muted)', otherStray.map(strayCard).join('')) : '') +
     (!late.length && !lateStray.length && !now.length && !later.length && !atPP.length && !dlist.length ? '<div class="card" style="color:var(--muted)">No open orders.</div>' : '') +
     '<details class="card" style="padding:10px 14px"><summary style="cursor:pointer;font-size:14px;color:var(--muted)">More: delivery without an order · history</summary><div style="display:flex;flex-direction:column;gap:10px;margin-top:10px">' +
@@ -3882,6 +3884,15 @@ async function ordersHub() {
     if (!confirm('Mark ' + bt.dataset.rdy + ' Ready in Bukku? The customer gets the invoice.')) return;
     bt.disabled = true; try { await save('orderReady', S.tok, bt.dataset.rdy); toast('Sent to Bukku (Ready)', 3500); ordersHub(); } catch (e) { fail(e); bt.disabled = false; }
   });
+  if (inv) sbOnly('draftsToCheck', S.tok).then(x => {
+    const st = $('#odrs'); if (!st) return;
+    const L = x.list || [], P = x.pay || [], n = L.filter(o => !o.readyAt).length, del = P.filter(o => ['delivered', 'part', 'sent'].includes((o.dl || {}).k)).length;
+    st.innerHTML = (n ? '<b style="color:var(--bubblegum-d)">' + n + ' draft' + (n > 1 ? 's' : '') + ' to check</b>' : 'No drafts to check') + ' · ' + (P.length ? P.length + ' not paid' + (del ? ' (' + del + ' delivered)' : '') : 'nothing unpaid');
+    const bot = {}; L.forEach(o => { bot[o.invoice] = 1; });
+    const box = $('#odraft'); if (!box) return;
+    box.querySelectorAll('[data-dinv]').forEach(c => { if (bot[c.dataset.dinv]) c.remove(); });
+    const left = box.querySelectorAll('[data-dinv]').length; if (!left) box.innerHTML = ''; else { const h = box.querySelector('.dhd span:last-child'); if (h) h.textContent = left; }
+  }).catch(() => { const st = $('#odrs'); if (st) st.textContent = 'Tap to open'; });
   $('#nf').onsubmit = async e => { e.preventDefault(); $('#nb').disabled = true; try { const d = await api('deliveryNew', S.tok, $('#cu').value, $('#rf').value); location.hash = '#send/' + encodeURIComponent(d.id); } catch (er) { fail(er); $('#nb').disabled = false; } };
 }
 /* order page: the main action stays on top; rarely needed tools go under one fold at the bottom */
