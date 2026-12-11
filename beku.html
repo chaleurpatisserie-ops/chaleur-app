@@ -3689,7 +3689,7 @@ function drWa(o) { const t = 'View ' + esc(drNick(o)) + ' WhatsApp group', st = 
   : '<span onclick="event.stopPropagation();toast(\'No group link yet: add it in the bot sheet, tab Groups, column Invite link\', 4000)" style="' + st + 'background:var(--sugar);border:1px dashed var(--line);color:var(--muted);cursor:help"><span style="display:inline-flex;opacity:.35;filter:grayscale(1)">' + WA_SVG + '</span>No WhatsApp group link yet</span>'; }
 function drGrp(o) { return ''; }
 async function draftsView() {
-  app.innerHTML = drTop('Bot drafts &amp; payments') + '<div class="wrap" id="dlist"><div class="card" style="color:var(--muted)">Loading…</div></div>';
+  app.innerHTML = drTop('Invoices &amp; payments') + '<div class="wrap" id="dlist"><div class="card" style="color:var(--muted)">Loading…</div></div>';
   let r; try { r = await drLoad(true); } catch (e) { const el = $('#dlist'); if (el) el.innerHTML = '<div class="alert r">' + esc(e.message || 'Could not load.') + '</div>'; if (/sign in/i.test(e.message)) fail(e); return; }
   const el = $('#dlist'); if (!el) return;
   const L = r.list || [], P = r.pay || [];
@@ -3708,7 +3708,7 @@ async function draftsView() {
       '<div style="font-size:12.5px;font-weight:600;margin-top:2px">' + esc(drDlTxt(o)) + ' · <span style="color:var(--bubblegum-d)">not paid</span>' + (o.hold ? ' · pays first' : '') + '</div>' +
       (st ? '<div style="font-size:12.5px;font-weight:600;color:' + (drFail(o.bot) && !drWait(o.bot) ? 'var(--bubblegum-d)' : 'var(--muted)') + '">' + st + '</div>' : '') + drWa(o),
       '<span class="sub" style="font-size:11px">Amount due</span><br><b class="disp" style="font-size:18px">' + drAmt(o.amt) + '</b>', i); };
-  el.innerHTML = '<div class="eb">To check (' + L.length + ')</div><div class="sub" style="font-size:13px;margin-top:-6px">Invoices the bot drafted from the customer\'s chat. Tap one to check it.</div>' +
+  el.innerHTML = '<div class="eb">Invoices to check (' + L.length + ')</div><div class="sub" style="font-size:13px;margin-top:-6px">Invoices the bot drafted from the customer\'s chat. Tap one to check it.</div>' +
     (L.length ? drTable(L.map(ccard).join('')) : '<div class="card" style="color:var(--muted)">Nothing to check right now. ✓</div>') +
     (() => { const P1 = P.filter(o => DL_DONE.includes((o.dl || {}).k)), P2 = P.filter(o => !DL_DONE.includes((o.dl || {}).k));
       return '<div class="eb">Delivered, not paid (' + P1.length + ')</div><div class="sub" style="font-size:13px;margin-top:-6px">The goods are with the customer. Chase the payment.</div>' +
@@ -3864,7 +3864,7 @@ async function ordersHub() {
   /* Alfred 11 Dec 7:08 PM: the bot drafts & payments page is a card on top of Orders and replaces the old "Mark Ready" drafts list.
      Drafts the bot page covers (bot-made, from the customer group or website) leave the list below; drafts made by hand in Bukku stay. */
   const inv = S.role === 'manager';
-  app.innerHTML = hdr('orders', '#') + '<div class="wrap">' + (inv ? '<a href="#drafts" id="odr" class="card" style="display:flex;gap:12px;align-items:center;text-decoration:none;color:var(--ink);background:#fff;border:1.5px solid var(--line);box-shadow:inset 6px 0 0 var(--lemon-m)"><span style="font-size:26px">🔎</span><div style="flex:1;min-width:0"><b style="font-size:16px">Bot drafts &amp; payments</b><div class="sub" id="odrs" style="font-size:13px">Checking…</div></div><span style="color:var(--muted);font-size:22px">›</span></a>' : '') +
+  app.innerHTML = hdr('orders', '#') + '<div class="wrap">' + (inv ? '<a href="#drafts" id="odr" class="card" style="display:flex;gap:12px;align-items:center;text-decoration:none;color:var(--ink);background:#fff;border:1.5px solid var(--line);box-shadow:inset 6px 0 0 var(--lemon-m)"><span style="font-size:26px">🔎</span><div style="flex:1;min-width:0"><b style="font-size:16px">Invoices &amp; payments</b><div class="sub" id="odrs" style="font-size:13px">Checking…</div></div><span style="color:var(--muted);font-size:22px">›</span></a>' : '') +
     sec('Late', late.length + lateStray.length, '#E5484D', late.map(card).join('') + lateStray.map(strayCard).join('')) +
     sec('Today', now.length, '#E5484D', now.map(card).join('')) +
     (later.length ? '<div class="eb">Coming up</div>' + byDay(later) : '') +
