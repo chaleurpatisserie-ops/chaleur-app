@@ -1274,7 +1274,7 @@ async function draftsToCheck(tok: unknown) {
   const u = await user(tok); if (!canInv(u)) throw new UserErr("Only managers and customer-facing staff can open this.");   // Alfred 11 Dec: manager or customer-facing role only
   const [ALL0, CAT0, D] = await Promise.all([cfg("orders"), cfg("catalog"), rows("Deliveries")]);
   const ALL: Row[] = ALL0 || [], CAT: Row[] = (CAT0 || []).filter((p: Row) => !p.private);
-  const ORD: Row[] = ALL.filter((o: Row) => o.check);
+  const ORD: Row[] = ALL.filter((o: Row) => o.check || (o.draft && /^INV-\d+/i.test(String(o.invoice))));   // 11 Dec 7:21 PM (Alfred): every Bukku draft is checked here; drafts made by hand are Ready-only (items changed in Bukku)
   /* 11 Dec (Alfred): invoices sent to the customer and not paid yet; the checker marks them paid with the payment ref + receipt (Alfred: may see each invoice's amount due) */
   const PAY: Row[] = ALL.filter((o: Row) => /^INV-\d+/i.test(String(o.invoice)) && !o.check && !o.draft && payOf(o) === "unpaid");
   const L = ORD.length || PAY.length ? await logBy(ORD.concat(PAY).map((o) => String(o.invoice)), ["ready queued", "draft edit queued", "paid queued"]) : [];
@@ -1286,7 +1286,7 @@ async function draftsToCheck(tok: unknown) {
     const note = noMoney(o.note), res = noMoney(o.res);
     const warn = note.split("⚠").slice(1).map((x) => x.trim().replace(/\s+/g, " ")).filter(Boolean).map((x) => x.length > 240 ? x.slice(0, 237) + "…" : x);
     const ch = /(^|[^A-Z])(CHANGED[^\n]{0,200})/.exec(note); if (ch && !warn.some((w) => /CHANGED/.test(w))) warn.push(ch[2].trim());
-    return { invoice: o.invoice, customer: o.customer, src: o.isWeb ? "web" : "group", date: o.date, deliveryDate: o.deliveryDate, ddDmy: o.deliveryDate ? dmy(String(o.deliveryDate)) : "",
+    return { invoice: o.invoice, customer: o.customer, src: o.check ? (o.isWeb ? "web" : "group") : "bukku", hand: !o.check, date: o.date, deliveryDate: o.deliveryDate, ddDmy: o.deliveryDate ? dmy(String(o.deliveryDate)) : "",
       items: (o.items || []).map((i: Row) => ({ name: i.name, sku: skuOf(i), n: +i.n || 0, sample: !!i.sample, detail: i.detail || "", known: !!skuOf(i) || !!i.sample })),
       warn, note, res, held: /^held/i.test(String(o.res || "")), readyAt: readyAtOf(L, String(o.invoice)), editAt: lastAt(String(o.invoice), "draft edit queued"), link: o.link || "", bot: o.botEdit || null, address: String(o.address || "").slice(0, 400), gname: clean(o.gname, 80), dl: delState(String(o.invoice), D) };
   }).sort((a, b) => String(a.deliveryDate || "9").localeCompare(String(b.deliveryDate || "9")) || String(a.invoice).localeCompare(String(b.invoice)));

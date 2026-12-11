@@ -3731,9 +3731,9 @@ async function draftPage(inv) {
   const PR = r.products || [], pn = sku => (PR.find(p => p.sku === sku) || {}), popt = sku => '<option value="">Pick a product…</option>' + PR.map(p => '<option value="' + esc(p.sku) + '"' + (p.sku === sku ? ' selected' : '') + '>' + esc(p.name + (p.ct ? ' · ' + p.ct : '')) + '</option>').join('');
   const lines = o.items.filter(i => !i.sample).map(i => ({ sku: i.sku || '', qty: i.n, name: i.name })), samples = o.items.filter(i => i.sample);
   const orig = JSON.stringify(lines.map(l => [l.sku, l.qty]));
-  const done = !!o.readyAt;
+  const done = !!o.readyAt, ro = done || !!o.hand;   // ro: a draft made by hand in Bukku is checked and marked Ready here; its items are changed in Bukku
   /* Alfred 11 Dec 7:15 PM: type-to-search product box, closest matches first, each with its picture */
-  let openK = lines.findIndex(l => !l.sku), qry = openK >= 0 ? String(lines[openK].name || '') : '';
+  let openK = ro ? -1 : lines.findIndex(l => !l.sku), qry = openK >= 0 ? String(lines[openK].name || '') : '';
   const toks = t => String(t || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim().split(' ').filter(Boolean);
   const score = (p, q) => { const nm = toks(p.name), ex = toks((p.ct || '') + ' ' + p.sku), qt = toks(q); if (!qt.length) return 0;
     const hit = (hay, w) => hay.includes(w) ? 3 : hay.some(h => h.indexOf(w) === 0) ? 2 : w.length > 2 && hay.some(h => h.indexOf(w) >= 0 || (h.length > 3 && w.indexOf(h) === 0)) ? 1 : 0;
@@ -3749,7 +3749,7 @@ async function draftPage(inv) {
       '<div class="card" style="display:flex;flex-direction:column;gap:4px;padding:16px;position:relative;overflow:hidden">' + (done ? drRib('SENT', 'var(--pistachio-d)') : drRib('TO CHECK', drFail(o.bot) || o.warn.length ? 'var(--bubblegum-d)' : '#C98A00')) +
         '<div class="row" style="align-items:flex-start"><div>' + LOGO + '</div><div style="text-align:right;padding-right:44px"><div class="sub" style="font-size:11px;letter-spacing:.08em">DRAFT INVOICE</div><b style="font-size:17px">' + esc(o.invoice) + '</b></div></div>' +
         '<div style="height:1px;background:var(--hair);margin:8px 0"></div>' +
-        '<div class="sub" style="font-size:12px">' + (o.src === 'web' ? 'Website order' : 'Customer group order') + ' · ordered ' + esc(o.date ? o.date.slice(8, 10) + '/' + o.date.slice(5, 7) + '/' + o.date.slice(0, 4) : '—') + (o.held ? ' · <b style="color:var(--bubblegum-d)">HELD</b>' : '') + '</div>' + drParty(o) + drStat(o, 'Not sent to the customer yet') + '</div>' +
+        '<div class="sub" style="font-size:12px">' + (o.hand ? 'Made by hand in Bukku · change items in Bukku' : o.src === 'web' ? 'Website order' : 'Customer group order') + ' · ordered ' + esc(o.date ? o.date.slice(8, 10) + '/' + o.date.slice(5, 7) + '/' + o.date.slice(0, 4) : '—') + (o.held ? ' · <b style="color:var(--bubblegum-d)">HELD</b>' : '') + '</div>' + drParty(o) + drStat(o, 'Not sent to the customer yet') + '</div>' +
       (drFail(o.bot) ? '<div class="alert r" style="font-size:13px"><b>The bot could not apply the last change:</b> ' + esc(String(o.bot.res).replace(/^FAILED:?\s*/i, '')) + '</div>' : '') +
       (o.warn.length ? '<div class="alert y" style="font-size:13px;display:flex;flex-direction:column;gap:6px"><b>Please check</b>' + o.warn.map(w => '<div>⚠ ' + esc(w) + '</div>').join('') + '</div>' : '') +
       (o.editAt && !drFail(o.bot) ? '<div class="alert y" style="font-size:13px">⏳ Change sent to the bot ' + drWhen(o.editAt) + '. It rebuilds the draft in Bukku in a few minutes with a new INV number; the list then shows the new one.</div>' : '') +
@@ -3758,13 +3758,13 @@ async function draftPage(inv) {
         lines.map((l, k) => { const p = pn(l.sku);
           return '<div style="padding:10px 12px;border-bottom:1px solid var(--hair);background:' + (k % 2 ? 'var(--sugar)' : '#fff') + '"><div style="display:flex;gap:10px;align-items:center">' +
             '<div class="scpic" style="width:64px;height:64px;flex:none;border-radius:12px;overflow:hidden;background:#fff;border:1px solid var(--hair);display:flex;align-items:center;justify-content:center">' + (l.sku ? pimg({ sku: l.sku, name: p.name || l.name }) : '<span style="font-size:22px;color:var(--muted)">?</span>') + '</div>' +
-            (done ? '<div style="flex:1;min-width:0"><b style="font-size:16px;line-height:1.25;display:block">' + esc(p.name || l.name) + '</b><span class="sub" style="font-size:13px">' + esc(p.ct || '') + '</span></div>'
+            (ro ? '<div style="flex:1;min-width:0"><b style="font-size:16px;line-height:1.25;display:block">' + esc(p.name || l.name) + '</b><span class="sub" style="font-size:13px">' + esc(p.ct || '') + '</span></div>'
               : '<button class="dpick" data-k="' + k + '" style="flex:1;min-width:0;text-align:left;background:none;border:0;padding:0;font:inherit;color:inherit;cursor:pointer">' + (l.sku ? '<b style="font-size:16px;line-height:1.25;display:block">' + esc(p.name) + '</b><span class="sub" style="font-size:13px">' + esc(p.ct || '') + ' · <u>change</u></span>' : '<b style="font-size:15px;color:var(--bubblegum-d);display:block">Pick the product ›</b><span class="sub" style="font-size:12.5px">Bot read: ' + esc(l.name || '—') + '</span>') + '</button>') +
-            '<span style="display:flex;align-items:center;gap:4px;flex:none">' + (done ? '<b style="font-size:19px">' + l.qty + '</b>' : '<button class="ib dlm" data-k="' + k + '" style="width:34px;height:34px">−</button><b style="min-width:26px;text-align:center;font-size:18px">' + l.qty + '</b><button class="ib dlp" data-k="' + k + '" style="width:34px;height:34px">+</button><button class="ib dlx" data-k="' + k + '" aria-label="Remove line" style="width:30px;height:34px;color:#E5484D">✕</button>') + '</span></div>' +
-            (!done && openK === k ? '<div style="margin-top:8px"><input type="search" class="dq" data-k="' + k + '" value="' + esc(qry) + '" placeholder="Type to search, e.g. oolong 6 or mango" autocomplete="off" style="width:100%;min-height:46px;font-size:16px;border-radius:12px;padding:0 12px;border:1.5px solid var(--baby-m)"><div class="dres" style="display:flex;flex-direction:column;gap:4px;margin-top:6px">' + found(qry, k) + '</div></div>' : '') +
+            '<span style="display:flex;align-items:center;gap:4px;flex:none">' + (ro ? '<b style="font-size:19px">' + l.qty + '</b>' : '<button class="ib dlm" data-k="' + k + '" style="width:34px;height:34px">−</button><b style="min-width:26px;text-align:center;font-size:18px">' + l.qty + '</b><button class="ib dlp" data-k="' + k + '" style="width:34px;height:34px">+</button><button class="ib dlx" data-k="' + k + '" aria-label="Remove line" style="width:30px;height:34px;color:#E5484D">✕</button>') + '</span></div>' +
+            (!ro && openK === k ? '<div style="margin-top:8px"><input type="search" class="dq" data-k="' + k + '" value="' + esc(qry) + '" placeholder="Type to search, e.g. oolong 6 or mango" autocomplete="off" style="width:100%;min-height:46px;font-size:16px;border-radius:12px;padding:0 12px;border:1.5px solid var(--baby-m)"><div class="dres" style="display:flex;flex-direction:column;gap:4px;margin-top:6px">' + found(qry, k) + '</div></div>' : '') +
             '</div>'; }).join('') +
         samples.map(i => '<div style="padding:8px 12px;border-bottom:1px solid var(--hair);font-size:14px">Sample box' + (i.detail ? ': ' + esc(i.detail) : '') + '</div>').join('') +
-        (done ? '' : '<button class="btn s" id="dadd" style="' + drGhost + ';width:auto;margin:10px 12px;min-height:38px;font-size:13px;padding:0 12px">+ Add item</button>') +
+        (ro ? '' : '<button class="btn s" id="dadd" style="' + drGhost + ';width:auto;margin:10px 12px;min-height:38px;font-size:13px;padding:0 12px">+ Add item</button>') +
         '<div class="row" style="padding:10px 12px;background:var(--milk);font-size:14px"><b>Total cartons</b><b class="disp" style="font-size:20px">' + tot + '</b></div></div>' +
       '<div class="sub" style="font-size:12px">Prices are not shown here. Bukku uses the customer\'s own price list.</div>' +
       (o.note ? '<details class="card" style="padding:12px 14px"><summary style="cursor:pointer;font-weight:600;font-size:14px">What the customer wrote</summary><div style="white-space:pre-wrap;font-size:13px;margin-top:8px">' + esc(o.note) + '</div></details>' : '') + drGrp(o) +
@@ -3882,13 +3882,13 @@ async function ordersHub() {
   const dlist = drafts.filter(o => o.draft);
   /* Alfred 11 Dec 7:08 PM: the bot drafts & payments page is a card on top of Orders and replaces the old "Mark Ready" drafts list.
      Drafts the bot page covers (bot-made, from the customer group or website) leave the list below; drafts made by hand in Bukku stay. */
-  const inv = S.role === 'manager';
-  app.innerHTML = hdr('orders', '#') + '<div class="wrap">' + (inv ? '<a href="#drafts" id="odr" class="card" style="display:flex;gap:12px;align-items:center;text-decoration:none;color:var(--ink);background:#fff;border:1.5px solid var(--line);box-shadow:inset 6px 0 0 var(--lemon-m)"><span style="font-size:26px">🔎</span><div style="flex:1;min-width:0"><b style="font-size:16px">Invoices &amp; payments</b><div class="sub" id="odrs" style="font-size:13px">Checking…</div></div><span style="color:var(--muted);font-size:22px">›</span></a>' : '') +
+  const inv = S.role !== 'checker';   // the server decides who may open it; the card hides itself if not allowed
+  app.innerHTML = hdr('orders', '#') + '<div class="wrap">' + (inv ? '<a href="#drafts" id="odr" class="card" style="display:none;gap:12px;align-items:center;text-decoration:none;color:var(--ink);background:#fff;border:1.5px solid var(--line);box-shadow:inset 6px 0 0 var(--lemon-m)"><span style="font-size:26px">🔎</span><div style="flex:1;min-width:0"><b style="font-size:16px">Invoices &amp; payments</b><div class="sub" id="odrs" style="font-size:13px">Checking…</div></div><span style="color:var(--muted);font-size:22px">›</span></a>' : '') +
     sec('Late', late.length + lateStray.length, '#E5484D', late.map(card).join('') + lateStray.map(strayCard).join('')) +
     sec('Today', now.length, '#E5484D', now.map(card).join('')) +
     (later.length ? '<div class="eb">Coming up</div>' + byDay(later) : '') +
     sec('At PowerPro · waiting for delivery' + (lateAtPP ? ' (' + lateAtPP + ' past date)' : ''), atPP.length, 'var(--pistachio-d)', atPP.map(card).join('')) +
-    '<div id="odraft">' + sec(inv ? 'Other drafts in Bukku (made by hand)' : 'Drafts in Bukku', dlist.length, 'var(--muted)', dlist.map(draftCard).join('')) + '</div>' +
+    '<div id="odraft">' + sec('Drafts in Bukku', dlist.length, 'var(--muted)', dlist.map(draftCard).join('')) + '</div>' +
     (otherStray.length ? sec('Other open deliveries', otherStray.length, 'var(--muted)', otherStray.map(strayCard).join('')) : '') +
     (!late.length && !lateStray.length && !now.length && !later.length && !atPP.length && !dlist.length ? '<div class="card" style="color:var(--muted)">No open orders.</div>' : '') +
     '<details class="card" style="padding:10px 14px"><summary style="cursor:pointer;font-size:14px;color:var(--muted)">More: delivery without an order · history</summary><div style="display:flex;flex-direction:column;gap:10px;margin-top:10px">' +
@@ -3904,14 +3904,14 @@ async function ordersHub() {
     bt.disabled = true; try { await save('orderReady', S.tok, bt.dataset.rdy); toast('Sent to Bukku (Ready)', 3500); ordersHub(); } catch (e) { fail(e); bt.disabled = false; }
   });
   if (inv) sbOnly('draftsToCheck', S.tok).then(x => {
-    const st = $('#odrs'); if (!st) return;
+    const st = $('#odrs'); if (!st) return; $('#odr').style.display = 'flex';
     const L = x.list || [], P = x.pay || [], n = L.filter(o => !o.readyAt).length, del = P.filter(o => ['delivered', 'part', 'sent'].includes((o.dl || {}).k)).length;
     st.innerHTML = (n ? '<b style="color:var(--bubblegum-d)">' + n + ' draft' + (n > 1 ? 's' : '') + ' to check</b>' : 'No drafts to check') + ' · ' + (P.length ? P.length + ' not paid' + (del ? ' (' + del + ' delivered)' : '') : 'nothing unpaid');
-    const bot = {}; L.forEach(o => { bot[o.invoice] = 1; });
+    const bot = {}; L.forEach(o => { bot[o.invoice] = 1; });   // every Bukku draft is on the card's page now
     const box = $('#odraft'); if (!box) return;
     box.querySelectorAll('[data-dinv]').forEach(c => { if (bot[c.dataset.dinv]) c.remove(); });
     const left = box.querySelectorAll('[data-dinv]').length; if (!left) box.innerHTML = ''; else { const h = box.querySelector('.dhd span:last-child'); if (h) h.textContent = left; }
-  }).catch(() => { const st = $('#odrs'); if (st) st.textContent = 'Tap to open'; });
+  }).catch(() => {});
   $('#nf').onsubmit = async e => { e.preventDefault(); $('#nb').disabled = true; try { const d = await api('deliveryNew', S.tok, $('#cu').value, $('#rf').value); location.hash = '#send/' + encodeURIComponent(d.id); } catch (er) { fail(er); $('#nb').disabled = false; } };
 }
 /* order page: the main action stays on top; rarely needed tools go under one fold at the bottom */
