@@ -1385,6 +1385,21 @@ async function ppPromise(b: Row) {
   const short = need.filter((i) => !i.sku || (pl.free.wh[i.sku] || 0) < (+i.n || 0)).map((i) => tc(String(i.name || i.sku)) + (i.sku ? " (PowerPro " + Math.max(0, pl.free.wh[i.sku] || 0) + " of " + (+i.n || 0) + " ctn)" : " (product not matched)"));
   return { ok: !short.length, inv, short, at: short.length ? "" : "PowerPro" };
 }
+/* 11 Dec (bot thread, Alfred's Monday "how is it selling?" check-in): every invoice whose goods are not all marked delivered yet, however old
+   (confirmed / packing / at PowerPro / sent), so the bot skips those customer groups. Cancelled / void left out. drafts = Bukku drafts not sent yet. Same key as ppPromise. */
+async function undelivered(b: Row) {
+  const k = await cfg("ppkey"); if (!k || String(b.key || "") !== String(k)) throw new UserErr("Not allowed.");
+  const [ALL0, D] = await Promise.all([cfg("orders"), rows("Deliveries")]);
+  const ALL: Row[] = ALL0 || [], out: Record<string, Row> = {}, drafts: string[] = [];
+  ALL.forEach((o) => { const inv = String(o.invoice || ""); if (!/^INV-\d+/i.test(inv) || payOf(o) === "void") return;
+    if (o.draft || o.check) { drafts.push(inv); return; }
+    const st = delState(inv, D); if (st.k !== "delivered") out[inv] = { inv, customer: o.customer, state: st.k }; });
+  D.forEach((d) => { if (d.status === "cancelled" || d.bulk || d.deliveredAt) return;   // deliveries made without a bot order (or older than its list)
+    const par = d.parent ? D.find((x) => x.id === d.parent) : null, inv = String((par ? par.invoice || par.ref : d.invoice || d.ref) || "");
+    if (/^INV-\d+/i.test(inv) && !out[inv] && !drafts.includes(inv)) out[inv] = { inv, customer: d.customer, state: d.status === "sent" ? "sent" : "open" }; });
+  const list = Object.keys(out).sort().map((i) => out[i]);
+  return { ok: true, invs: list.map((x) => x.inv), list, drafts };
+}
 async function me(tok: unknown) { const u = await user(tok); return { name: u.name, role: u.role, checker: isChecker(u), mgr: isMgr(u), inv: canInv(u) }; }
 async function deliveryDelivered(tok: unknown, idIn: unknown, note: unknown) {
   const u = await user(tok), id = String(idIn);
@@ -1683,6 +1698,7 @@ Deno.serve(async (req) => {
     if (b.fn === "push") res = { ok: true, result: await push(b) };
     else if (b.fn === "ping") res = { ok: true, result: "pong" };
     else if (b.fn === "shadow") res = { ok: true, result: await shadow(b) };
+    else if (b.fn === "undelivered") { const r = await undelivered(b); res = Object.assign({ result: r }, r); }   // bot: {fn, key} -> {ok, invs[], list[], drafts[]}
     else if (b.fn === "ppPromise") { const r = await ppPromise(b); res = Object.assign({ result: r }, r); }   // bot: {fn, key, inv} -> {ok, inv, short[]}
     else if (b.fn === "live") res = { ok: true, result: ((await cfg("live")) || []).filter((f: string) => READS[f] || WRITES[f] || f === "receiveSave" || f === "checkSave") };   // 11 Dec: receiveSave / checkSave are page switches for scanSave kinds   // screens switched to Supabase reads
     else if ((WRITES[b.fn] || READS[b.fn]) && Array.isArray(b.args)) await checkerGate(b.fn, b.args[0]);
