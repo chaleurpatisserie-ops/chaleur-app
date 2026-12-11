@@ -3710,7 +3710,7 @@ async function draftsView() {
       '<div style="font-size:12.5px;font-weight:600;margin-top:2px">' + esc(drDlTxt(o)) + ' · <span style="color:var(--bubblegum-d)">not paid</span>' + (o.hold ? ' · pays first' : '') + '</div>' +
       (st ? '<div style="font-size:12.5px;font-weight:600;color:' + (drFail(o.bot) && !drWait(o.bot) ? 'var(--bubblegum-d)' : 'var(--muted)') + '">' + st + '</div>' : '') + drWa(o),
       '<span class="sub" style="font-size:11px">Amount due</span><br><b class="disp" style="font-size:18px">' + drAmt(o.amt) + '</b>', i); };
-  el.innerHTML = '<div class="eb">Invoices to check (' + L.length + ')</div><div class="sub" style="font-size:13px;margin-top:-6px">Invoices the bot drafted from the customer\'s chat. Tap one to check it.</div>' +
+  el.innerHTML = '<div class="eb">Invoices to check (' + L.length + ')</div><div class="sub" style="font-size:13px;margin-top:-6px">Draft invoices in Bukku (from the bot or made by hand). Tap one to check it.</div>' +
     (L.length ? drTable(L.map(ccard).join('')) : '<div class="card" style="color:var(--muted)">Nothing to check right now. ✓</div>') +
     (() => { const P1 = P.filter(o => DL_DONE.includes((o.dl || {}).k)), P2 = P.filter(o => !DL_DONE.includes((o.dl || {}).k));
       return '<div class="eb">Delivered, not paid (' + P1.length + ')</div><div class="sub" style="font-size:13px;margin-top:-6px">The goods are with the customer. Chase the payment.</div>' +
