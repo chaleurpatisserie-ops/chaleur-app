@@ -762,7 +762,7 @@ async function monthReport(tok: unknown, ymIn: unknown) {
 }
 const WRITES: Record<string, (...a: any[]) => Promise<unknown>> = { scanSave, checkResolve, voidCartons, cancelBatch, pick, unpick, newBatch, cartonUnpack, closeBatch, transferNew, transferCancel, transferUnscan, transferSend, transferClose,
   deliverySend, deliveryConfirm, orderConfirm, dateSet, dateConfirm, readyQueue, orderReady, deliveryDelivered, releaseUndo, orderSource,
-  checkStart, checkMove, checkFinish, checkCancel };
+  checkStart, checkMove, checkFinish, checkCancel, deliveryEdit, deliveryCancel, stickerDone };
 /* 11 Dec (Alfred: "move all to supabase ... everything within 0.2 s"): new batch and unpack saved here first, same rules and messages as Apps Script. */
 // deno-lint-ignore no-explicit-any
 async function insRows(tx: any, tab: "cartons" | "batches" | "transfers" | "checks", list: Row[], v: number) {
@@ -1219,6 +1219,45 @@ async function checkCancel(tok: unknown, idIn: unknown) {
   });
   pullSoon();
   return await checkStatus(tok, "");
+}
+/* 11 Dec: delivery edit / cancel and sticker ticks saved here first, same rules as Apps Script. */
+async function deliveryEdit(tok: unknown, idIn: unknown, cust: unknown, ref: unknown) {
+  const u = await user(tok), id = String(idIn);
+  await sql.begin(async (tx) => {
+    const v = Date.now(), d = await delLock(tx, id), ch: Row = {};
+    if (cust != null) ch.customer = clean(cust, 80) || d.customer;
+    if (ref != null) ch.ref = clean(ref, 60);
+    const nd = Object.assign({}, d, ch);
+    await setRow(tx, "deliveries", id, ch, v);
+    await logRow(tx, u.name, "edit delivery", id, nd.customer + " " + nd.ref, v);
+  });
+  pullSoon();
+  return await deliveryGet(tok, id);
+}
+async function deliveryCancel(tok: unknown, idIn: unknown) {
+  const u = await user(tok), id = String(idIn);
+  await sql.begin(async (tx) => {
+    const v = Date.now(), d = ((await tx`select status from deliveries where id = ${id} for update`) as unknown as Row[])[0];
+    if (!d || d.status !== "open") throw new UserErr("Only an open delivery can be cancelled.");
+    const at = stamp(), cs = (await tx`select carton from cartons where delivery = ${id} and status = 'picked' for update`) as unknown as Row[];
+    for (const c of cs) await setRow(tx, "cartons", c.carton, { status: "packed", delivery: "", updatedAt: at }, v);
+    await setRow(tx, "deliveries", id, { status: "cancelled", sentBy: u.name, sentAt: at }, v);
+    await logRow(tx, u.name, "cancel delivery", id, "", v);
+  });
+  pullSoon();
+  return { cancelled: true };
+}
+async function stickerDone(tok: unknown, ids: unknown) {
+  const u = await user(tok), list = (Array.isArray(ids) ? ids : []).map((x) => String(x).toUpperCase());
+  const n = await sql.begin(async (tx) => {
+    const v = Date.now(), at = stamp();
+    const cs = (await tx`select carton from cartons where carton = any(${list}) and coalesce(sticker, '') = '' for update`) as unknown as Row[];
+    for (const c of cs) await setRow(tx, "cartons", c.carton, { sticker: at }, v);
+    await logRow(tx, u.name, "sticker marked", "", cs.length + " cartons", v);
+    return cs.length;
+  });
+  pullSoon();
+  return { marked: n };
 }
 async function shadow(b: Row) {
   const u = await user(b.tok);
