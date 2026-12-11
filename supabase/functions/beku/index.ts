@@ -60,6 +60,20 @@ function isoOf(v: unknown) {
 const locName = (l: unknown) => String(l || "") || "HQ Freezer";
 const isWh = (l: unknown) => /warehouse/i.test(String(l || ""));
 const isMgr = (u: { role?: string }) => /owner|manager|office|admin|director/.test(String(u.role || ""));
+/* 11 Dec (Alfred): a 'checker' sign-in only sees the bot's draft invoices (no prices) and can mark them Ready. Every other call is refused. */
+const isChecker = (u: { role?: string }) => /checker/.test(String(u.role || ""));
+const CHECKER_FNS: Record<string, 1> = { draftsToCheck: 1, orderReady: 1, me: 1, catalog: 1 };
+const ROLE_C = new Map<string, { r: string; t: number }>();
+async function checkerGate(fn: string, tok: unknown) {
+  if (CHECKER_FNS[fn]) return;
+  const t = String(tok ?? "").trim(); if (!/^b1\.[a-f0-9]{64}$/.test(t)) return;
+  let c = ROLE_C.get(t);
+  if (!c || Date.now() - c.t > 60000) {
+    const r = await sql`select role from sessions where h = ${await sesKey(t)}`;
+    c = { r: String((r[0] || {}).role || ""), t: Date.now() }; if (ROLE_C.size > 500) ROLE_C.clear(); ROLE_C.set(t, c);
+  }
+  if (/checker/.test(c.r)) throw new UserErr("Your sign-in can only check bot drafts.");
+}
 function needOf(d: Row) { try { return JSON.parse(d.need || "[]").filter((i: Row) => !i.sample); } catch { return []; } }
 const NUMS: Record<string, string[]> = { batches: ["pcs", "cartons"], cartons: ["n", "of"], deliveries: ["cartons"], prints: ["count"] };
 const tabs: Record<string, string> = { Batches: "batches", Cartons: "cartons", Deliveries: "deliveries", Prints: "prints", Transfers: "transfers", Checks: "checks", CheckScans: "checkscans" };
@@ -1092,7 +1106,7 @@ async function stickerList(tok: unknown) {
     .sort((a, b) => b.need - a.need || a.name.localeCompare(b.name) || a.carton.localeCompare(b.carton));
   return { list, rule: "1 orange = oldest date when a product has more than one date · 2 orange = 30+ days since made" };
 }
-const READS: Record<string, (...a: any[]) => Promise<unknown>> = { stock, batches, batchGet, carton, deliveries, toMake, transfers, transferGet, checkStatus, checkGet, scanCheck, ordersToPack, ordersNew, deliveryGet, whOverview, monthReport, catalog, prints, deliveryHistory, stickerList, photoData, deliveryPhotoData, transferPhotoData };
+const READS: Record<string, (...a: any[]) => Promise<unknown>> = { stock, batches, batchGet, carton, deliveries, toMake, transfers, transferGet, checkStatus, checkGet, scanCheck, ordersToPack, ordersNew, deliveryGet, whOverview, monthReport, catalog, prints, deliveryHistory, stickerList, photoData, deliveryPhotoData, transferPhotoData, draftsToCheck, me };
 /* shadow mode: the page sends whether the Supabase answer matched the Apps Script one */
 /* 11 Dec (Alfred: "move all to supabase ... everything within 0.2 s"): order / delivery buttons saved here first, same rules and messages as Apps Script.
    WhatsApp messages and the PowerPro release go to the outbox as jobs ('notify' = Apps Script notify_ with these arguments, 'release' = release_),
@@ -1224,9 +1238,10 @@ async function readyQueue(tok: unknown, idIn: unknown) {
   return { ok: true, at: stamp().slice(0, 16) };
 }
 async function orderReady(tok: unknown, invIn: unknown) {
-  const u = await user(tok); if (!isMgr(u)) throw new UserErr("Managers only.");
-  const invoice = String(invIn), o = ((await cfg("orders")) || []).find((x: Row) => x.invoice === invoice); if (!o) throw new UserErr("Order " + invoice + " not found.");
-  if (!o.draft) throw new UserErr("This invoice is not a draft any more.");
+  const u = await user(tok); if (!isMgr(u) && !isChecker(u)) throw new UserErr("Managers only.");
+  const invoice = String(invIn), o = ((await cfg("orders")) || []).find((x: Row) => x.invoice === invoice); if (!o) throw new UserErr("Order " + invoice + " not found. The bot may have replaced the draft: refresh the list.");
+  if (!isMgr(u) && !o.check) throw new UserErr("This invoice does not need checking any more.");
+  if (!o.draft && !o.check) throw new UserErr("This invoice is not a draft any more.");
   if (!/^INV-\d+/i.test(invoice)) throw new UserErr("Only Bukku invoices (INV-…) can be marked Ready.");
   await sql.begin(async (tx) => {
     await jobRow(tx, { job: "notify", a: ["ready", invoice, o.customer, "Mark invoice " + invoice + " as Ready in Bukku (stock checked and confirmed in the packing app by " + u.name + ")."] });
@@ -1235,6 +1250,24 @@ async function orderReady(tok: unknown, invIn: unknown) {
   pullSoon();
   return { ok: true, at: stamp().slice(0, 16) };
 }
+/* 11 Dec (Alfred: Haizul checks the bot's drafts and marks them Ready, without seeing totals): bot-made drafts that need a person.
+   check = bot Orders "Bukku result" starts "DRAFT created" or "HELD" and source is the customer group or the website (Apps Script V99). No prices. */
+const noMoney = (s: unknown) => String(s || "").replace(/(RM|S\$|SGD|MYR)\s?-?[\d,]+(\.\d+)?/gi, "$1 …");
+async function draftsToCheck(tok: unknown) {
+  const u = await user(tok); if (!isMgr(u) && !isChecker(u)) throw new UserErr("Not allowed.");
+  const ORD: Row[] = ((await cfg("orders")) || []).filter((o: Row) => o.check);
+  const L = ORD.length ? await logBy(ORD.map((o) => String(o.invoice)), ["ready queued"]) : [];
+  const list = ORD.map((o) => {
+    const note = noMoney(o.note), res = noMoney(o.res);
+    const warn = note.split("⚠").slice(1).map((x) => x.trim().replace(/\s+/g, " ")).filter(Boolean).map((x) => x.length > 240 ? x.slice(0, 237) + "…" : x);
+    const ch = /(^|[^A-Z])(CHANGED[^\n]{0,200})/.exec(note); if (ch && !warn.some((w) => /CHANGED/.test(w))) warn.push(ch[2].trim());
+    return { invoice: o.invoice, customer: o.customer, src: o.isWeb ? "web" : "group", date: o.date, deliveryDate: o.deliveryDate, ddDmy: o.deliveryDate ? dmy(String(o.deliveryDate)) : "",
+      items: (o.items || []).map((i: Row) => ({ name: i.name, n: +i.n || 0, sample: !!i.sample, detail: i.detail || "", known: !!i.sku || !!i.sample })),
+      warn, note, res, held: /^held/i.test(String(o.res || "")), readyAt: readyAtOf(L, String(o.invoice)) };
+  }).sort((a, b) => String(a.deliveryDate || "9").localeCompare(String(b.deliveryDate || "9")) || String(a.invoice).localeCompare(String(b.invoice)));
+  return { name: u.name, role: isChecker(u) ? "checker" : isMgr(u) ? "manager" : "staff", list };
+}
+async function me(tok: unknown) { const u = await user(tok); return { name: u.name, role: u.role, checker: isChecker(u), mgr: isMgr(u) }; }
 async function deliveryDelivered(tok: unknown, idIn: unknown, note: unknown) {
   const u = await user(tok), id = String(idIn);
   await sql.begin(async (tx) => {
@@ -1530,6 +1563,8 @@ Deno.serve(async (req) => {
     else if (b.fn === "ping") res = { ok: true, result: "pong" };
     else if (b.fn === "shadow") res = { ok: true, result: await shadow(b) };
     else if (b.fn === "live") res = { ok: true, result: ((await cfg("live")) || []).filter((f: string) => READS[f] || WRITES[f] || f === "receiveSave" || f === "checkSave") };   // 11 Dec: receiveSave / checkSave are page switches for scanSave kinds   // screens switched to Supabase reads
+    else if ((WRITES[b.fn] || READS[b.fn]) && Array.isArray(b.args)) await checkerGate(b.fn, b.args[0]);
+    if (res) { /* answered above */ }
     else if (WRITES[b.fn]) res = { ok: true, result: await WRITES[b.fn](...(Array.isArray(b.args) ? b.args : [])) };
     else if (READS[b.fn]) res = { ok: true, result: await READS[b.fn](...(Array.isArray(b.args) ? b.args : [])) };
     else throw new Error("Unknown action.");
