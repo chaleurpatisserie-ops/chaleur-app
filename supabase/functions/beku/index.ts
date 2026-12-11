@@ -120,7 +120,7 @@ async function stock(tok: unknown) {
     if (!o) { const p = CATALOG.find((x) => x.sku === k); if (!p) return; o = { sku: k, code: p.code, name: p.name, fam: p.fam, inStock: 0, picked: 0, transit: 0, lots: [], pending: 0, avail: 0 }; list.push(o); }
     o.orders = DEM[k]; o.onOrder = DEM[k].reduce((a, x) => a + x.n, 0); o.short = Math.max(0, o.onOrder - o.avail); o.resv = DEM[k].filter((x) => !x.draft).reduce((a, x) => a + x.n, 0); o.draftN = DEM[k].filter((x) => x.draft).reduce((a, x) => a + x.n, 0);
   });
-  CATALOG.forEach((p) => { if (!list.some((x) => x.sku === p.sku)) list.push({ sku: p.sku, code: p.code, name: p.name, fam: p.fam, inStock: 0, picked: 0, transit: 0, lots: [], pending: 0, avail: 0 }); });   // 11 Dec (Alfred): every product, also at 0
+  CATALOG.forEach((p) => { if (parKind(p) && !list.some((x) => x.sku === p.sku)) list.push({ sku: p.sku, code: p.code, name: p.name, fam: p.fam, inStock: 0, picked: 0, transit: 0, lots: [], pending: 0, avail: 0 }); });   // 11 Dec (Alfred): every product, also at 0; 4 PM: not retail, cookies or bakes (shown only when they have stock)
   const PAR = await parGet(B, C, D, CATALOG);
   list.forEach((o) => { if (!o.orders) { o.orders = []; o.onOrder = 0; o.short = 0; o.resv = 0; o.draftN = 0; } o.reserved = (o.pending || 0) + o.resv; o.remaining = Math.max(0, o.inStock - o.reserved);
     const pr = PAR.rows.find((x: Row) => x.sku === o.sku); o.par = pr ? pr.par : 0; o.parMake = Math.max(0, o.par - o.remaining - (o.transit || 0)); o.private = !!(CATALOG.find((x) => x.sku === o.sku) || {}).private; o.hold = !!(pr && pr.hold); });
@@ -128,41 +128,52 @@ async function stock(tok: unknown) {
   return list;
 }
 
-/* 11 Dec (Alfred): "To make" also keeps a stock level (par) for every product, renewed every Monday.
-   Par = monthly use x 1.3 (Alfred: +20-40% so a new customer can order without waiting), at least 2 cartons for products sold in these weeks, 1 for the others
-   (a private-label product for one customer: 0, made to their order), at most 3 months of use (best-before is 9 months, so stock stays fresh).
-   Monthly use = cartons sent in the last 8 weeks (shorter while sales history is short, at least 4 weeks), scaled to 30 days. */
-const PAR_BUF = 0.3, PAR_MIN = 2, PAR_MAX_MONTHS = 3, PAR_V = 3;   // v3 (11 Dec, Alfred): retail products on hold (par 0) until there is new info
-const isRetail = (p: Row | undefined) => !!p && (/RETAIL/i.test(String(p.name || "")) || /\dR$/i.test(String(p.code || "")));   // PAR_V: a rule change makes the levels again at once
+/* 11 Dec (Alfred): "To make" also keeps a stock level (par) for every cake, renewed every Monday.
+   4 PM rule (Alfred): only cakes in carton of 12 and carton of 6 (individual); no retail, cookies or bakes. Stock = at least 2 months of sales
+   (customers get at least 6 months of shelf life, so cartons may sit up to 3 months in the warehouse; 2-2.5 months of stock also spreads the kitchen's work).
+   Carton of 6 keeps more (2.5 months, at least 2 cartons), carton of 12 less (2 months, at least 1). Never more than 3 months of sales.
+   Sales = cartons sent over the last 90 days (shorter while history is short, at least 28 days), scaled to 30 days. config 'parhist'
+   ({from, to, cartons: {sku: n}}, e.g. from Bukku invoices before the app) adds older sales so the history covers 2+ months. */
+const PAR_MAX_MONTHS = 3, PAR_V = 4;   // PAR_V: a rule change makes the levels again at once
+const isRetail = (p: Row | undefined) => !!p && (/RETAIL/i.test(String(p.name || "")) || /\dR$/i.test(String(p.code || "")));
+function parKind(p: Row) {
+  if (!p || p.private || isRetail(p) || /KIRIN/i.test(String(p.name || "")) || /^CZ/i.test(String(p.code || ""))) return "";   // Kirin cakes: one customer, not expected to reorder (Alfred 11 Dec)
+  const ct = (p.ct || []) as Row[];
+  if (ct.some((t) => /6\s*INDIV/i.test(String(t.t)))) return "6";
+  if (ct.some((t) => String(t.t).toUpperCase() === "CTN" && +t.pcs === 12)) return "12";
+  return "";
+}
+const PAR_RULE: Record<string, { months: number; min: number }> = { "6": { months: 2.5, min: 2 }, "12": { months: 2, min: 1 } };
 function mondayOf(iso: string) { const d = new Date(iso + "T00:00:00Z"), w = (d.getUTCDay() + 6) % 7; d.setUTCDate(d.getUTCDate() - w); return d.toISOString().slice(0, 10); }
 function parStock(B: Row[], C: Row[]) {
   const bs = bmapOf(B), today = todayIso(), transit: Record<string, number> = {};
   C.forEach((c) => { const b = bs[c.batch]; if (c.status === "transit" && b && b.status !== "cancelled" && String(b.bestBefore) >= today) transit[b.sku] = (transit[b.sku] || 0) + 1; });
   return { transit };
 }
-function parCalc(B: Row[], C: Row[], D: Row[], CAT: Row[]) {
+function parCalc(B: Row[], C: Row[], D: Row[], CAT: Row[], H: Row | null) {
   const bs = bmapOf(B), today = todayIso(), dmap: Record<string, Row> = {}; D.forEach((d) => { dmap[d.id] = d; });
   const sent = C.filter((c) => c.status === "sent" && c.delivery && dmap[c.delivery] && !/test/i.test(String(dmap[c.delivery].customer || "")) && bs[c.batch]);
   const day = (c: Row) => String(dmap[c.delivery].sentAt || "").slice(0, 10);
-  const first = sent.map(day).filter(Boolean).sort()[0] || today;
-  const span = Math.round((Date.parse(today) - Date.parse(first)) / 86400000), days = Math.max(28, Math.min(56, span));
+  const hFrom = H && H.from ? String(H.from) : "", hTo = H && H.to ? String(H.to) : "";
+  const first = [hFrom].concat(sent.map(day)).filter(Boolean).sort()[0] || today;
+  const span = Math.round((Date.parse(today) - Date.parse(first)) / 86400000), days = Math.max(28, Math.min(90, span));
   const from = new Date(Date.parse(today) - days * 86400000).toISOString().slice(0, 10), use: Record<string, number> = {};
-  sent.forEach((c) => { if (day(c) >= from) { const k = bs[c.batch].sku; use[k] = (use[k] || 0) + 1; } });
+  sent.forEach((c) => { const d = day(c); if (d >= from && (!hTo || d > hTo)) { const k = bs[c.batch].sku; use[k] = (use[k] || 0) + 1; } });
+  if (H && H.cartons) Object.keys(H.cartons).forEach((k) => { use[k] = (use[k] || 0) + (+H.cartons[k] || 0); });
   const rows = CAT.map((p) => {
-    const n = use[p.sku] || 0, monthly = Math.round(n * 30 / days * 10) / 10, priv = !!p.private;
-    const floor = n ? PAR_MIN : 1;   // not sold in these weeks: keep 1 carton so a new customer can still start at once
-    let par = Math.max(floor, Math.ceil(monthly * (1 + PAR_BUF) - 1e-9));
-    par = Math.min(par, Math.max(floor, Math.ceil(monthly * PAR_MAX_MONTHS)));
-    if (priv) par = 0;   // one customer's own product: made to their order, no stock kept
-    const hold = !priv && isRetail(p); if (hold) par = 0;   // retail: on hold (Alfred 11 Dec)
-    return { sku: p.sku, code: p.code, name: p.name, fam: p.fam, sent: n, monthly: monthly, par: par, private: priv, hold: hold };
+    const n = use[p.sku] || 0, monthly = Math.round(n * 30 / days * 10) / 10, kind = parKind(p);
+    let par = 0;
+    if (kind) { const R = PAR_RULE[kind], floor = n ? R.min : 1;
+      par = Math.max(floor, Math.ceil(monthly * R.months - 1e-9));
+      par = Math.min(par, Math.max(floor, Math.ceil(monthly * PAR_MAX_MONTHS - 1e-9))); }
+    return { sku: p.sku, code: p.code, name: p.name, fam: p.fam, sent: n, monthly: monthly, par: par, kind: kind, months: kind ? PAR_RULE[kind].months : 0, private: !!p.private, hold: !kind };
   });
-  return { v: PAR_V, week: mondayOf(today), at: stamp(), days: days, buffer: PAR_BUF, rows: rows };
+  return { v: PAR_V, week: mondayOf(today), at: stamp(), days: days, hist: hFrom ? { from: hFrom, to: hTo } : null, rows: rows };
 }
 async function parGet(B: Row[], C: Row[], D: Row[], CAT: Row[]) {
-  const cur = await cfg("par"), wk = mondayOf(todayIso());
-  if (cur && cur.week === wk && cur.v === PAR_V && Array.isArray(cur.rows) && cur.rows.length >= CAT.length) return cur;
-  const p = parCalc(B, C, D, CAT);   // first look of the week: new par levels, kept until next Monday
+  const [cur, H] = await Promise.all([cfg("par"), cfg("parhist")]), wk = mondayOf(todayIso()), sig = H ? JSON.stringify(H).length + ":" + (H.to || "") : "";
+  if (cur && cur.week === wk && cur.v === PAR_V && cur.hsig === sig && Array.isArray(cur.rows) && cur.rows.length >= CAT.length) return cur;
+  const p: Row = parCalc(B, C, D, CAT, H); p.hsig = sig;   // first look of the week (or new rule / new sales history): new par levels, kept until next Monday
   await sql`insert into config (k, v) values ('par', ${JSON.stringify(p)}) on conflict (k) do update set v = excluded.v, synced_at = now()`;
   return p;
 }
@@ -268,7 +279,7 @@ async function toMake(tok: unknown) {
   const st = parStock(B, cs), byMake: Record<string, number> = {}; p.make.forEach((m) => { if (m.sku) byMake[m.sku] = m.n; });
   const parRows = PAR.rows.map((r: Row) => { const have = Math.max(0, (p.free[r.sku] || 0)) + (st.transit[r.sku] || 0);   // free = good stock left after every confirmed order
     return Object.assign({}, r, { have: have, forOrders: byMake[r.sku] || 0, make: Math.max(0, r.par - have) }); });
-  return { par: { week: PAR.week, at: PAR.at, buffer: PAR.buffer, rows: parRows, cartons: parRows.reduce((a: number, r: Row) => a + r.make, 0) }, make: p.make.map((m) => ({ sku: m.sku, name: m.name, n: m.n, first: m.orders[0].date || "", orders: m.orders.map((o: Row) => ({ customer: o.customer, key: o.key, id: o.id, date: o.date, dmy: o.date ? dmy(o.date) : "", n: o.n })) })),
+  return { par: { week: PAR.week, at: PAR.at, days: PAR.days, hist: PAR.hist || null, rows: parRows, cartons: parRows.reduce((a: number, r: Row) => a + r.make, 0) }, make: p.make.map((m) => ({ sku: m.sku, name: m.name, n: m.n, first: m.orders[0].date || "", orders: m.orders.map((o: Row) => ({ customer: o.customer, key: o.key, id: o.id, date: o.date, dmy: o.date ? dmy(o.date) : "", n: o.n })) })),
     samples: p.samples.map((s) => ({ customer: s.customer, key: s.key, id: s.id, dmy: s.date ? dmy(s.date) : "", detail: s.detail })), cartons: p.make.reduce((a, m) => a + m.n, 0) };
 }
 /* ---------- 11 Dec 2026: Orders, order page and PowerPro page reads (same answers as Apps Script ordersToPack / ordersNew / deliveryGet / whOverview).
