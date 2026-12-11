@@ -3732,6 +3732,15 @@ async function draftPage(inv) {
   const lines = o.items.filter(i => !i.sample).map(i => ({ sku: i.sku || '', qty: i.n, name: i.name })), samples = o.items.filter(i => i.sample);
   const orig = JSON.stringify(lines.map(l => [l.sku, l.qty]));
   const done = !!o.readyAt;
+  /* Alfred 11 Dec 7:15 PM: type-to-search product box, closest matches first, each with its picture */
+  let openK = lines.findIndex(l => !l.sku), qry = openK >= 0 ? String(lines[openK].name || '') : '';
+  const toks = t => String(t || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim().split(' ').filter(Boolean);
+  const score = (p, q) => { const hay = toks(p.name + ' ' + (p.ct || '') + ' ' + p.sku), qt = toks(q); if (!qt.length) return 0;
+    let s = 0; qt.forEach(w => { if (hay.includes(w)) s += 3; else if (hay.some(h => h.indexOf(w) === 0)) s += 2; else if (w.length > 2 && hay.some(h => h.indexOf(w) >= 0 || (h.length > 3 && w.indexOf(h) === 0))) s += 1; });
+    return s + (String(p.name).toLowerCase().indexOf(String(q).toLowerCase().trim()) >= 0 ? 2 : 0); };
+  const found = (q, k) => { const list = (String(q).trim() ? PR.map(p => ({ p, s: score(p, q) })).filter(x => x.s > 0).sort((a, b) => b.s - a.s || a.p.name.localeCompare(b.p.name)).slice(0, 6).map(x => x.p) : PR.slice(0, 6));
+    return list.length ? list.map(p => '<button class="dpk" data-k="' + k + '" data-sku="' + esc(p.sku) + '" style="display:flex;gap:10px;align-items:center;text-align:left;width:100%;padding:6px;border:1px solid var(--hair);border-radius:12px;background:#fff;font:inherit;color:inherit;cursor:pointer"><span style="width:44px;height:44px;flex:none;border-radius:10px;overflow:hidden;background:var(--milk);display:flex">' + pimg({ sku: p.sku, name: p.name }) + '</span><span style="min-width:0"><b style="font-size:14.5px;display:block;line-height:1.25">' + esc(p.name) + '</b><span class="sub" style="font-size:12px">' + esc(p.ct || '') + '</span></span></button>').join('')
+      : '<div class="sub" style="font-size:13px;padding:6px">No product matches. Try another word.</div>'; };
   const paint = () => {
     const changed = JSON.stringify(lines.map(l => [l.sku, l.qty])) !== orig;
     const tot = lines.reduce((a, l) => a + (+l.qty || 0), 0);
@@ -3744,11 +3753,15 @@ async function draftPage(inv) {
       (o.warn.length ? '<div class="alert y" style="font-size:13px;display:flex;flex-direction:column;gap:6px"><b>Please check</b>' + o.warn.map(w => '<div>⚠ ' + esc(w) + '</div>').join('') + '</div>' : '') +
       (o.editAt && !drFail(o.bot) ? '<div class="alert y" style="font-size:13px">⏳ Change sent to the bot ' + drWhen(o.editAt) + '. It rebuilds the draft in Bukku in a few minutes with a new INV number; the list then shows the new one.</div>' : '') +
       '<div class="card" style="padding:0;overflow:hidden">' +
-        '<div style="display:grid;grid-template-columns:1fr 110px 34px;gap:6px;padding:10px 12px;background:var(--ink);color:var(--milk);font-size:12px;font-weight:700;letter-spacing:.04em"><span>ITEM · PACK</span><span style="text-align:center">CARTONS</span><span></span></div>' +
-        lines.map((l, k) => '<div style="display:grid;grid-template-columns:1fr 110px 34px;gap:6px;align-items:center;padding:8px 12px;border-bottom:1px solid var(--hair)">' +
-          (done ? '<span style="font-size:14px">' + esc(pn(l.sku).name ? pn(l.sku).name + ' · ' + pn(l.sku).ct : l.name) + '</span>' : '<select class="dls" data-k="' + k + '" style="min-height:44px;font-size:14px;border-radius:12px;padding:0 8px">' + popt(l.sku) + '</select>') +
-          '<span style="display:flex;align-items:center;justify-content:center;gap:4px">' + (done ? '<b style="font-size:17px">' + l.qty + '</b>' : '<button class="ib dlm" data-k="' + k + '" style="width:34px;height:34px">−</button><b style="min-width:26px;text-align:center;font-size:17px">' + l.qty + '</b><button class="ib dlp" data-k="' + k + '" style="width:34px;height:34px">+</button>') + '</span>' +
-          (done ? '<span></span>' : '<button class="ib dlx" data-k="' + k + '" aria-label="Remove line" style="width:34px;height:34px;color:#E5484D">✕</button>') + '</div>').join('') +
+        '<div style="padding:10px 12px;background:var(--ink);color:var(--milk);font-size:12px;font-weight:700;letter-spacing:.04em;display:flex;justify-content:space-between"><span>ITEMS</span><span>CARTONS</span></div>' +
+        lines.map((l, k) => { const p = pn(l.sku);
+          return '<div style="padding:10px 12px;border-bottom:1px solid var(--hair);background:' + (k % 2 ? 'var(--sugar)' : '#fff') + '"><div style="display:flex;gap:10px;align-items:center">' +
+            '<div style="width:54px;height:54px;flex:none;border-radius:12px;overflow:hidden;background:var(--milk);display:flex;align-items:center;justify-content:center">' + (l.sku ? pimg({ sku: l.sku, name: p.name || l.name }) : '<span style="font-size:22px;color:var(--muted)">?</span>') + '</div>' +
+            (done ? '<div style="flex:1;min-width:0"><b style="font-size:16px;line-height:1.25;display:block">' + esc(p.name || l.name) + '</b><span class="sub" style="font-size:13px">' + esc(p.ct || '') + '</span></div>'
+              : '<button class="dpick" data-k="' + k + '" style="flex:1;min-width:0;text-align:left;background:none;border:0;padding:0;font:inherit;color:inherit;cursor:pointer">' + (l.sku ? '<b style="font-size:16px;line-height:1.25;display:block">' + esc(p.name) + '</b><span class="sub" style="font-size:13px">' + esc(p.ct || '') + ' · <u>change</u></span>' : '<b style="font-size:15px;color:var(--bubblegum-d);display:block">Pick the product ›</b><span class="sub" style="font-size:12.5px">Bot read: ' + esc(l.name || '—') + '</span>') + '</button>') +
+            '<span style="display:flex;align-items:center;gap:4px;flex:none">' + (done ? '<b style="font-size:19px">' + l.qty + '</b>' : '<button class="ib dlm" data-k="' + k + '" style="width:34px;height:34px">−</button><b style="min-width:26px;text-align:center;font-size:18px">' + l.qty + '</b><button class="ib dlp" data-k="' + k + '" style="width:34px;height:34px">+</button><button class="ib dlx" data-k="' + k + '" aria-label="Remove line" style="width:30px;height:34px;color:#E5484D">✕</button>') + '</span></div>' +
+            (!done && openK === k ? '<div style="margin-top:8px"><input type="search" class="dq" data-k="' + k + '" value="' + esc(qry) + '" placeholder="Type to search, e.g. oolong 6 or mango" autocomplete="off" style="width:100%;min-height:46px;font-size:16px;border-radius:12px;padding:0 12px;border:1.5px solid var(--baby-m)"><div class="dres" style="display:flex;flex-direction:column;gap:4px;margin-top:6px">' + found(qry, k) + '</div></div>' : '') +
+            '</div>'; }).join('') +
         samples.map(i => '<div style="padding:8px 12px;border-bottom:1px solid var(--hair);font-size:14px">Sample box' + (i.detail ? ': ' + esc(i.detail) : '') + '</div>').join('') +
         (done ? '' : '<button class="btn s" id="dadd" style="' + drGhost + ';width:auto;margin:10px 12px;min-height:38px;font-size:13px;padding:0 12px">+ Add item</button>') +
         '<div class="row" style="padding:10px 12px;background:var(--milk);font-size:14px"><b>Total cartons</b><b class="disp" style="font-size:20px">' + tot + '</b></div></div>' +
@@ -3757,11 +3770,14 @@ async function draftPage(inv) {
       (done ? '<div class="alert g" style="font-size:13px">✓ Sent to Bukku to mark Ready ' + drWhen(o.readyAt) + '. The customer gets the invoice with the bank details; it then moves to Waiting for payment.</div><button class="btn w" id="dready" style="' + drGhost + '">Send again</button>'
         : changed ? '<button class="btn w" id="dsave">Save changes to Bukku</button><button class="btn w" id="dundo" style="' + drGhost + '">Undo changes</button>'
         : '<button class="btn w" id="dready">' + ic('check', '#fff') + 'Correct: mark Ready and send to customer</button>');
-    el.querySelectorAll('.dls').forEach(s => s.onchange = () => { lines[+s.dataset.k].sku = s.value; paint(); });
+    const bindPk = () => el.querySelectorAll('.dpk').forEach(b => b.onclick = () => { lines[+b.dataset.k].sku = b.dataset.sku; openK = -1; qry = ''; paint(); });
+    el.querySelectorAll('.dpick').forEach(b => b.onclick = () => { const k = +b.dataset.k; if (openK === k) { openK = -1; paint(); return; } openK = k; qry = lines[k].sku ? '' : String(lines[k].name || ''); paint(); const i = el.querySelector('.dq'); if (i) { i.focus(); i.select(); } });
+    el.querySelectorAll('.dq').forEach(i => i.oninput = () => { qry = i.value; const r = i.nextElementSibling; if (r) { r.innerHTML = found(qry, +i.dataset.k); bindPk(); } });
+    bindPk();
     el.querySelectorAll('.dlm').forEach(b => b.onclick = () => { const l = lines[+b.dataset.k]; if (l.qty > 1) l.qty--; paint(); });
     el.querySelectorAll('.dlp').forEach(b => b.onclick = () => { const l = lines[+b.dataset.k]; if (l.qty < 200) l.qty++; paint(); });
-    el.querySelectorAll('.dlx').forEach(b => b.onclick = () => { if (lines.length < 2) return toast('An invoice needs at least one item.'); lines.splice(+b.dataset.k, 1); paint(); });
-    const add = $('#dadd'); if (add) add.onclick = () => { lines.push({ sku: '', qty: 1, name: '' }); paint(); };
+    el.querySelectorAll('.dlx').forEach(b => b.onclick = () => { if (lines.length < 2) return toast('An invoice needs at least one item.'); lines.splice(+b.dataset.k, 1); openK = -1; paint(); });
+    const add = $('#dadd'); if (add) add.onclick = () => { lines.push({ sku: '', qty: 1, name: '' }); openK = lines.length - 1; qry = ''; paint(); const i = el.querySelector('.dq'); if (i) i.focus(); };
     const undo = $('#dundo'); if (undo) undo.onclick = () => draftPage(inv);
     const sv = $('#dsave'); if (sv) sv.onclick = async () => {
       if (lines.some(l => !l.sku)) return toast('Pick a product for every line.');
