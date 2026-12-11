@@ -2436,7 +2436,7 @@ function api(fn, ...args) {
   if (RD[fn]) {
     const key = fn + JSON.stringify(args), hit = RC[key], h0 = location.hash;
     const net = api0(fn, ...args).then(r => { const js = JSON.stringify(r); if (!hit || hit.j !== js) { RC[key] = { j: js, t: Date.now() }; rcSave(); if (hit && !S.bg && location.hash === h0) bgRedraw(); } return r; });
-    if (hit && Date.now() - hit.t < 12 * 3600000) { net.catch(() => {}); return Promise.resolve(JSON.parse(hit.j)); }
+    if (hit && Date.now() - hit.t < 12 * 3600000 && !(Date.now() < (S.freshUntil || 0))) { net.catch(() => {}); return Promise.resolve(JSON.parse(hit.j)); }   // 11 Dec: the refresh button waits for fresh data
     return net;
   }
   if (!/^(catalog|login|logout|me|photoData|deliveryPhotoData|monthReport|deliveryHistory|loginCA|printLog)$/.test(fn)) { for (const k in RC) delete RC[k]; rcSave(); }
@@ -2554,6 +2554,7 @@ function setNav(v) {
   n.innerHTML = '<div>' + NAV.map(x => '<a href="' + x[0] + '"' + (x[3].test(v) ? ' class="on" aria-current="page"' : '') + '>' + ic(x[1]) + x[2] + '</a>').join('') + '</div>';
 }
 async function route(force) {
+  if (force === true) { S.freshUntil = Date.now() + 5000; S.dr = null; setTimeout(() => toast('Up to date', 1400), 900); }   // 11 Dec (Alfred: refresh did nothing): skip the phone's copy for this screen
   const q = new URLSearchParams(location.search), c = q.get('c');
   const h = location.hash.replace(/^#\/?/, ''), [v, a] = h.split('/');
   if (!S.bg) window.scrollTo(0, 0);
@@ -3660,7 +3661,7 @@ const drGhost = 'background:var(--card);color:var(--ink);border:1px solid var(--
 const drFail = b => !!(b && /^FAILED/i.test(String(b.res || '')));
 const drWait = b => drFail(b) && /not in the bank/i.test(String(b.res || ''));   // bot: money not in the bank yet = wait and try again
 function drTop(title, back) { const chk = S.role === 'checker'; return '<div class="top" style="justify-content:space-between">' + (back ? '<a class="ib" href="' + back + '" aria-label="Back">' + ic('back') + '</a>' : chk ? LOGO : '<a class="ib" href="#orders" aria-label="Back">' + ic('back') + '</a>') + '<b style="font-size:17px">' + title + '</b>' + (chk && !back ? '<button class="ib" style="width:auto;padding:0 12px;font:500 13px DM Sans" onclick="if(confirm(\'Sign out?\'))signOut()">Sign out</button>' : '<span style="width:44px"></span>') + '</div>'; }
-async function drLoad(fresh) { if (!fresh && S.dr && Date.now() - S.drT < 20000) return S.dr; S.dr = await sbOnly('draftsToCheck', S.tok); S.drT = Date.now(); return S.dr; }
+async function drLoad(fresh) { if (Date.now() < (S.freshUntil || 0)) fresh = true; if (!fresh && S.dr && Date.now() - S.drT < 20000) return S.dr; S.dr = await sbOnly('draftsToCheck', S.tok); S.drT = Date.now(); return S.dr; }
 /* Alfred 11 Dec: show the registered company AND the shop name (often different) and the delivery details.
    Address = bot Orders col F (Bukku shipping address: shop / (Delivery hh:mm - hh:mm) / address); group name = bot tab Groups col B. */
 function drShop(o) { const p = String(o.address || '').split(/\n|\s\/\s/).map(x => x.trim()).filter(Boolean), sh = p.length > 1 ? p[0] : o.gname || ''; return sh && sh.toLowerCase() !== String(o.customer || '').toLowerCase() ? '<div style="font-size:13px;font-weight:600;color:var(--muted)">' + esc(sh) + '</div>' : ''; }
@@ -3718,7 +3719,7 @@ async function draftsView() {
         '<div class="eb">Not delivered yet, not paid (' + P2.length + ')</div><div class="sub" style="font-size:13px;margin-top:-6px">Pay-before-delivery customers go out once paid.</div>' +
         (P2.length ? drTable(P2.map(pcard).join('')) : '<div class="card" style="color:var(--muted)">None. ✓</div>'); })() +
     '<button class="btn w" id="drf" style="' + drGhost + '">Refresh</button>';
-  $('#drf').onclick = () => draftsView();
+  $('#drf').onclick = () => route(true);
   el.querySelectorAll('[data-go]').forEach(r => { r.onclick = () => { location.hash = r.dataset.go; }; r.onkeydown = e => { if (e.key === 'Enter') location.hash = r.dataset.go; }; });
 }
 /* one draft, invoice style: header, the bot's warnings, then the lines (item · pack · cartons) editable in place; buttons stay at the bottom */
