@@ -288,7 +288,7 @@ async function toMake(tok: unknown) {
   const parRows = PAR.rows.map((r: Row) => { const have = Math.max(0, (p.free[r.sku] || 0)) + (st.transit[r.sku] || 0);   // free = good stock left after every confirmed order
     if (!r.par || have >= r.par) return Object.assign({}, r, { have: have, forOrders: byMake[r.sku] || 0, make: 0, run: 0, when: "" });
     const run = Math.max(r.par - have, Math.min(PAR_RUN, (r.top || r.par) - have));   // one run of ~10, kept under 3 months of sales
-    const now = have <= 0 || have < Math.max(1, r.weekly || 0);   // won't last this week -> this week; else next week
+    const now = r.sent > 0 && (have <= 0 || have < r.weekly);   // sells and won't last this week -> this week; else next week (also products with no sales yet)
     return Object.assign({}, r, { have: have, forOrders: byMake[r.sku] || 0, run: run, when: now ? "now" : "next", make: now ? run : 0 }); });
   return { par: { week: PAR.week, at: PAR.at, days: PAR.days, hist: PAR.hist || null, rows: parRows, run: PAR_RUN, cartons: parRows.reduce((a: number, r: Row) => a + r.make, 0), nextCartons: parRows.reduce((a: number, r: Row) => a + (r.when === "next" ? r.run : 0), 0) }, make: p.make.map((m) => ({ sku: m.sku, name: m.name, n: m.n, first: m.orders[0].date || "", orders: m.orders.map((o: Row) => ({ customer: o.customer, key: o.key, id: o.id, date: o.date, dmy: o.date ? dmy(o.date) : "", n: o.n })) })),
     samples: p.samples.map((s) => ({ customer: s.customer, key: s.key, id: s.id, dmy: s.date ? dmy(s.date) : "", detail: s.detail })), cartons: p.make.reduce((a, m) => a + m.n, 0) };
