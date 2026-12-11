@@ -129,10 +129,10 @@ async function stock(tok: unknown) {
 }
 
 /* 11 Dec (Alfred): "To make" also keeps a stock level (par) for every product, renewed every Monday.
-   Par = monthly use x 1.3 (Alfred: +20-40% so a new customer can order without waiting), at least 2 cartons for catalogue products
+   Par = monthly use x 1.3 (Alfred: +20-40% so a new customer can order without waiting), at least 2 cartons for products sold in these weeks, 1 for the others
    (a private-label product for one customer: 0, made to their order), at most 3 months of use (best-before is 9 months, so stock stays fresh).
    Monthly use = cartons sent in the last 8 weeks (shorter while sales history is short, at least 4 weeks), scaled to 30 days. */
-const PAR_BUF = 0.3, PAR_MIN = 2, PAR_MAX_MONTHS = 3;
+const PAR_BUF = 0.3, PAR_MIN = 2, PAR_MAX_MONTHS = 3, PAR_V = 2;   // PAR_V: a rule change makes the levels again at once
 function mondayOf(iso: string) { const d = new Date(iso + "T00:00:00Z"), w = (d.getUTCDay() + 6) % 7; d.setUTCDate(d.getUTCDate() - w); return d.toISOString().slice(0, 10); }
 function parStock(B: Row[], C: Row[]) {
   const bs = bmapOf(B), today = todayIso(), transit: Record<string, number> = {};
@@ -149,16 +149,17 @@ function parCalc(B: Row[], C: Row[], D: Row[], CAT: Row[]) {
   sent.forEach((c) => { if (day(c) >= from) { const k = bs[c.batch].sku; use[k] = (use[k] || 0) + 1; } });
   const rows = CAT.map((p) => {
     const n = use[p.sku] || 0, monthly = Math.round(n * 30 / days * 10) / 10, priv = !!p.private;
-    let par = Math.max(PAR_MIN, Math.ceil(monthly * (1 + PAR_BUF) - 1e-9));
-    par = Math.min(par, Math.max(PAR_MIN, Math.ceil(monthly * PAR_MAX_MONTHS)));
+    const floor = n ? PAR_MIN : 1;   // not sold in these weeks: keep 1 carton so a new customer can still start at once
+    let par = Math.max(floor, Math.ceil(monthly * (1 + PAR_BUF) - 1e-9));
+    par = Math.min(par, Math.max(floor, Math.ceil(monthly * PAR_MAX_MONTHS)));
     if (priv) par = 0;   // one customer's own product: made to their order, no stock kept
     return { sku: p.sku, code: p.code, name: p.name, fam: p.fam, sent: n, monthly: monthly, par: par, private: priv };
   });
-  return { week: mondayOf(today), at: stamp(), days: days, buffer: PAR_BUF, rows: rows };
+  return { v: PAR_V, week: mondayOf(today), at: stamp(), days: days, buffer: PAR_BUF, rows: rows };
 }
 async function parGet(B: Row[], C: Row[], D: Row[], CAT: Row[]) {
   const cur = await cfg("par"), wk = mondayOf(todayIso());
-  if (cur && cur.week === wk && Array.isArray(cur.rows) && cur.rows.length >= CAT.length) return cur;
+  if (cur && cur.week === wk && cur.v === PAR_V && Array.isArray(cur.rows) && cur.rows.length >= CAT.length) return cur;
   const p = parCalc(B, C, D, CAT);   // first look of the week: new par levels, kept until next Monday
   await sql`insert into config (k, v) values ('par', ${JSON.stringify(p)}) on conflict (k) do update set v = excluded.v, synced_at = now()`;
   return p;
