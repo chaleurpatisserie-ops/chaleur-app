@@ -1,6 +1,6 @@
 # BEKU Packing app: help guide
 
-Last updated: 12 Dec 2026 (one photo link in the DELIVERED message).
+Last updated: 12 Dec 2026 (Cavern Valentine Ispahan product).
 
 This file is the knowledge of the "?" help chat in the app. The helper reads it live (refreshed every 10 minutes), so editing this file updates the helper without any deploy.
 RULE: every change to the app updates this file in the same pull request. A topic marked [manager] is shown to managers only. Keep answers short and in plain words, and name buttons exactly as the app shows them.
@@ -81,6 +81,9 @@ On the transfer, delivery and stock check scan pages the camera keeps scanning, 
 
 ## Pack a batch
 Make the batch on New batch and print the stickers. Stick one on each carton, scan the carton, and take photo 1 and photo 2. A tick then shows on the batch grid. When all cartons are done, a manager taps Done packing.
+
+## Customer-only products
+Some products are made for one customer only and sit in their own group on New batch, named after the customer: Food Fresh Pte Ltd (star lemon sablé, gingerbread chocolate cookie) and Cavern Restaurant (Raspberry Lychee Rose (Valentine Ispahan), BK-PG-103-CR, 35 pcs a B CTN, the same cake as Raspberry Rose Lychee with heart-shaped chocolate decor). Their stickers carry their own SKU and the customer's product name. They have no par level, so they are only made for that customer's orders.
 
 ## Carton packed but no tick
 A carton already loaded into a transfer still counts as packed. If a carton shows no tick, open it and check both photos are uploaded. "N photos waiting to upload" means the phone will send them when it's online.
@@ -194,6 +197,7 @@ The help chat shows these as tappable questions. "### Big topic" is a coloured c
 #### Packing a batch
 ##### Before packing
 - How do I print stickers for a new batch?
+- Where is Cavern's Valentine Ispahan (or another customer-only product)?
 ##### While packing
 - How do I pack a batch?
 - A carton has no tick. Why?
