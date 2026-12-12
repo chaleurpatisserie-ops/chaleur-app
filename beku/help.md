@@ -1,6 +1,6 @@
 # BEKU Packing app: help guide
 
-Last updated: 12 Dec 2026 (Claude key on the Settings page; consignment for outlets like Fishclub).
+Last updated: 12 Dec 2026 (Chaleur Atelier retail packs for Fishclub; Claude key on the Settings page; consignment for outlets like Fishclub).
 
 This file is the knowledge of the "?" help chat in the app. The helper reads it live (refreshed every 10 minutes), so editing this file updates the helper without any deploy.
 RULE: every change to the app updates this file in the same pull request. A topic marked [manager] is shown to managers only. Keep answers short and in plain words, and name buttons exactly as the app shows them.
@@ -85,6 +85,9 @@ Make the batch on New batch and print the stickers. Stick one on each carton, sc
 
 ## Customer-only products
 Some products are made for one customer only and sit in their own group on New batch, named after the customer: Food Fresh Pte Ltd (star lemon sablé, gingerbread chocolate cookie) and Cavern Restaurant (Raspberry Lychee Rose (Valentine Ispahan), BK-PG-103-CR, 35 pcs a B CTN, the same cake as Raspberry Rose Lychee with heart-shaped chocolate decor). Their stickers carry their own SKU and the customer's product name. They have no par level, so they are only made for that customer's orders.
+
+## Chaleur Atelier retail packs (CA)
+The 8 Chaleur Atelier retail packs for consignment outlets like Fishclub are in their own group on New batch, "Chaleur Atelier retail packs": Mango Vanilla, Raspberry, Strawberry, Coconut, Pistachio (the pistachio-shaped one sold at HQ), Passionfruit, Cherry and Acorn. SKUs start with CA- and end in -RT (for example CA-PG-113-RT). A carton holds 6 packs, 1 cake each. Their carton sticker is the Chaleur Atelier label (CA logo, not beku): ingredients, allergens, "No pork · No lard", keep frozen at -18 °C. There is no weight on these labels. Best before is 9 months from production, like every product. Each pack also needs its own barcode sticker: open the batch and tap Barcode stickers (30×15). They are the only products that go to Fishclub through Consignment, so make and pack them before sending. Don't mix them with the beku Retail packs (BK-PG-…-RT): those carry the beku label.
 
 ## Carton packed but no tick
 A carton already loaded into a transfer still counts as packed. If a carton shows no tick, open it and check both photos are uploaded. "N photos waiting to upload" means the phone will send them when it's online.
@@ -248,6 +251,8 @@ The help chat shows these as tappable questions. "### Big topic" is a coloured c
 - How do I count the packs in an outlet's freezer?
 - A pack was damaged at the outlet. Who pays and how do I record it?
 - How do I make the monthly consignment bill?
+- Where are the Chaleur Atelier retail packs on New batch?
+- Do the CA retail packs need barcode stickers?
 
 ### Account & app
 - Who can do what in the app?
