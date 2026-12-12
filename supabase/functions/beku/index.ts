@@ -1292,7 +1292,7 @@ async function draftsToCheck(tok: unknown) {
       items: (o.items || []).map((i: Row) => ({ name: i.name, sku: skuOf(i), n: +i.n || 0, sample: !!i.sample, detail: i.detail || "", known: !!skuOf(i) || !!i.sample })),
       warn, note, res, held: /^held/i.test(String(o.res || "")), readyAt: readyAtOf(L, String(o.invoice)), editAt: lastAt(String(o.invoice), "draft edit queued"), link: o.link || "", bot: o.botEdit || null, address: String(o.address || "").slice(0, 400), gname: clean(o.gname, 80), dl: delState(String(o.invoice), D) };
   }).sort((a, b) => String(a.deliveryDate || "9").localeCompare(String(b.deliveryDate || "9")) || String(a.invoice).localeCompare(String(b.invoice)));
-  const pay = PAY.map((o) => ({ invoice: o.invoice, customer: o.customer, ddDmy: o.deliveryDate ? dmy(String(o.deliveryDate)) : "", deliveryDate: o.deliveryDate || "", amt: +o.amt || 0, status: clean(o.paid, 80), hold: !!o.hold, link: o.link || "", paidAt: lastAt(String(o.invoice), "paid queued"), bot: o.botPaid || null, address: String(o.address || "").slice(0, 400), gname: clean(o.gname, 80), items: (o.items || []).filter((i: Row) => !i.sample).map((i: Row) => ({ name: i.name, n: +i.n || 0 })), dl: delState(String(o.invoice), D) }))
+  const pay = PAY.map((o) => ({ invoice: o.invoice, customer: o.customer, ddDmy: o.deliveryDate ? dmy(String(o.deliveryDate)) : "", deliveryDate: o.deliveryDate || "", amt: +o.amt || 0, status: clean(o.paid, 80), hold: !!o.hold, link: o.link || "", paidAt: lastAt(String(o.invoice), "paid queued"), bot: o.botPaid || null, pre: o.pre || null, address: String(o.address || "").slice(0, 400), gname: clean(o.gname, 80), items: (o.items || []).filter((i: Row) => !i.sample).map((i: Row) => ({ name: i.name, n: +i.n || 0 })), dl: delState(String(o.invoice), D) }))
     .sort((a, b) => (["delivered", "part", "sent"].includes(a.dl.k) ? 0 : 1) - (["delivered", "part", "sent"].includes(b.dl.k) ? 0 : 1) || String(a.deliveryDate || "9").localeCompare(String(b.deliveryDate || "9")) || String(a.invoice).localeCompare(String(b.invoice)));   // delivered and not paid first: chase those
   const products = CAT.map((p: Row) => ({ sku: p.sku, name: tc(String(p.name)), ct: ck(p) })).sort((a: Row, b: Row) => a.name.localeCompare(b.name));
   return { name: u.name, role: isChecker(u) ? "checker" : isMgr(u) ? "manager" : "staff", list, pay, products };
@@ -1333,9 +1333,21 @@ async function invoicePaid(tok: unknown, invIn: unknown, refIn: unknown, methodI
   if (/^(INV|DO|OR|BKW|CN|DN|QT|SO|PO|D\d{6})[\s-]?\d/i.test(ref) || ref.toUpperCase().replace(/\s/g, "") === inv.toUpperCase()) throw new UserErr("That looks like an invoice / DO number. Type the bank's payment reference from the receipt.");
   const method = methodIn === "qr" ? "qr" : "bank", date = /^\d{4}-\d{2}-\d{2}$/.test(String(dateIn || "")) ? String(dateIn) : todayIso();
   if (date > todayIso()) throw new UserErr("The payment date can't be in the future.");
-  const p = photoIn(data);
+  /* 12 Dec (Alfred): the receipt the customer sent in the group, pre-filled by the bot (already in Drive), can be used instead of a new photo */
+  const pre = o.pre as Row | null, useDrive = !!(data && typeof data === "object" && (data as Row).drive);
+  if (useDrive && !(pre && pre.fileId && String((data as Row).drive) === String(pre.fileId))) throw new UserErr("That receipt from the group is no longer waiting. Attach the receipt photo instead.");
+  const p = useDrive ? null : photoIn(data);
   const L = await logBy([inv], ["paid queued"]), last = L.pop(), bp = o.botPaid as Row | null, refused = !!(bp && /^FAILED/i.test(String(bp.res || "")) && last && String(bp.at || "") >= String(last.at || "").slice(0, 16));
   if (last && !refused && Date.now() - new Date(String(last.at).replace(" ", "T") + "+08:00").getTime() < 15 * 60000) throw new UserErr("This payment was already sent at " + String(last.at).slice(11, 16) + ". Wait for the bot (about 5 minutes).");
+  if (useDrive && pre) {
+    const link = String(pre.link || "") || "https://drive.google.com/file/d/" + String(pre.fileId) + "/view";
+    await sql.begin(async (tx) => {
+      await jobRow(tx, { job: "notify", a: ["paid", inv, o.customer, JSON.stringify({ ref, method, date, by: u.name, prefill: String(pre.fileId) }), "", "", link] });
+      await logRow(tx, u.name, "paid queued", inv, clean(ref + " · " + method + " · " + date + " · group receipt", 200), Date.now());
+    });
+    pullSoon();
+    return { ok: true, at: stamp().slice(0, 16) };
+  }
   const path = "receipts/" + safe(inv) + "_" + Date.now() + ".jpg", url = await stPut(path, p);
   await sql.begin(async (tx) => {
     await photoJob(tx, "Deliveries", "rcpt_" + inv, "receipt", path, url, "BEKU payment receipts", safe(inv + "_" + ref).slice(0, 80) + ".jpg", false);
@@ -1355,7 +1367,16 @@ async function paidRetry(tok: unknown, invIn: unknown) {
   const L = (await sql`select at, detail from log where ref = ${inv} and action = 'paid queued' order by (sheet_row < 0), abs(sheet_row)`) as unknown as Row[], last = L.pop();
   if (!last) throw new UserErr("Record the payment with the form.");
   if (Date.now() - new Date(String(last.at).replace(" ", "T") + "+08:00").getTime() < 5 * 60000 && String(bp.at || "") < String(last.at || "").slice(0, 16)) throw new UserErr("Already sent again at " + String(last.at).slice(11, 16) + ". Wait for the bot (about 5 minutes).");
-  const [ref, method, date] = String(last.detail || "").split(" · ");
+  const [ref, method, date, srcTag] = String(last.detail || "").split(" · "), pre = o.pre as Row | null;
+  if (srcTag === "group receipt" && pre && pre.fileId && ref) {
+    const link = String(pre.link || "") || "https://drive.google.com/file/d/" + String(pre.fileId) + "/view";
+    await sql.begin(async (tx) => {
+      await jobRow(tx, { job: "notify", a: ["paid", inv, o.customer, JSON.stringify({ ref, method: method === "qr" ? "qr" : "bank", date: date || todayIso(), by: u.name, prefill: String(pre.fileId) }), "", "", link] });
+      await logRow(tx, u.name, "paid queued", inv, clean(ref + " · " + (method || "bank") + " · " + (date || todayIso()) + " · group receipt · retry", 200), Date.now());
+    });
+    pullSoon();
+    return { ok: true, at: stamp().slice(0, 16) };
+  }
   const ps = ((await sql`select path from photo_store where tab = 'Deliveries' and key = ${"rcpt_" + inv} and col = 'receipt'`) as unknown as Row[])[0];
   if (!ps || !ref) throw new UserErr("Attach the receipt again with the form.");
   const path = String(ps.path), url = await stSign(path);
