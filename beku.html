@@ -2422,7 +2422,7 @@ let S = { tok: localStorage.getItem('beku_tok') || '', name: localStorage.getIte
 try { if (/\/office\.html/.test(document.referrer)) sessionStorage.setItem('beku_from', 'office.html'); else if (/\/(index\.html)?(\?|#|$)/.test(document.referrer.replace(/^https?:\/\/[^/]+\/chaleur-app/, ''))) sessionStorage.setItem('beku_from', 'index.html'); } catch (e) {}
 function caBack() { try { return sessionStorage.getItem('beku_from') || 'index.html'; } catch (e) { return 'index.html'; } }
 /* speed: read calls answer at once from the last copy on this phone, then refresh in the background and redraw only if something changed */
-const RD = { whOverview: 1, stickerList: 1, ordersNew: 1, ordersToPack: 1, deliveries: 1, toMake: 1, checkStatus: 1, stock: 1, batches: 1, deliveryGet: 1, batchGet: 1, transfers: 1, transferGet: 1, prints: 1, checkGet: 1 };
+const RD = { whOverview: 1, stickerList: 1, ordersNew: 1, ordersToPack: 1, deliveries: 1, toMake: 1, checkStatus: 1, stock: 1, batches: 1, deliveryGet: 1, batchGet: 1, transfers: 1, transferGet: 1, prints: 1, checkGet: 1, consignHome: 1, consignOutlet: 1 };
 /* 8 Dec: kept on the phone (not only this tab), so opening the app again shows the last screen at once while it refreshes */
 const RC = (() => { try { return JSON.parse(localStorage.getItem('beku_rc') || sessionStorage.getItem('beku_rc') || '{}'); } catch (e) { return {}; } })();
 let rcT = 0; const rcSave = () => { clearTimeout(rcT); rcT = setTimeout(() => { try { const js = JSON.stringify(RC); if (js.length > 3e6) throw 0; localStorage.setItem('beku_rc', js); } catch (e) { for (const k in RC) delete RC[k]; try { localStorage.removeItem('beku_rc'); } catch (x) {} } }, 300); };
@@ -2586,6 +2586,7 @@ async function route(force) {
     if (v === 'wh') return whView();
     if (v === 'report') return reportView(a ? decodeURIComponent(a) : '');
     if (v === 'prints') return printsView();
+    if (v === 'consign') return consignView(a ? decodeURIComponent(a) : '');
     return home();
   } catch (e) { fail(e); }
 }
@@ -2722,7 +2723,7 @@ async function home() {
     '<a class="tile" href="#scan" style="background:var(--baby-l);color:var(--baby-d)">' + ic('scan', null, 28) + '<div><div class="st">PACK · 2</div><div class="n">Scan carton</div><small>Photo while packing</small></div></a>' +
     '<a class="tile" id="tstock" href="#stock" style="background:var(--cocoa-l);color:var(--cocoa-d)">' + ic('stack', null, 28) + '<div><div class="st">FREEZER</div><div class="n">Stock</div><small>HQ + PowerPro</small></div></a>' +
     '<a class="tile" href="#move" style="background:var(--lilac-l);color:var(--lilac-d)">' + ic('swap', null, 28) + '<div><div class="st">TRANSFER</div><div class="n">Move stock</div><small>HQ ⇄ PowerPro</small></div></a></div>' +
-    '<div class="more">' + '<a href="#prints">Print history</a><a href="#history">Sent history</a><a href="#report">Monthly report</a><a href="#wh">PowerPro</a><a href="#keys">Settings (managers)</a></div>' +
+    '<div class="more">' + '<a href="#prints">Print history</a><a href="#history">Sent history</a><a href="#report">Monthly report</a><a href="#wh">PowerPro</a><a href="#consign">Consignment</a><a href="#keys">Settings (managers)</a></div>' +
     '<div class="eb">Open batches</div><div id="bl"><div class="card" style="color:var(--muted)">Loading…</div></div></div>';
   cat().catch(() => {});
   api('ordersNew', S.tok).then(os => { const t = $('#tords'), n = os.filter(o => o.draft).length; if (t && n) t.textContent = 'Pick & send · ' + n + ' draft' + (n > 1 ? 's' : ''); }).catch(() => {});
@@ -3386,7 +3387,7 @@ async function stockView() {
   const tot = st.reduce((a, p) => a + (p.remaining != null ? p.remaining : p.avail != null ? p.avail : p.inStock), 0), resT = st.reduce((a, p) => a + (p.reserved || 0), 0), pend = 0, trn = st.reduce((a, p) => a + (p.transit || 0), 0), byLoc = {};
   st.forEach(p => p.lots.forEach(l => { byLoc[l.loc] = (byLoc[l.loc] || 0) + (l.avail != null ? l.avail : l.inStock); }));
   const multi = Object.keys(byLoc).length > 1 || trn, hasPar = st.some(p => p.par != null);   // 11 Dec: every product is listed (also at 0) with its par level
-  app.innerHTML = hdr('stock', '#') + '<div class="wrap"><div class="more"><a href="#move">Move stock</a><a href="#wh">PowerPro</a><a href="#report">Monthly report</a></div>' + checkCards(css) + '<div class="row"><div><div style="display:flex;gap:18px;align-items:flex-end"><div><div class="disp" style="font-size:28px">' + st.reduce((a, p) => a + (+p.inStock || 0), 0) + '</div><div class="sub" style="font-size:12.5px">total</div></div><div><div class="disp" style="font-size:28px;color:var(--lemon-d)">' + resT + '</div><div class="sub" style="font-size:12.5px">reserve for order</div></div><div><div class="disp" style="font-size:28px">' + tot + '</div><div class="sub" style="font-size:12.5px">remaining in stock for sell</div></div></div>' + (pend ? '<div class="sub" style="font-size:12.5px;color:var(--lemon-d)"><b>' + pend + '</b> more pending delivery (released, going out soon)</div>' : '') + (multi ? '<div class="sub" style="font-size:12.5px">' + Object.keys(byLoc).map(k => esc(k) + ' ' + byLoc[k]).join(' · ') + (trn ? ' · in transit ' + trn : '') + '</div>' : '') + '</div></div>' +
+  app.innerHTML = hdr('stock', '#') + '<div class="wrap"><div class="more"><a href="#move">Move stock</a><a href="#wh">PowerPro</a><a href="#consign">Consignment</a><a href="#report">Monthly report</a></div>' + checkCards(css) + '<div class="row"><div><div style="display:flex;gap:18px;align-items:flex-end"><div><div class="disp" style="font-size:28px">' + st.reduce((a, p) => a + (+p.inStock || 0), 0) + '</div><div class="sub" style="font-size:12.5px">total</div></div><div><div class="disp" style="font-size:28px;color:var(--lemon-d)">' + resT + '</div><div class="sub" style="font-size:12.5px">reserve for order</div></div><div><div class="disp" style="font-size:28px">' + tot + '</div><div class="sub" style="font-size:12.5px">remaining in stock for sell</div></div></div>' + (pend ? '<div class="sub" style="font-size:12.5px;color:var(--lemon-d)"><b>' + pend + '</b> more pending delivery (released, going out soon)</div>' : '') + (multi ? '<div class="sub" style="font-size:12.5px">' + Object.keys(byLoc).map(k => esc(k) + ' ' + byLoc[k]).join(' · ') + (trn ? ' · in transit ' + trn : '') + '</div>' : '') + '</div></div>' +
     (st.length ? '<div class="card" style="padding:0 10px 6px;display:flex;flex-direction:column;max-height:calc(100vh - 150px);overflow:auto;overscroll-behavior:contain"><div style="position:sticky;top:0;z-index:2;background:var(--sugar);display:flex;gap:10px;align-items:flex-end;padding:10px 2px 8px;border-bottom:2px solid var(--ink);font-size:11.5px;line-height:1.15;font-weight:700;color:var(--ink)"><span style="flex:1;font-size:13px">Product<br><span style="font-weight:500;color:var(--muted)">cartons</span></span><span style="display:inline-grid;grid-template-columns:repeat(' + (hasPar ? 4 : 3) + ',48px);gap:2px;text-align:center"><span>In<br>stock</span><span style="color:var(--lemon-d);font-size:10.5px">Reserve for order</span><span style="font-size:10.5px">Remaining for sell</span>' + (hasPar ? '<span style="font-size:10.5px">Minimum par</span>' : '') + '</span><span style="width:10px"></span></div>' + stockGroups(st, p => { const av = p.remaining != null ? p.remaining : p.avail != null ? p.avail : p.inStock; return '<details style="border-bottom:1px solid var(--line,#e6e0d8);padding:2px 0"><summary style="list-style:none;cursor:pointer;display:flex;align-items:center;gap:10px;padding:10px 2px"><span style="width:10px;height:10px;border-radius:50%;flex:none;background:' + fc(p.fam, 1) + '"></span><span style="flex:1;font-size:14px;padding-left:4px">' + esc(p.spec || title(p.name)) + '</span><span style="text-align:right"><span style="display:inline-grid;grid-template-columns:repeat(' + (hasPar ? 4 : 3) + ',48px);gap:2px;text-align:center;align-items:baseline"><b style="font-size:16px">' + p.inStock + '</b><b style="font-size:16px;color:' + (p.reserved ? 'var(--lemon-d)' : 'var(--muted)') + '">' + (p.reserved || 0) + '</b><span class="disp" style="font-size:22px;color:' + (av ? 'var(--ink)' : 'var(--bubblegum-d)') + '">' + av + '</span>' + (hasPar ? '<b style="font-size:16px;color:' + (p.parMake ? 'var(--bubblegum-d)' : 'var(--pistachio-d)') + '">' + (p.private || p.hold ? '–' : p.par) + '</b>' : '') + '</span>' + (p.draftN ? '<div style="font-size:11.5px;font-weight:600;color:var(--muted)">+ ' + p.draftN + ' in draft</div>' : '') + (p.short ? '<div style="font-size:11.5px;font-weight:600;color:var(--bubblegum-d)">short ' + p.short + '</div>' : '') + '</span><span style="color:var(--muted);font-size:18px;flex:none">›</span></summary><div style="display:flex;flex-direction:column;gap:6px;padding:0 0 10px">' + '<div style="font-size:13px;background:var(--milk);border-radius:12px;padding:8px 10px"><b>' + p.inStock + ' in stock</b> = <b>' + av + ' remaining in stock for sell</b> + <b>' + p.reserved + ' reserve for order</b>' + (p.reserved ? ' (' + (p.pending ? p.pending + ' released, going out' : '') + (p.pending && p.resv ? ' · ' : '') + (p.resv ? p.resv + ' for confirmed orders, not released' : '') + ')' : '') + '</div>' + (p.orders && p.orders.length ? '<div style="font-size:13px;background:var(--milk);border-radius:12px;padding:8px 10px"><b>On order (not sent yet): ' + p.onOrder + '</b>' + (p.short ? ' · <span style="color:var(--bubblegum-d);font-weight:700">short ' + p.short + ', to make</span>' : ' · <span style="color:var(--pistachio-d)">covered ✓</span>') + p.orders.map(o => '<div class="row" style="font-size:12.5px;margin-top:4px"><span>' + esc(o.inv) + ' · ' + esc(o.cust) + (o.date ? ' · ' + esc(o.date) : '') + (o.draft ? ' · <b style="color:var(--lemon-d)">DRAFT</b>' : '') + (o.pay ? ' · <b>' + (o.pay === 'paid' ? 'PAID' : 'UNPAID') + '</b>' : '') + '</span><b>' + o.n + '</b></div>').join('') + '</div>' : '') +
       p.lots.map(l => '<div class="row" style="font-size:13px;color:var(--ink);background:var(--milk);border-radius:12px;padding:8px 10px"><span><b>' + esc(l.batch) + '</b> · ' + esc(l.ctype) + (multi ? ' · ' + esc(l.loc) : '') + '<br><span style="color:' + (l.expired ? 'var(--bubblegum-d)' : l.soon ? 'var(--lemon-d)' : 'var(--muted)') + '">' + (l.expired ? 'EXPIRED ' : l.soon ? 'Expires soon · ' : 'Best before ') + l.bbDmy + '</span></span><span style="text-align:right"><b>' + (l.avail != null ? l.avail : l.inStock) + '</b> in stock' + (l.pending ? '<br><span style="color:var(--lemon-d)">' + l.pending + ' pending delivery</span>' : '') + (l.picked ? '<br>' + l.picked + ' picked' : '') + '</span></div>').join('') + '</div></details>'; }, hasPar) + '</div>'
       : '<div class="card" style="color:var(--muted)">No packed cartons in stock yet.</div>') +
@@ -3530,6 +3531,143 @@ async function makeView() {
       : '<div class="alert g">Nothing to make: the freezer stock covers every confirmed order.</div>') + parHtml(r.par) +
     (r.samples.length ? '<div class="eb">Sample boxes to prepare</div>' + r.samples.map(x => '<a class="card" href="#send/' + encodeURIComponent(x.id) + '" style="display:flex;flex-direction:column;gap:4px;text-decoration:none;color:inherit"><div class="row"><b>' + esc(x.customer) + '</b><span class="sub">' + esc(x.dmy) + '</span></div><div style="font-size:13px">' + esc(x.detail || 'any 4 pcs') + '</div></a>').join('') : '') + '</div>';
 }
+/* ---------------- consignment (Alfred 12 Dec 2026: Fishclub, CA retail packs; "send ok, balance ok, sales both, bill ok, recon ok").
+   Stock stays ours at the outlet. Quantities are PACKS. Every Bukku write (delivery order, monthly invoice draft) is a bot job. ---------------- */
+const rm = n => 'RM ' + (+n || 0).toLocaleString('en-MY', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const cdmy = s => s ? dmy(String(s).slice(0, 10)) : '–';
+async function consignView(a) {
+  if (a) return consignOutletView(a);
+  app.innerHTML = hdr('consignment', '#') + '<div class="wrap"><div class="card">Loading…</div></div>';
+  const r = await api('consignHome', S.tok);
+  app.innerHTML = hdr('consignment', '#') + '<div class="wrap">' +
+    '<div class="sub" style="font-size:13px">Packs we keep in an outlet\'s freezer (still our stock). We bill the outlet each month for what sold, at the shelf price less their share.</div>' +
+    (r.outlets.length ? r.outlets.map(o => '<a class="card" href="#consign/' + encodeURIComponent(o.name) + '" style="display:flex;flex-direction:column;gap:4px;text-decoration:none;color:inherit' + (o.pull ? ';box-shadow:inset 4px 0 0 var(--bubblegum-d)' : '') + '">' +
+      '<div class="row"><b style="font-size:16px">' + esc(o.name) + (o.active ? '' : ' <span class="sub">(off)</span>') + '</b><span class="disp" style="font-size:24px">' + o.onHand + ' <span style="font-size:13px">packs</span></span></div>' +
+      '<div class="sub" style="font-size:13px">' + esc(o.locations.join(' · ')) + ' · share ' + o.share + '%</div>' +
+      '<div style="font-size:13px">Sold, not billed: <b>' + o.unbilled + ' packs · ' + rm(o.unbilledAmt) + '</b></div>' +
+      '<div class="sub" style="font-size:12.5px">Last count ' + cdmy(o.lastCount) + ' · last sales report ' + cdmy(o.lastReport) + (o.pull ? ' · <b style="color:var(--bubblegum-d)">' + o.pull + ' batch(es) to pull back</b>' : '') + '</div></a>').join('')
+      : '<div class="alert y">No outlets yet.' + (r.mgr ? ' Add the first one below.' : ' A manager adds them.') + '</div>') +
+    (r.mgr ? '<details class="line" style="padding:12px 16px"><summary style="font-weight:700;cursor:pointer">Add an outlet</summary><div id="cnew" style="margin-top:10px"></div></details>' : '') + '</div>';
+  if (r.mgr) outletForm($('#cnew'), null, []);
+}
+function outletForm(box, o, retail) {
+  o = o || { name: '', locations: [], contact: '', share: 20, prices: {}, terms: 30, pullDays: 30, active: true, note: '' };
+  box.innerHTML = '<form id="cof" style="display:flex;flex-direction:column;gap:10px">' +
+    '<label class="lb">Outlet name<input type="text" id="con" value="' + esc(o.name) + '" required placeholder="e.g. Fishclub"></label>' +
+    '<label class="lb">Locations (one per line; each freezer we stock)<textarea id="col" rows="2" required placeholder="Fishclub Mount Austin">' + esc(o.locations.join('\n')) + '</textarea></label>' +
+    '<label class="lb">Bukku contact (exact name)<input type="text" id="coc" value="' + esc(o.contact) + '"></label>' +
+    '<div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px"><label class="lb" style="min-width:0">Outlet share %<input type="number" id="cos" min="0" max="99" step="0.5" value="' + o.share + '"></label>' +
+    '<label class="lb" style="min-width:0">Pay within (days)<input type="number" id="cot" min="0" value="' + o.terms + '"></label>' +
+    '<label class="lb" style="min-width:0">Pull back (days before BB)<input type="number" id="cop" min="0" value="' + o.pullDays + '"></label></div>' +
+    (retail.length ? '<div class="eb">Shelf price per pack (RM)</div>' + retail.map(p => '<label class="lb" style="flex-direction:row;align-items:center;justify-content:space-between;gap:8px"><span style="font-size:14px">' + esc(title(p.name)) + ' <span class="sub">' + esc(p.sku) + '</span></span><input type="number" step="0.01" min="0" data-pr="' + esc(p.sku) + '" value="' + (o.prices[p.sku] || '') + '" style="width:110px"></label>').join('') : '') +
+    '<label class="lb">Note<input type="text" id="cono" value="' + esc(o.note) + '"></label>' +
+    '<label style="font-size:14px;display:flex;gap:8px;align-items:center"><input type="checkbox" id="coa"' + (o.active ? ' checked' : '') + '>Active (can send stock)</label>' +
+    '<button class="btn" id="cogo">Save outlet</button></form>';
+  $('#cof').onsubmit = async e => {
+    e.preventDefault(); $('#cogo').disabled = true;
+    const prices = {}; box.querySelectorAll('[data-pr]').forEach(i => { if (+i.value > 0) prices[i.dataset.pr] = +i.value; });
+    try {
+      const r = await save('consignOutletSave', S.tok, { old: o.name, name: $('#con').value, locations: $('#col').value, contact: $('#coc').value, share: +$('#cos').value, terms: +$('#cot').value, pullDays: +$('#cop').value, prices: prices, note: $('#cono').value, active: $('#coa').checked });
+      toast('Outlet saved.'); location.hash = '#consign/' + encodeURIComponent(r.outlet.name); if (o.name === r.outlet.name) consignOutletView(r.outlet.name);
+    } catch (er) { fail(er); $('#cogo').disabled = false; }
+  };
+}
+const CTAB = {};
+async function consignOutletView(name) {
+  name = decodeURIComponent(name);
+  if (!S.bg) app.innerHTML = hdr('consignment', '#consign') + '<div class="wrap"><div class="card">Loading…</div></div>';
+  const r = await api('consignOutlet', S.tok, name), o = r.outlet;
+  const tabs = [['stock', 'Stock'], ['send', 'Send'], ['record', 'Sales & counts'], ['recon', 'Recon']].concat(r.mgr ? [['bill', 'Bill'], ['set', 'Settings']] : []);
+  const tab = CTAB[o.name] || 'stock';
+  const locs = o.locations;
+  const top = '<div class="row"><div><div class="disp" style="font-size:26px">' + esc(o.name) + '</div><div class="sub" style="font-size:13px">' + esc(locs.join(' · ')) + ' · share ' + o.share + '% · ' + o.terms + ' days</div></div></div>' +
+    '<div class="seg" style="grid-template-columns:repeat(' + Math.min(3, tabs.length) + ',1fr)">' + tabs.map(t => '<button type="button" data-tab="' + t[0] + '" class="' + (t[0] === tab ? 'on' : '') + '">' + t[1] + '</button>').join('') + '</div>';
+  let body = '';
+  if (tab === 'stock') {
+    body = locs.map(l => { const xs = r.bal.filter(b => b.loc === l);
+      return '<div class="eb">' + esc(l) + '</div>' + (xs.length ? xs.map(x => '<div class="card" style="display:flex;flex-direction:column;gap:6px"><div class="row"><b style="font-size:15px">' + esc(title(x.name)) + '</b><span class="disp" style="font-size:22px">' + x.onHand + ' <span style="font-size:12px">packs</span></span></div>' +
+        '<div class="sub" style="font-size:12.5px">Sent ' + x.sent + ' · sold ' + x.sold + (x.soldCount ? ' (' + x.soldCount + ' found by count)' : '') + (x.ret ? ' · returned ' + x.ret : '') + (x.woUs + x.woOutlet ? ' · written off ' + (x.woUs + x.woOutlet) : '') + (x.adj ? ' · count found +' + x.adj : '') + '</div>' +
+        '<div class="sub" style="font-size:12.5px">Last count ' + cdmy(x.lastCount) + ' · last report ' + cdmy(x.lastReport) + '</div>' +
+        x.batches.filter(b => b.onHand > 0).map(b => '<div class="row" style="font-size:13px' + (b.pull ? ';color:var(--bubblegum-d);font-weight:700' : '') + '"><span>' + esc(b.batch) + ' · BB ' + cdmy(b.bb) + '</span><span>' + b.onHand + ' packs' + (b.days != null ? ' · ' + b.days + ' days' : '') + (b.pull ? ' · PULL BACK' : '') + '</span></div>').join('') + '</div>').join('')
+        : '<div class="sub" style="font-size:13px">Nothing here yet.</div>'); }).join('');
+  } else if (tab === 'send') {
+    body = '<form id="csf" class="line" style="display:flex;flex-direction:column;gap:10px;padding:12px 16px">' +
+      '<div class="sub" style="font-size:13px">The app takes the cartons with the earliest best-before first and moves them to the outlet. The stock stays ours. A Bukku delivery order is made for the outlet. From PowerPro, send at least 4 cartons to one location.</div>' +
+      '<div style="display:grid;grid-template-columns:1fr 1fr;gap:8px"><label class="lb" style="min-width:0">To<select id="cst">' + locs.map(l => '<option>' + esc(l) + '</option>').join('') + '</select></label>' +
+      '<label class="lb" style="min-width:0">From<select id="csfr"><option>PowerPro Warehouse</option><option>HQ Freezer</option></select></label></div>' +
+      '<div id="csl"></div><label class="lb">Note (optional)<input type="text" id="csn"></label><button class="btn" id="csgo" disabled>Pick cartons first</button></form>' +
+      (r.sends.length ? '<div class="eb">Sent</div><div class="line tbl" style="padding:0">' + r.sends.map(s => '<div><span>' + esc(s.id) + ' · ' + esc(s.at) + ' · ' + esc(s.loc) + '</span><b>' + s.packs + ' packs</b></div>').join('') + '</div>' : '');
+  } else if (tab === 'record') {
+    body = '<form id="crf" class="line" style="display:flex;flex-direction:column;gap:10px;padding:12px 16px">' +
+      '<div class="seg" style="grid-template-columns:1fr 1fr"><button type="button" data-k="report" class="on">Outlet sales report</button><button type="button" data-k="count">Our freezer count</button><button type="button" data-k="return">Take back (return)</button><button type="button" data-k="writeoff">Write off (damaged / expired)</button></div>' +
+      '<div class="sub" style="font-size:13px" id="crh"></div>' +
+      '<label class="lb">Location<select id="crl">' + locs.map(l => '<option>' + esc(l) + '</option>').join('') + '</select></label>' +
+      '<div id="crx"></div><div id="crq"></div><label class="lb">Note (optional)<input type="text" id="crn"></label><button class="btn" id="crgo">Save</button></form>';
+  } else if (tab === 'recon') {
+    const pulls = []; r.bal.forEach(x => x.batches.filter(b => b.pull).forEach(b => pulls.push({ loc: x.loc, name: x.name, b: b })));
+    body = '<div class="eb">Pull back soon (best-before within ' + o.pullDays + ' days)</div>' + (pulls.length ? '<div class="line tbl" style="padding:0">' + pulls.map(p => '<div><span>' + esc(p.loc) + ' · ' + esc(title(p.name)) + ' · ' + esc(p.b.batch) + ' · BB ' + cdmy(p.b.bb) + '</span><b>' + p.b.onHand + '</b></div>').join('') + '</div>' : '<div class="sub" style="font-size:13px">None.</div>') +
+      '<div class="eb">Count vs records</div><div class="sub" style="font-size:12.5px">When our count differs from the records (outlet reports included), the count wins. Positive = sold that no report showed; negative = more found than the records.</div>' +
+      (r.recon.length ? '<div class="line tbl" style="padding:0">' + r.recon.map(x => '<div><span>' + esc(x.at) + ' · ' + esc(x.loc) + ' · ' + esc(title(x.name)) + '<br><small>' + esc(x.note) + '</small></span><b>' + (x.qty > 0 ? '+' : '') + x.qty + '</b></div>').join('') + '</div>' : '<div class="sub" style="font-size:13px">No differences yet.</div>') +
+      '<div class="eb">Damaged / expired</div>' + (r.losses.length ? '<div class="line tbl" style="padding:0">' + r.losses.map(x => '<div><span>' + esc(x.at) + ' · ' + esc(x.loc) + ' · ' + esc(title(x.name)) + '<br><small>' + esc(x.cause) + ' · ' + (x.payer === 'outlet' ? 'outlet pays' : 'we pay') + (x.photo ? ' · <a href="' + esc(x.photo) + '" target="_blank" rel="noopener">photo</a>' : '') + '</small></span><b>' + x.qty + '</b></div>').join('') + '</div>' : '<div class="sub" style="font-size:13px">None.</div>') +
+      '<div class="eb">Bukku documents</div><div id="cjb" class="sub" style="font-size:13px">Loading…</div>' +
+      '<div class="eb">History</div><div class="line tbl" style="padding:0">' + (r.history.length ? r.history.map(h => '<div><span>' + esc(h.at) + ' · ' + esc(h.kind + (h.cause ? ' (' + h.cause + ')' : '')) + ' · ' + esc(h.loc || '') + ' ' + esc(h.sku || '') + '<br><small>' + esc(h.ref) + ' · ' + esc(title(h.by || '')) + (h.photo ? ' · <a href="' + esc(h.photo) + '" target="_blank" rel="noopener">photo</a>' : '') + (h.note ? ' · ' + esc(h.note) : '') + '</small></span><b>' + (h.kind === 'bill' ? '' : h.qty) + '</b></div>').join('') : '<div><span>Nothing yet.</span></div>') + '</div>';
+  } else if (tab === 'bill') {
+    const last = r.bills[0], t = new Date(), lastDay = new Date(Date.UTC(t.getFullYear(), t.getMonth(), 0)).toISOString().slice(0, 10);
+    body = '<div class="line" style="display:flex;flex-direction:column;gap:10px;padding:12px 16px"><div class="sub" style="font-size:13px">Bills every pack sold (and packs the outlet damaged) not billed yet, at the shelf price less ' + o.share + '%. The app asks for a Bukku invoice DRAFT; check it in Bukku before posting.</div>' +
+      '<div style="display:grid;grid-template-columns:1fr 1fr;gap:8px"><label class="lb" style="min-width:0">From<input type="date" id="cbf" value="' + (last && last.to ? addMonths(last.to, 0) : '') + '"></label><label class="lb" style="min-width:0">To<input type="date" id="cbt" value="' + lastDay + '"></label></div>' +
+      '<button class="btn s" id="cbp" type="button">Show what will be billed</button><div id="cbv"></div></div>' +
+      (r.bills.length ? '<div class="eb">Bills</div><div class="line tbl" style="padding:0">' + r.bills.map(b => '<div><span>' + esc(b.id) + ' · ' + cdmy(b.from) + ' to ' + cdmy(b.to) + '<br><small>' + esc(b.note) + '</small></span><b>' + rm(b.total) + '</b></div>').join('') + '</div>' : '');
+  } else if (tab === 'set') { body = '<div class="line" style="padding:12px 16px" id="cset"></div>'; }
+  app.innerHTML = hdr('consignment', '#consign') + '<div class="wrap">' + top + body + '</div>';
+  app.querySelectorAll('[data-tab]').forEach(b => b.onclick = () => { CTAB[o.name] = b.dataset.tab; consignOutletView(o.name); });
+  if (tab === 'set') outletForm($('#cset'), o, r.retail);
+  if (tab === 'send') {
+    const draw = () => { const fr = $('#csfr').value, av = r.avail.filter(a => a.from === fr);
+      $('#csl').innerHTML = av.length ? av.map(a => '<label class="lb" style="flex-direction:row;align-items:center;justify-content:space-between;gap:8px"><span style="font-size:14px">' + esc(title(a.name)) + '<br><span class="sub">' + a.cartons + ' ctn here · ' + a.pcs + ' packs a carton</span></span><input type="number" min="0" max="' + a.cartons + '" data-sku="' + esc(a.sku) + '" data-pcs="' + a.pcs + '" placeholder="0" style="width:90px"></label>').join('') : '<div class="alert y">No retail cartons at ' + esc(fr) + '.</div>';
+      const upd = () => { let n = 0, p = 0; $('#csl').querySelectorAll('[data-sku]').forEach(i => { n += +i.value || 0; p += (+i.value || 0) * (+i.dataset.pcs || 0); }); const b = $('#csgo'); b.disabled = !n; b.textContent = n ? 'Send ' + n + ' carton' + (n > 1 ? 's' : '') + ' (' + p + ' packs)' : 'Pick cartons first'; };
+      $('#csl').querySelectorAll('[data-sku]').forEach(i => i.oninput = upd); upd(); };
+    $('#csfr').onchange = draw; draw();
+    $('#csf').onsubmit = async e => { e.preventDefault(); const lines = []; $('#csl').querySelectorAll('[data-sku]').forEach(i => { if (+i.value > 0) lines.push({ sku: i.dataset.sku, n: +i.value }); });
+      $('#csgo').disabled = true;
+      try { const x = await save('consignSend', S.tok, o.name, $('#cst').value, $('#csfr').value, lines, $('#csn').value); toast(x.id + ': ' + x.cartons + ' cartons (' + x.packs + ' packs) moved to ' + $('#cst').value + '. Bukku DO requested.', 6000); CTAB[o.name] = 'stock'; consignOutletView(o.name); }
+      catch (er) { fail(er); $('#csgo').disabled = false; } };
+  }
+  if (tab === 'record') {
+    let k = 'report';
+    const hint = { report: 'Packs SOLD in the period, from the outlet\'s sales report.', count: 'Packs you COUNT in their freezer now. The app works out what sold. Take a photo of the freezer.', return: 'Packs you take back from the outlet (for example near best-before).', writeoff: 'Packs thrown away. Say why and who pays: outlet handling or their freezer = outlet pays; delivery damage or a faulty pack = we pay.' };
+    const draw = () => {
+      app.querySelectorAll('#crf [data-k]').forEach(b => b.classList.toggle('on', b.dataset.k === k)); $('#crh').textContent = hint[k];
+      const l = $('#crl').value, xs = r.bal.filter(b => b.loc === l), list = k === 'count' ? r.retail.map(p => ({ sku: p.sku, name: p.name, onHand: (xs.find(x => x.sku === p.sku) || {}).onHand || 0 })).filter(p => p.onHand || xs.some(x => x.sku === p.sku)) : xs.filter(x => x.onHand > 0);
+      $('#crx').innerHTML = k === 'report' ? '<div style="display:grid;grid-template-columns:1fr 1fr;gap:8px"><label class="lb" style="min-width:0">Sales from<input type="date" id="crfr" required></label><label class="lb" style="min-width:0">to<input type="date" id="crto" value="' + nowParts().iso + '" required></label></div>'
+        : k === 'count' ? '<label class="btn s" style="position:relative">Photo of the freezer<input type="file" accept="image/*" capture="environment" id="crph" style="position:absolute;inset:0;opacity:0"></label><div class="sub" id="crpo" style="font-size:12.5px">No photo yet.</div>'
+        : k === 'return' ? '<label class="lb">Why<input type="text" id="crc" value="Near best-before, pulled back"></label>'
+        : '<label class="lb">Cause<input type="text" id="crc" required placeholder="e.g. thawed in their freezer"></label><label class="lb">Who pays<select id="crp"><option value="outlet">Outlet (their handling or freezer)</option><option value="us">Us (delivery damage or faulty pack)</option></select></label>';
+      $('#crq').innerHTML = list.length ? list.map(x => '<label class="lb" style="flex-direction:row;align-items:center;justify-content:space-between;gap:8px"><span style="font-size:14px">' + esc(title(x.name)) + '<br><span class="sub">' + x.onHand + ' packs by our records</span></span><input type="number" min="0" data-q="' + esc(x.sku) + '" placeholder="' + (k === 'count' ? 'count' : '0') + '" style="width:90px"></label>').join('') : '<div class="alert y">Nothing at this location yet.</div>';
+      const ph = $('#crph'); if (ph) ph.onchange = async () => { const f = ph.files[0]; if (!f) return; try { S.crPhoto = await compress(f); $('#crpo').textContent = 'Photo ready.'; } catch (er) { fail(er); } };
+    };
+    S.crPhoto = '';
+    app.querySelectorAll('#crf [data-k]').forEach(b => b.onclick = () => { k = b.dataset.k; draw(); });
+    $('#crl').onchange = draw; draw();
+    $('#crf').onsubmit = async e => { e.preventDefault(); const lines = []; $('#crq').querySelectorAll('[data-q]').forEach(i => { if (i.value !== '') lines.push({ sku: i.dataset.q, qty: +i.value }); });
+      if (!lines.length) { toast('Type at least one number.'); return; }
+      const ex = { note: $('#crn').value, cause: $('#crc') ? $('#crc').value : '', payer: $('#crp') ? $('#crp').value : '', from: $('#crfr') ? $('#crfr').value : '', to: $('#crto') ? $('#crto').value : '', photo: k === 'count' ? S.crPhoto : '' };
+      $('#crgo').disabled = true;
+      try { const x = await save('consignRecord', S.tok, o.name, $('#crl').value, k, lines, ex);
+        toast(k === 'count' ? x.lines.map(l => title((r.retail.find(p => p.sku === l.sku) || { name: l.sku }).name) + ': ' + (l.sold ? l.sold + ' sold' : l.over ? l.over + ' more than records' : 'matches')).join(' · ') : 'Saved.', 7000);
+        S.crPhoto = ''; CTAB[o.name] = 'stock'; consignOutletView(o.name); }
+      catch (er) { fail(er); $('#crgo').disabled = false; } };
+  }
+  if (tab === 'recon') api0('consignJobs', S.tok, o.name).then(j => { const el = $('#cjb'); if (!el) return; el.innerHTML = j.length ? j.map(x => '<div>' + esc(x.queued) + ' · ' + esc(x.kind === 'consign do' ? 'Delivery order' : 'Invoice draft') + ' ' + esc(x.ref) + ': <b>' + esc(x.result || 'waiting for Bukku') + '</b></div>').join('') : 'None yet.'; }).catch(() => { const el = $('#cjb'); if (el) el.textContent = 'Could not load.'; });
+  if (tab === 'bill') {
+    $('#cbp').onclick = async () => { $('#cbp').disabled = true;
+      try { const p = await api0('consignBill', S.tok, o.name, $('#cbf').value, $('#cbt').value, true);
+        $('#cbv').innerHTML = p.lines.length ? '<div class="line tbl" style="padding:0;margin-top:6px">' + p.lines.map(l => '<div><span>' + esc(title(l.name)) + '<br><small>' + l.qty + ' packs' + (l.wo ? ' (' + l.wo + ' damaged at the outlet)' : '') + ' × ' + rm(l.net) + (l.shelf ? ' (shelf ' + rm(l.shelf) + ')' : ' · NO SHELF PRICE') + '</small></span><b>' + rm(l.amount) + '</b></div>').join('') + '<div><span><b>Total</b></span><b>' + rm(p.total) + '</b></div></div>' +
+          (p.missingPrice.length ? '<div class="alert r">Set the shelf price in Settings first: ' + esc(p.missingPrice.join(', ')) + '</div>' : '<button class="btn" id="cbgo" style="margin-top:8px">Make the Bukku invoice draft</button>') : '<div class="alert g" style="margin-top:6px">Nothing sold and not billed in that period.</div>';
+        const g = $('#cbgo'); if (g) g.onclick = async () => { g.disabled = true; try { const b = await save('consignBill', S.tok, o.name, $('#cbf').value, $('#cbt').value, false); toast(b.id + ': ' + rm(b.total) + ' sent to Bukku as an invoice draft.', 6000); consignOutletView(o.name); } catch (er) { fail(er); g.disabled = false; } };
+      } catch (er) { fail(er); } $('#cbp').disabled = false; };
+  }
+}
+
 /* ---------------- transfers (move stock) ---------------- */
 async function movesView() {
   app.innerHTML = hdr('move stock', '#stock') + '<div class="wrap"><div class="card">Loading…</div></div>';
