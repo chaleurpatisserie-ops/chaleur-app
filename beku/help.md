@@ -1,6 +1,6 @@
 # BEKU Packing app: help guide
 
-Last updated: 11 Dec 2026 (PR 65).
+Last updated: 12 Dec 2026 (receipt pre-fill).
 
 This file is the knowledge of the "?" help chat in the app. The helper reads it live (refreshed every 10 minutes), so editing this file updates the helper without any deploy.
 RULE: every change to the app updates this file in the same pull request. A topic marked [manager] is shown to managers only. Keep answers short and in plain words, and name buttons exactly as the app shows them.
@@ -44,6 +44,9 @@ Each row shows the customer, a green "View <name> WhatsApp group" card, the deli
 
 ## Check a draft invoice [manager]
 Open it from Invoices to check. A TO CHECK ribbon means it still needs checking; SENT means it was marked Ready and sent to the customer. Check the items, the pack (carton of 12, or carton of 6 individual) and the quantities against what the customer asked for in the group. Prices can't be changed here. To change an item, tap its name, type a few letters and pick the product (pictures are shown). "+ Add item" adds a line, and ✕ removes one. Save the changes and the bot rebuilds the Bukku draft. When it is right, tap the button to mark it correct (Ready). Invoices made by hand in Bukku can only be marked Ready here; change their items in Bukku itself.
+
+## Receipt sent in the customer's group (pre-filled)
+When a customer posts a payment receipt in their WhatsApp group, the bot reads it and pre-fills Mark paid for that invoice. The invoice shows "🧾 Receipt sent in the group · check and mark paid" in Invoices & payments. Open it: the receipt picture, the amount on the receipt (green ✓ if it matches the amount due), the bank ref, the date, whether it was paid to Chaleur Atelier F&B at HLB, and the bot's checks are shown, and the form is already filled in. Check them against the receipt, then tap Mark paid. No photo upload is needed. To use a different receipt, tap the attach button and pick another photo. The bot still runs all its checks before it records the payment.
 
 ## Mark an invoice paid
 Open Orders > Invoices & payments and tap the unpaid invoice.
@@ -163,6 +166,7 @@ The help chat shows these as tappable questions. "### Big topic" is a coloured c
 - How do I mark an invoice paid?
 - Which reference number do I type?
 - What must the receipt show?
+- The customer sent the receipt in the group. What do I do?
 #### When the bot says no
 - What does "Waiting for the money to reach the bank" mean?
 - Why did the bot refuse a payment?
