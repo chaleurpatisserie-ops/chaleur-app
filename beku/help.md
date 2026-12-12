@@ -1,6 +1,6 @@
 # BEKU Packing app: help guide
 
-Last updated: 12 Dec 2026 (Cavern Valentine Ispahan product).
+Last updated: 12 Dec 2026 (Consignment for outlets like Fishclub).
 
 This file is the knowledge of the "?" help chat in the app. The helper reads it live (refreshed every 10 minutes), so editing this file updates the helper without any deploy.
 RULE: every change to the app updates this file in the same pull request. A topic marked [manager] is shown to managers only. Keep answers short and in plain words, and name buttons exactly as the app shows them.
@@ -21,6 +21,7 @@ When the answer is done on a page of the app, end the answer with a link to that
 - [Open Sent history](#history): deliveries already sent
 - [Open Print history](#prints): stickers printed before, reprint
 - [Open Monthly report](#report): monthly report
+- [Open Consignment](#consign): outlets that keep our packs on consignment (Fishclub): stock there, send, sales reports, freezer counts, monthly bill, recon
 - [Open Settings](#keys): keys and settings (owner only)
 
 ## Pages and menu
@@ -99,6 +100,15 @@ While the transfer is still Loading, open Loaded cartons and tap the minus next 
 
 ## Cancel a transfer
 Only while it is still Loading: tap Cancel this transfer. The cartons go back on the shelf.
+
+## Consignment (outlets like Fishclub)
+Some outlets keep our retail packs in their freezer and pay only for what sells. The packs stay our stock until sold. Open Consignment (Home > small links, or Stock). Each outlet has tabs: Stock, Send, Sales & counts, Recon, and for managers Bill and Settings. Everything is counted in PACKS (a carton has 6).
+- Send: pick the outlet location, From (PowerPro Warehouse or HQ Freezer) and the number of cartons per product. The app takes the cartons with the earliest best-before first and moves them to the outlet, and a Bukku delivery order is requested for the outlet. From PowerPro, at least 4 cartons to one location.
+- Sales & counts: record the outlet's sales report (packs sold, with the period), or count their freezer yourself (photo required); the app works out what sold. If a count differs from the records, the count wins and the difference shows on Recon. Take back (return) packs near best-before, or write off damaged or expired packs with the cause and who pays (outlet handling or their freezer = outlet pays; delivery damage or a faulty pack = we pay).
+- Recon: packs to pull back (best-before within the outlet's pull-back days, red on Stock), count vs records, damaged/expired list, the Bukku documents and history.
+
+## Consignment bill and outlet settings [manager]
+Bill: pick the period and tap Show what will be billed: every pack sold (and packs the outlet damaged) not billed yet, at the shelf price less the outlet's share. Make the Bukku invoice draft, then check and post it in Bukku. Packs are billed once only. Settings: outlet name, locations (one per freezer), Bukku contact, share %, days to pay, pull-back days and the shelf price per pack for each retail product. A product without a shelf price can't be billed.
 
 ## Orange stickers (PowerPro)
 At PowerPro, when the same product and carton type has cartons from more than one made date, the OLDEST date gets 1 orange sticker. Cartons 30 or more days since made get 2 orange stickers. The scan card and the stock check card say how many to put on. Tick it and save during an open PowerPro check.
@@ -231,6 +241,13 @@ The help chat shows these as tappable questions. "### Big topic" is a coloured c
 #### Receiving
 - How do I receive a transfer?
 - Some cartons are missing when receiving. What do I do?
+
+### Consignment
+- How do I send packs to Fishclub?
+- How do I record Fishclub's sales report?
+- How do I count the packs in an outlet's freezer?
+- A pack was damaged at the outlet. Who pays and how do I record it?
+- How do I make the monthly consignment bill?
 
 ### Account & app
 - Who can do what in the app?
