@@ -32,6 +32,9 @@ Managers are anyone whose Team role is owner, manager, office, admin or director
 ## Confirm an order (no separate confirm any more)
 There is no Confirm order button any more (changed 11 Dec 2026). The order confirms itself once a manager has checked the invoice in Orders > Invoices & payments and saved it as correct. The bot marks it Ready in Bukku and sends the invoice to the customer's group. About a minute later the app confirms the order: stock is kept for it, and anything missing goes on the To make list. Pay-first customers' orders confirm once they are paid. While it waits, the order shows "Waiting for the invoice check · confirms by itself".
 
+## Amended invoice, nothing to deliver [manager]
+When a new invoice only replaces an earlier invoice that was already delivered (an amended invoice), the app would otherwise treat it as a new order and keep stock for it. Open its delivery from Orders, open the folded card "Manager only: order already left, or an amended invoice?", type the earlier invoice no. (the app suggests it when the same customer had the same items delivered in the last 30 days), and tap "Close as amended invoice (no stock)". The order closes as delivered on the earlier delivery date, nothing is taken from stock, and no message is sent. Payment is still chased on the new invoice in Invoices & payments.
+
 ## Confirm an old order by hand [manager]
 The auto-confirm skips orders whose delivery date is more than 3 days past. For those, open the delivery. A manager sees "Delivery date has passed · confirm it by hand".
 
@@ -185,6 +188,7 @@ The help chat shows these as tappable questions. "### Big topic" is a coloured c
 #### Problems
 - The order was delivered but nobody scanned it. What do I do?
 - A sample set was taken. How do I close the order?
+- A new invoice is only an amended copy of one already delivered. What do I do?
 
 ### Packing & scanning
 #### Packing a batch
