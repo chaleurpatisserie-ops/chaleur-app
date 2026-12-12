@@ -1,6 +1,6 @@
 # BEKU Packing app: help guide
 
-Last updated: 12 Dec 2026 (receipt pre-fill).
+Last updated: 12 Dec 2026 (one photo link in the DELIVERED message).
 
 This file is the knowledge of the "?" help chat in the app. The helper reads it live (refreshed every 10 minutes), so editing this file updates the helper without any deploy.
 RULE: every change to the app updates this file in the same pull request. A topic marked [manager] is shown to managers only. Keep answers short and in plain words, and name buttons exactly as the app shows them.
@@ -65,7 +65,7 @@ Orders lists every open order: Late, Today, Coming up (by day), No delivery date
 It goes automatically from 6 PM the day before the delivery date (at once if the date is today or already past), when PowerPro holds the whole order. Pay-first customers must have paid first; credit-terms customers don't wait for payment. An order with no delivery date waits. Set the date, or a manager uses Send from PowerPro. PowerPro customers marked "call first" (for example Vintage Coffee) get a reminder in the PowerPro group to call before delivery.
 
 ## PowerPro delivery
-Orders that PowerPro delivers from the warehouse are released to the PowerPro group. PowerPro doesn't scan. They send a delivery photo with the invoice number in their group, and the app then marks the order Delivered and takes the cartons from the warehouse. The photo shows under the order's Delivery proof. A manager can Take the release back if it was released by mistake.
+Orders that PowerPro delivers from the warehouse are released to the PowerPro group. PowerPro doesn't scan. They send a delivery photo with the invoice number in their group, and the app then marks the order Delivered and takes the cartons from the warehouse. The photo shows under the order's Delivery proof. The "DELIVERED" message in the BEKU ORDER staff group then has one link, "Photos (N)", that opens the order's Delivery proof in the app with every photo, instead of one link per photo. A manager can Take the release back if it was released by mistake.
 
 ## Send an order from HQ
 Open the delivery, scan each carton (Scan cartons), take the dispatch photo with all cartons loaded and labels showing, and tap Send. After the customer has it, tap Delivered.
