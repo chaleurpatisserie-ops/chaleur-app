@@ -3736,7 +3736,8 @@ async function ordersView() {
    to check and fix right there. Check page: no prices (item, pack, cartons only). Payment page: the invoice's amount due (Alfred OK).
    Manager or customer-facing roles only (server checks). */
 const drWhen = t => t ? esc(String(t).slice(8, 10) + '/' + String(t).slice(5, 7) + ' ' + String(t).slice(11, 16)) : '';
-const drAmt = n => n ? n.toLocaleString('en-MY', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : '–';
+/* 12 Dec (bot thread): show the invoice currency (bot Orders col Currency: MYR / SGD). No symbol while the currency is unknown. */
+const drAmt = (n, cur) => n ? ({ SGD: 'S$ ', MYR: 'RM ' }[String(cur || '').toUpperCase()] || '') + n.toLocaleString('en-MY', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : '–';
 const drGhost = 'background:var(--card);color:var(--ink);border:1px solid var(--line)';
 const drFail = b => !!(b && /^FAILED/i.test(String(b.res || '')));
 const drWait = b => drFail(b) && /not in the bank/i.test(String(b.res || ''));   // bot: money not in the bank yet = wait and try again
@@ -3790,7 +3791,7 @@ async function draftsView() {
       drName(o) + '<div class="sub" style="font-size:12.5px">' + esc(o.invoice) + (o.ddDmy ? ' · delivery ' + esc(o.ddDmy) : '') + '</div>' +
       '<div style="font-size:12.5px;font-weight:600;margin-top:2px">' + esc(drDlTxt(o)) + ' · <span style="color:var(--bubblegum-d)">not paid</span>' + (o.hold ? ' · pays first' : '') + '</div>' + (o.pre && o.pre.fileId && !o.paidAt ? '<div style="font-size:12.5px;font-weight:700;color:var(--pistachio-d);margin-top:2px">🧾 Receipt sent in the group · check and mark paid</div>' : '') +
       (st ? '<div style="font-size:12.5px;font-weight:600;color:' + (drFail(o.bot) && !drWait(o.bot) ? 'var(--bubblegum-d)' : 'var(--muted)') + '">' + st + '</div>' : '') + drWa(o),
-      '<span class="sub" style="font-size:11px">Amount due</span><br><b class="disp" style="font-size:18px">' + drAmt(o.amt) + '</b>', i); };
+      '<span class="sub" style="font-size:11px">Amount due</span><br><b class="disp" style="font-size:18px">' + drAmt(o.amt, o.cur) + '</b>', i); };
   el.innerHTML = '<div class="eb">Invoices to check (' + L.length + ')</div><div class="sub" style="font-size:13px;margin-top:-6px">Draft invoices in Bukku (from the bot or made by hand). Tap one to check it.</div>' +
     (L.length ? drTable(L.map(ccard).join('')) : '<div class="card" style="color:var(--muted)">Nothing to check right now. ✓</div>') +
     (() => { const P1 = P.filter(o => DL_DONE.includes((o.dl || {}).k)), P2 = P.filter(o => !DL_DONE.includes((o.dl || {}).k));
@@ -3893,7 +3894,7 @@ async function payPage(inv) {
       '<div style="height:1px;background:var(--hair);margin:8px 0"></div>' +
       drParty(o) +
       (o.items.length ? '<div style="margin-top:8px;font-size:13.5px">' + o.items.map(i => '<div class="row" style="padding:3px 0;border-bottom:1px dashed var(--hair)"><span>' + esc(i.name) + '</span><b>' + i.n + ' ctn</b></div>').join('') + '</div>' : '') +
-      '<div class="row" style="margin-top:10px;padding:10px 12px;background:var(--milk);border-radius:12px"><b>Amount due</b><b class="disp" style="font-size:24px">' + drAmt(o.amt) + '</b></div>' +
+      '<div class="row" style="margin-top:10px;padding:10px 12px;background:var(--milk);border-radius:12px"><b>Amount due</b><b class="disp" style="font-size:24px">' + drAmt(o.amt, o.cur) + '</b></div>' +
       drStat(o, '💰 Not paid' + (o.hold ? ' · pays before delivery' : '')) +
       (o.status && !/^unpaid$/i.test(o.status) ? '<div class="sub" style="font-size:12.5px">Bot note: ' + esc(o.status) + '</div>' : '') + '</div>' +
     drGrp(o) +
@@ -3903,7 +3904,7 @@ async function payPage(inv) {
     (P ? '<div class="card" style="display:flex;flex-direction:column;gap:8px;box-shadow:inset 6px 0 0 var(--pistachio-m)"><b style="font-size:15px">🧾 Receipt from the customer\'s group</b>' +
       '<div class="sub" style="font-size:12.5px">Sent ' + esc(String(P.at || '').slice(8, 10) + '/' + String(P.at || '').slice(5, 7) + ' ' + String(P.at || '').slice(11, 16)) + (P.from ? ' by ' + esc(P.from) : '') + '. The bot read it and filled in the form below. Check it against the receipt, then tap Mark paid.</div>' +
       '<a href="' + esc(pLink) + '" target="_blank" rel="noopener" style="display:block"><img src="https://drive.google.com/thumbnail?id=' + encodeURIComponent(P.fileId) + '&sz=w800" alt="Receipt" onerror="this.style.display=\'none\'" style="max-width:100%;max-height:320px;object-fit:contain;border-radius:12px;border:1px solid var(--hair);background:#fff"></a><a class="btn s" href="' + esc(pLink) + '" target="_blank" rel="noopener" style="min-height:38px;font-size:14px">Open the receipt</a>' +
-      '<div class="line tbl" style="padding:0"><div><span>Amount on receipt</span><b style="color:' + (amtOk ? 'var(--pistachio-d)' : 'var(--bubblegum-d)') + '">' + (P.amt ? drAmt(P.amt) : '?') + (amtOk ? ' ✓' : ' · due ' + drAmt(o.amt)) + '</b></div><div><span>Bank ref</span><b>' + esc(P.ref || '?') + '</b></div><div><span>Paid on</span><b>' + esc([P.date, P.time].filter(Boolean).join(' ') || '?') + '</b></div><div><span>Paid to Chaleur Atelier F&amp;B (HLB)</span><b style="color:' + (/^y/i.test(P.payee || '') ? 'var(--pistachio-d)' : 'var(--bubblegum-d)') + '">' + (/^y/i.test(P.payee || '') ? 'Yes ✓' : esc(P.payee || '?')) + '</b></div></div>' +
+      '<div class="line tbl" style="padding:0"><div><span>Amount on receipt</span><b style="color:' + (amtOk ? 'var(--pistachio-d)' : 'var(--bubblegum-d)') + '">' + (P.amt ? drAmt(P.amt, o.cur) : '?') + (amtOk ? ' ✓' : ' · due ' + drAmt(o.amt, o.cur)) + '</b></div><div><span>Bank ref</span><b>' + esc(P.ref || '?') + '</b></div><div><span>Paid on</span><b>' + esc([P.date, P.time].filter(Boolean).join(' ') || '?') + '</b></div><div><span>Paid to Chaleur Atelier F&amp;B (HLB)</span><b style="color:' + (/^y/i.test(P.payee || '') ? 'var(--pistachio-d)' : 'var(--bubblegum-d)') + '">' + (/^y/i.test(P.payee || '') ? 'Yes ✓' : esc(P.payee || '?')) + '</b></div></div>' +
       (P.checks ? '<div class="alert ' + (/credit seen/i.test(P.checks) ? 'g' : 'y') + '" style="font-size:12.5px"><b>Bot checks:</b> ' + esc(P.checks) + '</div>' : '') + '</div>' : '') +
     '<div class="card" style="display:flex;flex-direction:column;gap:10px"><b style="font-size:15px">Record the payment</b>' +
       '<label class="btn w" id="prl" style="' + drGhost + ';position:relative">📎 <span id="pfn">' + (P ? '✓ Using the receipt from the group · tap to attach another' : '1. Attach the receipt (photo or screenshot)') + '</span><input type="file" accept="image/*" id="pfile" style="position:absolute;inset:0;opacity:0"></label>' +
@@ -3911,7 +3912,7 @@ async function payPage(inv) {
       '<label class="sub" style="font-size:13px">2. Payment reference number (the bank\'s ref on the receipt, not the invoice no.)<input type="text" id="pref" maxlength="60" placeholder="e.g. 2612110123456" value="' + esc(P && P.ref || '') + '" style="margin-top:4px"></label>' +
       '<label class="sub" style="font-size:13px">How they paid<select id="pmet" style="margin-top:4px"><option value="bank">Bank transfer</option><option value="qr">DuitNow QR</option></select></label>' +
       '<label class="sub" style="font-size:13px">Date paid<input type="date" id="pdt" value="' + pDate + '" max="' + today + '" style="margin-top:4px"></label>' +
-      '<div class="sub" style="font-size:12px">Check the receipt shows <b>' + drAmt(o.amt) + '</b> paid to <b>Chaleur Atelier F&amp;B, Hong Leong Bank</b>. The bot checks it again; a ref used before is refused.</div>' +
+      '<div class="sub" style="font-size:12px">Check the receipt shows <b>' + drAmt(o.amt, o.cur) + '</b> paid to <b>Chaleur Atelier F&amp;B, Hong Leong Bank</b>. The bot checks it again; a ref used before is refused.</div>' +
       '<button class="btn w" id="psave" disabled style="opacity:.45">Mark paid</button></div>');
   const rt = $('#pretry'); if (rt) rt.onclick = async () => { rt.disabled = true; rt.textContent = 'Sending…'; try { await sbOnly('paidRetry', S.tok, inv); S.dr = null; toast('Sent to the bot again', 3500); payPage(inv); } catch (e) { fail(e); rt.disabled = false; rt.textContent = 'Try again now (same receipt and ref)'; } };
   const f = $('#pfile'), ref = $('#pref'), sv = $('#psave'); if (!sv) return;
