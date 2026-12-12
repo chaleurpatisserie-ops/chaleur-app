@@ -1,6 +1,6 @@
 # BEKU Packing app: help guide
 
-Last updated: 12 Dec 2026 (Consignment for outlets like Fishclub).
+Last updated: 12 Dec 2026 (Claude key on the Settings page; consignment for outlets like Fishclub).
 
 This file is the knowledge of the "?" help chat in the app. The helper reads it live (refreshed every 10 minutes), so editing this file updates the helper without any deploy.
 RULE: every change to the app updates this file in the same pull request. A topic marked [manager] is shown to managers only. Keep answers short and in plain words, and name buttons exactly as the app shows them.
@@ -153,7 +153,7 @@ High beep = QR read. Two rising notes = saved. Low buzz = error. The phone must 
 Tap the refresh button (round arrow) on the page. It loads fresh data and shows "Up to date". Orders from the bot reach the app within about a minute.
 
 ## Settings and keys [manager]
-Settings (managers) on Home is where a manager pastes service keys (Supabase, OpenAI). Only the owner pastes keys, never staff.
+Settings (managers) on Home is where a manager pastes service keys (Supabase, Claude, and the old OpenAI backup). The Claude key also goes to the WhatsApp bot by itself within 5 minutes. Only the owner pastes keys, never staff.
 
 ## Report a problem
 In this help chat, tap "Report a problem". A manager sees your question and the page you were on.
