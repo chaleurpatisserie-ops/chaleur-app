@@ -1,6 +1,6 @@
 # BEKU Packing app: help guide
 
-Last updated: 13 Dec 2026 (product pictures on the Chaleur Atelier retail labels; Chaleur Atelier retail packs for Fishclub; Claude key on the Settings page; consignment for outlets like Fishclub).
+Last updated: 13 Dec 2026 (Google Places key on the Settings page for the bot lead check).
 
 This file is the knowledge of the "?" help chat in the app. The helper reads it live (refreshed every 10 minutes), so editing this file updates the helper without any deploy.
 RULE: every change to the app updates this file in the same pull request. A topic marked [manager] is shown to managers only. Keep answers short and in plain words, and name buttons exactly as the app shows them.
@@ -156,7 +156,7 @@ High beep = QR read. Two rising notes = saved. Low buzz = error. The phone must 
 Tap the refresh button (round arrow) on the page. It loads fresh data and shows "Up to date". Orders from the bot reach the app within about a minute.
 
 ## Settings and keys [manager]
-Settings (managers) on Home is where a manager pastes service keys (Supabase, Claude, and the old OpenAI backup). The Claude key also goes to the WhatsApp bot by itself within 5 minutes. Only the owner pastes keys, never staff.
+Settings (managers) on Home is where a manager pastes service keys (Supabase, Claude, and the old OpenAI backup). The Claude key also goes to the WhatsApp bot by itself within 5 minutes. The Google Places key is for the bot's lead check (is a new lead a real food business before it gets prices); it also goes to the bot by itself. Only the owner pastes keys, never staff.
 
 ## Report a problem
 In this help chat, tap "Report a problem". A manager sees your question and the page you were on.
