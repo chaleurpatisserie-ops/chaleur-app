@@ -1,6 +1,6 @@
 # BEKU Packing app: help guide
 
-Last updated: 13 Dec 2026 (Customers page lists BEKU Bukku groups only; new Customers page for Alfred, Joscelyn and Haizul; Google Places key on the Settings page for the bot lead check).
+Last updated: 13 Dec 2026 (sample credit on the Customers page; Customers page lists BEKU Bukku groups only; new Customers page for Alfred, Joscelyn and Haizul; Google Places key on the Settings page for the bot lead check).
 
 This file is the knowledge of the "?" help chat in the app. The helper reads it live (refreshed every 10 minutes), so editing this file updates the helper without any deploy.
 RULE: every change to the app updates this file in the same pull request. A topic marked [manager] is shown to managers only. Keep answers short and in plain words, and name buttons exactly as the app shows them.
@@ -68,6 +68,7 @@ Open it from the Customers card on Orders, or the Customers link on Home. It sho
 - The green button on the right opens WhatsApp: the customer's group when we have its invite link, otherwise a chat with their number.
 - Tap a shop to see the details (phone, Bukku code, sample, lead details, last chat, recent bot orders). Write a note and tap Save note, or tap Followed up after you contact them. Notes are kept in the app's tab "Customer notes" and everyone on the page sees them.
 - Follow up means they chatted with us, our last message was more than 2 days ago and they have not answered. Tapping Followed up takes the shop off that list until we write to them again.
+- Sample credit open: the shop paid for a sample box (RM50) and has not used the credit yet. It comes from the bot's sample tracker, which shows the expiry date (one month after the sample was delivered). When a sample box delivery is marked delivered in this app, the app writes the delivered date into the tracker within 5 minutes, and the bot then sets the expiry.
 - Amounts, cartons, unused credit and amounts owed come from Bukku every night at 2:30 AM (beku invoices only). Until that runs the page uses the bot orders since Nov 2026. The list itself refreshes every 10 minutes, and the refresh button loads it fresh.
 
 ## Orders page
@@ -208,6 +209,7 @@ The help chat shows these as tappable questions. "### Big topic" is a coloured c
 - Who can see the Customers page?
 - Why is a customer missing from the Customers page?
 - How do I find customers with unused credit?
+- Which shops still have sample credit to use?
 - What does Follow up mean on the Customers page?
 - How do I note that I contacted a customer?
 - Why is a customer's amount or carton count missing?
