@@ -1,6 +1,6 @@
 # BEKU Packing app: help guide
 
-Last updated: 13 Dec 2026 (new Customers page for Alfred, Joscelyn and Haizul; Google Places key on the Settings page for the bot lead check).
+Last updated: 13 Dec 2026 (Customers page lists BEKU Bukku groups only; new Customers page for Alfred, Joscelyn and Haizul; Google Places key on the Settings page for the bot lead check).
 
 This file is the knowledge of the "?" help chat in the app. The helper reads it live (refreshed every 10 minutes), so editing this file updates the helper without any deploy.
 RULE: every change to the app updates this file in the same pull request. A topic marked [manager] is shown to managers only. Keep answers short and in plain words, and name buttons exactly as the app shows them.
@@ -61,7 +61,7 @@ Open Orders > Invoices & payments and tap the unpaid invoice.
 The receipt must show the exact amount paid to Chaleur Atelier F&B at Hong Leong Bank. The bot checks the receipt and waits until the money shows in the bank. Then it records the payment in Bukku, tells the customer "payment received", and the order can go to PowerPro. A reference can only be used once. "Waiting for the money to reach the bank" means try again later with "Try again". A red "The bot refused" message says why: fix it and send again.
 
 ## Customers page (Alfred, Joscelyn and Haizul)
-Open it from the Customers card on Orders, or the Customers link on Home. It shows one row per shop, built from the bot sheet: Bukku customers, customer WhatsApp groups, bot orders, sample boxes, leads who gave their details, prospects who replied, the FOC sample picks and the bot's chat log. Only Alfred, Joscelyn and Haizul can open it.
+Open it from the Customers card on Orders, or the Customers link on Home. It shows one row per shop, built from the bot sheet: Bukku customers, customer WhatsApp groups, bot orders, sample boxes, leads who gave their details, prospects who replied, the FOC sample picks and the bot's chat log. Only Alfred, Joscelyn and Haizul can open it. Only BEKU customers are listed: a Bukku contact counts when it is in one of the BEKU groups in Bukku (Malaysia Food Service, Singapore, Singapore Food Service, Singapore Distributor). Chaleur Atelier customers are not shown. A shop that took a sample or gave its details but whose Bukku contact is in no BEKU group still shows, marked "Not in a BEKU group in Bukku": add it to the right group in Bukku. A customer missing from the list is usually not in a BEKU group in Bukku yet.
 - Groups on top: Customers, Sample taken, Leads, Prospects, All. Search by shop name, area, Bukku code or phone.
 - Filters: Unused credit, Sample credit open, Sample no order yet, Free sample (FOC), Follow up, Unpaid, No order 30+ days. Tap a filter again to switch it off.
 - Sort: most or least orders, most or least cartons, highest or lowest amount, most unused credit, last order, last chat, name.
@@ -206,6 +206,7 @@ The help chat shows these as tappable questions. "### Big topic" is a coloured c
 
 ### Customers
 - Who can see the Customers page?
+- Why is a customer missing from the Customers page?
 - How do I find customers with unused credit?
 - What does Follow up mean on the Customers page?
 - How do I note that I contacted a customer?
