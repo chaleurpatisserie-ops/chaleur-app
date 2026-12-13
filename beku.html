@@ -3576,12 +3576,13 @@ function cuDraw() {
   const avail = o => !o[3] || (o[3] === 'bukku' ? d.hasBukku : d.hasChat);
   const chipS = on => 'min-height:40px;padding:6px 12px;border-radius:999px;border:1.5px solid ' + (on ? 'var(--ink)' : 'var(--hair)') + ';background:' + (on ? 'var(--ink)' : 'var(--milk)') + ';color:' + (on ? 'var(--milk)' : 'var(--ink)') + ';font:500 13.5px DM Sans,sans-serif;cursor:pointer;white-space:nowrap';
   const note = [!d.hasBukku ? 'Amounts, cartons and credit come from the nightly Bukku read. Until its first run finishes they come from bot orders since Nov 2026 only.' : '',
-    !d.hasChat ? '“Follow up” starts once the bot has logged private chats (from 13 Dec 2026).' : ''].filter(Boolean);
+    !d.hasChat ? '“Follow up” starts once the bot has logged private chats (from 13 Dec 2026).' : '',
+    d.hasGroups === false ? 'Only BEKU customers: until the Bukku groups are read, a Bukku contact shows only if it has BEKU orders, a group, a sample or a chat with us.' : 'Only BEKU customers: Bukku contacts in the BEKU groups (Malaysia Food Service, Singapore, Singapore Food Service, Singapore Distributor).'].filter(Boolean);
   const row = r => {
     const tags = [r.credit > 0 ? ['Unused credit ' + cuMoney(r.credit, r.cur), 'pistachio-d'] : null, r.s && r.s.open ? ['Sample credit open' + (r.s.exp ? ' · till ' + cuDay(r.s.exp) : ''), 'lemon-d'] : null,
       r.s && !r.s.open ? ['Sample ' + (r.s.st ? '· ' + r.s.st : cuDay(r.s.d)), 'muted'] : null, r.foc ? ['Free sample', 'bubblegum-d'] : null,
       r.fu ? ['Follow up', 'bubblegum-d'] : null, r.out > 0 ? ['Owes ' + cuMoney(r.out, r.cur) + (r.od > 0 ? ' · overdue ' + cuMoney(r.od, r.cur) : ''), 'cocoa-d'] : r.unpaid ? [r.unpaid + ' unpaid', 'cocoa-d'] : null,
-      r.quiet ? ['No order 30+ days', 'muted'] : null, r.chat && r.chat.pz ? ['Bot paused', 'muted'] : null].filter(Boolean);
+      r.quiet ? ['No order 30+ days', 'muted'] : null, r.chat && r.chat.pz ? ['Bot paused', 'muted'] : null, r.nogrp ? ['Not in a BEKU group in Bukku', 'muted'] : null].filter(Boolean);
     const stats = r.tag === 'Customer' || r.ord ? r.ord + ' order' + (r.ord === 1 ? '' : 's') + ' · ' + r.ctn + ' ctn' + (r.qty ? ' + ' + r.qty + ' other' : '') + ' · ' + cuMoney(r.amt, r.cur) + (r.last ? ' · last ' + cuDay(r.last) : '')
       : r.chat ? 'Last chat ' + cuWhen(r.chat.i > r.chat.o ? r.chat.i : r.chat.o) : r.lead && r.lead.d ? 'Details given ' + cuDay(r.lead.d) : r.pr ? 'Messaged ' + cuDay(r.pr.d) + (r.pr.reply ? ' · replied' : '') : '';
     const open = CU.open === r.k;
