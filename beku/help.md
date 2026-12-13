@@ -1,6 +1,6 @@
 # BEKU Packing app: help guide
 
-Last updated: 13 Dec 2026 (Google Places key on the Settings page for the bot lead check).
+Last updated: 13 Dec 2026 (new Customers page for Alfred, Joscelyn and Haizul; Google Places key on the Settings page for the bot lead check).
 
 This file is the knowledge of the "?" help chat in the app. The helper reads it live (refreshed every 10 minutes), so editing this file updates the helper without any deploy.
 RULE: every change to the app updates this file in the same pull request. A topic marked [manager] is shown to managers only. Keep answers short and in plain words, and name buttons exactly as the app shows them.
@@ -22,13 +22,14 @@ When the answer is done on a page of the app, end the answer with a link to that
 - [Open Print history](#prints): stickers printed before, reprint
 - [Open Monthly report](#report): monthly report
 - [Open Consignment](#consign): outlets that keep our packs on consignment (Fishclub): stock there, send, sales reports, freezer counts, monthly bill, recon
+- [Open Customers](#customers): customer list with filters (orders, cartons, amount, unused credit, sample credit, free sample, follow up) and a WhatsApp button (Alfred, Joscelyn and Haizul only)
 - [Open Settings](#keys): keys and settings (owner only)
 
 ## Pages and menu
 The menu at the bottom of every screen has Home, Orders, Scan, Stock and Move. Home has big tiles: Orders, To make, New batch (print stickers), Scan, Stock and Move. It also has small links for Print history, Sent history, Monthly report, PowerPro and Settings (managers). The refresh button (round arrow, top right) loads fresh data from the server and shows "Up to date".
 
 ## Who can do what
-Managers are anyone whose Team role is owner, manager, office, admin or director. Only managers can repack, unpack a carton, mark delivered without scanning, take a PowerPro release back, close a batch, and edit or mark invoices Ready. Invoices & payments is open to managers, sales or customer-facing roles, and Tong. Everyone else can pack, scan, load and receive.
+Managers are anyone whose Team role is owner, manager, office, admin or director. Only managers can repack, unpack a carton, mark delivered without scanning, take a PowerPro release back, close a batch, and edit or mark invoices Ready. Invoices & payments is open to managers, sales or customer-facing roles, and Tong. The Customers page is only for Alfred, Joscelyn and Haizul. Everyone else can pack, scan, load and receive.
 
 ## Confirm an order (no separate confirm any more)
 There is no Confirm order button any more (changed 11 Dec 2026). The order confirms itself once a manager has checked the invoice in Orders > Invoices & payments and saved it as correct. The bot marks it Ready in Bukku and sends the invoice to the customer's group. About a minute later the app confirms the order: stock is kept for it, and anything missing goes on the To make list. Pay-first customers' orders confirm once they are paid. While it waits, the order shows "Waiting for the invoice check · confirms by itself".
@@ -58,6 +59,16 @@ Open Orders > Invoices & payments and tap the unpaid invoice.
 2. Type the bank's payment reference from the receipt, not the invoice or DO number.
 3. Tap Mark paid.
 The receipt must show the exact amount paid to Chaleur Atelier F&B at Hong Leong Bank. The bot checks the receipt and waits until the money shows in the bank. Then it records the payment in Bukku, tells the customer "payment received", and the order can go to PowerPro. A reference can only be used once. "Waiting for the money to reach the bank" means try again later with "Try again". A red "The bot refused" message says why: fix it and send again.
+
+## Customers page (Alfred, Joscelyn and Haizul)
+Open it from the Customers card on Orders, or the Customers link on Home. It shows one row per shop, built from the bot sheet: Bukku customers, customer WhatsApp groups, bot orders, sample boxes, leads who gave their details, prospects who replied, the FOC sample picks and the bot's chat log. Only Alfred, Joscelyn and Haizul can open it.
+- Groups on top: Customers, Sample taken, Leads, Prospects, All. Search by shop name, area, Bukku code or phone.
+- Filters: Unused credit, Sample credit open, Sample no order yet, Free sample (FOC), Follow up, Unpaid, No order 30+ days. Tap a filter again to switch it off.
+- Sort: most or least orders, most or least cartons, highest or lowest amount, most unused credit, last order, last chat, name.
+- The green button on the right opens WhatsApp: the customer's group when we have its invite link, otherwise a chat with their number.
+- Tap a shop to see the details (phone, Bukku code, sample, lead details, last chat, recent bot orders). Write a note and tap Save note, or tap Followed up after you contact them. Notes are kept in the app's tab "Customer notes" and everyone on the page sees them.
+- Follow up means they chatted with us, our last message was more than 2 days ago and they have not answered. Tapping Followed up takes the shop off that list until we write to them again.
+- Amounts, cartons, unused credit and amounts owed come from Bukku every night at 2:30 AM (beku invoices only). Until that runs the page uses the bot orders since Nov 2026. The list itself refreshes every 10 minutes, and the refresh button loads it fresh.
 
 ## Orders page
 Orders lists every open order: Late, Today, Coming up (by day), No delivery date, and At PowerPro. Each order has one line that says what it is waiting for. Tap an order to open its delivery. Rarely used buttons on an order are under More.
@@ -192,6 +203,13 @@ The help chat shows these as tappable questions. "### Big topic" is a coloured c
 #### Chasing payment
 - Which invoices are delivered but not paid?
 - How do I open the customer's WhatsApp group?
+
+### Customers
+- Who can see the Customers page?
+- How do I find customers with unused credit?
+- What does Follow up mean on the Customers page?
+- How do I note that I contacted a customer?
+- Why is a customer's amount or carton count missing?
 
 ### Delivery & PowerPro
 #### PowerPro

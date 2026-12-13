@@ -2422,7 +2422,7 @@ let S = { tok: localStorage.getItem('beku_tok') || '', name: localStorage.getIte
 try { if (/\/office\.html/.test(document.referrer)) sessionStorage.setItem('beku_from', 'office.html'); else if (/\/(index\.html)?(\?|#|$)/.test(document.referrer.replace(/^https?:\/\/[^/]+\/chaleur-app/, ''))) sessionStorage.setItem('beku_from', 'index.html'); } catch (e) {}
 function caBack() { try { return sessionStorage.getItem('beku_from') || 'index.html'; } catch (e) { return 'index.html'; } }
 /* speed: read calls answer at once from the last copy on this phone, then refresh in the background and redraw only if something changed */
-const RD = { whOverview: 1, stickerList: 1, ordersNew: 1, ordersToPack: 1, deliveries: 1, toMake: 1, checkStatus: 1, stock: 1, batches: 1, deliveryGet: 1, batchGet: 1, transfers: 1, transferGet: 1, prints: 1, checkGet: 1, consignHome: 1, consignOutlet: 1 };
+const RD = { whOverview: 1, stickerList: 1, ordersNew: 1, ordersToPack: 1, deliveries: 1, toMake: 1, checkStatus: 1, stock: 1, batches: 1, deliveryGet: 1, batchGet: 1, transfers: 1, transferGet: 1, prints: 1, checkGet: 1, consignHome: 1, consignOutlet: 1, customersList: 1 };
 /* 8 Dec: kept on the phone (not only this tab), so opening the app again shows the last screen at once while it refreshes */
 const RC = (() => { try { return JSON.parse(localStorage.getItem('beku_rc') || sessionStorage.getItem('beku_rc') || '{}'); } catch (e) { return {}; } })();
 let rcT = 0; const rcSave = () => { clearTimeout(rcT); rcT = setTimeout(() => { try { const js = JSON.stringify(RC); if (js.length > 3e6) throw 0; localStorage.setItem('beku_rc', js); } catch (e) { for (const k in RC) delete RC[k]; try { localStorage.removeItem('beku_rc'); } catch (x) {} } }, 300); };
@@ -2587,6 +2587,7 @@ async function route(force) {
     if (v === 'report') return reportView(a ? decodeURIComponent(a) : '');
     if (v === 'prints') return printsView();
     if (v === 'consign') return consignView(a ? decodeURIComponent(a) : '');
+    if (v === 'customers') return customersView();
     return home();
   } catch (e) { fail(e); }
 }
@@ -2723,7 +2724,7 @@ async function home() {
     '<a class="tile" href="#scan" style="background:var(--baby-l);color:var(--baby-d)">' + ic('scan', null, 28) + '<div><div class="st">PACK · 2</div><div class="n">Scan carton</div><small>Photo while packing</small></div></a>' +
     '<a class="tile" id="tstock" href="#stock" style="background:var(--cocoa-l);color:var(--cocoa-d)">' + ic('stack', null, 28) + '<div><div class="st">FREEZER</div><div class="n">Stock</div><small>HQ + PowerPro</small></div></a>' +
     '<a class="tile" href="#move" style="background:var(--lilac-l);color:var(--lilac-d)">' + ic('swap', null, 28) + '<div><div class="st">TRANSFER</div><div class="n">Move stock</div><small>HQ ⇄ PowerPro</small></div></a></div>' +
-    '<div class="more">' + '<a href="#prints">Print history</a><a href="#history">Sent history</a><a href="#report">Monthly report</a><a href="#wh">PowerPro</a><a href="#consign">Consignment</a><a href="#keys">Settings (managers)</a></div>' +
+    '<div class="more">' + '<a href="#prints">Print history</a><a href="#history">Sent history</a><a href="#report">Monthly report</a><a href="#wh">PowerPro</a><a href="#consign">Consignment</a>' + (CUST_OK() ? '<a href="#customers">Customers</a>' : '') + '<a href="#keys">Settings (managers)</a></div>' +
     '<div class="eb">Open batches</div><div id="bl"><div class="card" style="color:var(--muted)">Loading…</div></div></div>';
   cat().catch(() => {});
   api('ordersNew', S.tok).then(os => { const t = $('#tords'), n = os.filter(o => o.draft).length; if (t && n) t.textContent = 'Pick & send · ' + n + ' draft' + (n > 1 ? 's' : ''); }).catch(() => {});
@@ -3533,6 +3534,121 @@ async function makeView() {
       : '<div class="alert g">Nothing to make: the freezer stock covers every confirmed order.</div>') + parHtml(r.par) +
     (r.samples.length ? '<div class="eb">Sample boxes to prepare</div>' + r.samples.map(x => '<a class="card" href="#send/' + encodeURIComponent(x.id) + '" style="display:flex;flex-direction:column;gap:4px;text-decoration:none;color:inherit"><div class="row"><b>' + esc(x.customer) + '</b><span class="sub">' + esc(x.dmy) + '</span></div><div style="font-size:13px">' + esc(x.detail || 'any 4 pcs') + '</div></a>').join('') : '') + '</div>';
 }
+/* ---------------- customers (Alfred 13 Dec 2026: "a new one for us customer list … filter by most order least order by qty by amount credit unused, sample credit,
+   free sample, engage but no reply to follow up … include a whatsap button beside so we can contact directly"). Alfred, Joscelyn and Haizul only (the server checks too).
+   One row per shop from the bot sheet: Bukku customers (+ nightly Bukku totals), groups, orders, samples, leads, prospects that replied, FOC picks, chat activity. ---------------- */
+const CUST_OK = () => ['ALFRED', 'JOSCELYN', 'HAIZUL'].indexOf(String(S.name || '').toUpperCase().replace(/\s+/g, ' ').trim()) >= 0;
+const CU = (() => { try { return Object.assign({ grp: 'Customer', only: '', sort: 'ord', q: '', open: '', lim: 120 }, JSON.parse(sessionStorage.getItem('beku_cu') || '{}')); } catch (e) { return { grp: 'Customer', only: '', sort: 'ord', q: '', open: '', lim: 120 }; } })();
+const cuSave = () => { try { sessionStorage.setItem('beku_cu', JSON.stringify(Object.assign({}, CU, { lim: 120 }))); } catch (e) {} };
+const CU_GRP = [['Customer', 'Customers'], ['Sample', 'Sample taken'], ['Lead', 'Leads'], ['Prospect', 'Prospects'], ['', 'All']];
+const CU_ONLY = [
+  ['credit', 'Unused credit', r => r.credit > 0, 'bukku'],
+  ['sopen', 'Sample credit open', r => !!(r.s && r.s.open)],
+  ['sno', 'Sample, no order yet', r => !!(r.s && r.sNo)],
+  ['foc', 'Free sample (FOC)', r => r.foc],
+  ['fu', 'Follow up', r => r.fu, 'chat'],
+  ['unpaid', 'Unpaid', r => r.out > 0 || r.unpaid > 0],
+  ['quiet', 'No order 30+ days', r => r.quiet]];
+const CU_SORT = [['ord', 'Most orders', (a, b) => b.ord - a.ord], ['ord_', 'Least orders', (a, b) => a.ord - b.ord], ['ctn', 'Most cartons', (a, b) => b.ctn - a.ctn], ['ctn_', 'Least cartons', (a, b) => a.ctn - b.ctn],
+  ['amt', 'Highest amount', (a, b) => b.amt - a.amt], ['amt_', 'Lowest amount', (a, b) => a.amt - b.amt], ['credit', 'Most unused credit', (a, b) => b.credit - a.credit],
+  ['last', 'Last order: newest', (a, b) => (b.last || '').localeCompare(a.last || '')], ['last_', 'Last order: oldest', (a, b) => (a.last || '9').localeCompare(b.last || '9')],
+  ['chat', 'Last chat: newest', (a, b) => ((b.chat && (b.chat.i > b.chat.o ? b.chat.i : b.chat.o)) || '').localeCompare((a.chat && (a.chat.i > a.chat.o ? a.chat.i : a.chat.o)) || '')], ['name', 'Name A–Z', (a, b) => a.n.localeCompare(b.n)]];
+const cuMoney = (n, cur) => (cur === 'SGD' ? 'S$' : 'RM') + (+n || 0).toLocaleString('en-MY', { maximumFractionDigits: n >= 1000 ? 0 : 2 });
+const cuDay = iso => iso ? iso.slice(8, 10) + '/' + iso.slice(5, 7) + '/' + iso.slice(2, 4) : '';
+const cuWhen = s => s ? cuDay(s.slice(0, 10)) + (s.length > 10 ? ' ' + s.slice(11, 16) : '') : '';
+let CU_DATA = null;
+async function customersView(fresh) {
+  if (!CUST_OK()) { app.innerHTML = hdr('customers', '#orders') + '<div class="wrap"><div class="card">The customer list is only for Alfred, Joscelyn and Haizul.</div></div>'; return; }
+  if (!S.bg && !CU_DATA) app.innerHTML = hdr('customers', '#orders') + '<div class="wrap"><div class="card" style="color:var(--muted)">Loading the customer list… (the first time takes a few seconds)</div></div>';
+  try { CU_DATA = fresh ? await api0('customersList', S.tok, true) : await api('customersList', S.tok); }
+  catch (e) { if (!CU_DATA) { app.innerHTML = hdr('customers', '#orders') + '<div class="wrap"><div class="card">' + esc(e.message) + '</div></div>'; return; } fail(e); }
+  if (fresh) { RC['customersList' + JSON.stringify([S.tok])] = { j: JSON.stringify(CU_DATA), t: Date.now() }; rcSave(); }
+  cuDraw();
+}
+function cuDraw() {
+  const d = CU_DATA; if (!d || location.hash.slice(1).split('/')[0] !== 'customers') return;
+  const q = CU.q.trim().toLowerCase(), qd = q.replace(/\D/g, '');
+  const inGrp = r => !CU.grp || r.tag === CU.grp, only = CU_ONLY.find(o => o[0] === CU.only);
+  const match = r => !q || (r.n + ' ' + (r.lg || '') + ' ' + (r.area || '') + ' ' + (r.code || '')).toLowerCase().indexOf(q) >= 0 || (qd.length >= 4 && (r.ph || '').indexOf(qd) >= 0);
+  const base = d.rows.filter(match), list = base.filter(r => inGrp(r) && (!only || only[2](r)));
+  list.sort((CU_SORT.find(s => s[0] === CU.sort) || CU_SORT[0])[2]);
+  const cnt = g => base.filter(r => !g || r.tag === g).length, ocnt = o => base.filter(r => inGrp(r) && o[2](r)).length;
+  const avail = o => !o[3] || (o[3] === 'bukku' ? d.hasBukku : d.hasChat);
+  const chipS = on => 'min-height:40px;padding:6px 12px;border-radius:999px;border:1.5px solid ' + (on ? 'var(--ink)' : 'var(--hair)') + ';background:' + (on ? 'var(--ink)' : 'var(--milk)') + ';color:' + (on ? 'var(--milk)' : 'var(--ink)') + ';font:500 13.5px DM Sans,sans-serif;cursor:pointer;white-space:nowrap';
+  const note = [!d.hasBukku ? 'Amounts, cartons and credit come from the nightly Bukku read. Until its first run finishes they come from bot orders since Nov 2026 only.' : '',
+    !d.hasChat ? '“Follow up” starts once the bot has logged private chats (from 13 Dec 2026).' : ''].filter(Boolean);
+  const row = r => {
+    const tags = [r.credit > 0 ? ['Unused credit ' + cuMoney(r.credit, r.cur), 'pistachio-d'] : null, r.s && r.s.open ? ['Sample credit open' + (r.s.exp ? ' · till ' + cuDay(r.s.exp) : ''), 'lemon-d'] : null,
+      r.s && !r.s.open ? ['Sample ' + (r.s.st ? '· ' + r.s.st : cuDay(r.s.d)), 'muted'] : null, r.foc ? ['Free sample', 'bubblegum-d'] : null,
+      r.fu ? ['Follow up', 'bubblegum-d'] : null, r.out > 0 ? ['Owes ' + cuMoney(r.out, r.cur) + (r.od > 0 ? ' · overdue ' + cuMoney(r.od, r.cur) : ''), 'cocoa-d'] : r.unpaid ? [r.unpaid + ' unpaid', 'cocoa-d'] : null,
+      r.quiet ? ['No order 30+ days', 'muted'] : null, r.chat && r.chat.pz ? ['Bot paused', 'muted'] : null].filter(Boolean);
+    const stats = r.tag === 'Customer' || r.ord ? r.ord + ' order' + (r.ord === 1 ? '' : 's') + ' · ' + r.ctn + ' ctn' + (r.qty ? ' + ' + r.qty + ' other' : '') + ' · ' + cuMoney(r.amt, r.cur) + (r.last ? ' · last ' + cuDay(r.last) : '')
+      : r.chat ? 'Last chat ' + cuWhen(r.chat.i > r.chat.o ? r.chat.i : r.chat.o) : r.lead && r.lead.d ? 'Details given ' + cuDay(r.lead.d) : r.pr ? 'Messaged ' + cuDay(r.pr.d) + (r.pr.reply ? ' · replied' : '') : '';
+    const open = CU.open === r.k;
+    return '<div class="card" data-k="' + esc(r.k) + '" style="display:flex;flex-direction:column;gap:6px;padding:12px 14px">' +
+      '<div style="display:flex;gap:10px;align-items:flex-start"><button type="button" data-op="' + esc(r.k) + '" style="flex:1;min-width:0;text-align:left;background:none;border:0;padding:0;color:inherit;font:inherit;cursor:pointer">' +
+      '<div style="display:flex;gap:6px;align-items:baseline;flex-wrap:wrap"><b style="font-size:15.5px">' + esc(r.n) + '</b><span class="sub">' + esc(r.tag === 'Customer' ? '' : r.tag) + (r.area ? (r.tag === 'Customer' ? '' : ' · ') + esc(r.area) : '') + '</span></div>' +
+      (stats ? '<div class="sub" style="font-size:13px;margin-top:2px">' + esc(stats) + '</div>' : '') +
+      (tags.length ? '<div style="display:flex;gap:6px 10px;flex-wrap:wrap;margin-top:4px">' + tags.map(t => '<span style="font-size:12.5px;font-weight:700;color:var(--' + t[1] + ')">' + esc(t[0]) + '</span>').join('') + '</div>' : '') +
+      (r.nt && r.nt.note ? '<div style="font-size:13px;margin-top:4px">📝 ' + esc(r.nt.note.slice(0, 140)) + '</div>' : '') + '</button>' +
+      (r.wa ? '<a href="' + esc(r.wa) + '" target="_blank" rel="noopener" aria-label="WhatsApp ' + esc(r.n) + '" title="' + (r.grp ? 'Open their WhatsApp group' : 'WhatsApp +' + esc(r.ph)) + '" style="flex:none;display:flex;flex-direction:column;align-items:center;gap:2px;text-decoration:none;color:#128C4B;font:700 11px DM Sans,sans-serif">' +
+        '<span style="width:44px;height:44px;border-radius:50%;background:#25D366;display:flex;align-items:center;justify-content:center"><svg viewBox="0 0 24 24" width="24" height="24" fill="#fff" aria-hidden="true"><path d="M12 2a10 10 0 0 0-8.6 15.1L2 22l5-1.3A10 10 0 1 0 12 2zm0 18.2a8.2 8.2 0 0 1-4.2-1.1l-.3-.2-3 .8.8-2.9-.2-.3A8.2 8.2 0 1 1 12 20.2zm4.5-6.1c-.2-.1-1.5-.7-1.7-.8-.2-.1-.4-.1-.6.1l-.8 1c-.1.2-.3.2-.5.1a6.7 6.7 0 0 1-3.3-2.9c-.3-.4.2-.4.7-1.3.1-.2 0-.3 0-.4l-.8-1.8c-.2-.5-.4-.4-.6-.4h-.5a1 1 0 0 0-.7.3 3 3 0 0 0-.9 2.2 5.2 5.2 0 0 0 1.1 2.7 11.8 11.8 0 0 0 4.5 4c1.7.7 2.3.8 3.2.6.5-.1 1.5-.6 1.7-1.2.2-.6.2-1.1.2-1.2-.1-.1-.3-.2-.5-.3z"/></svg></span>' + (r.grp ? 'Group' : 'Chat') + '</a>' : '') + '</div>' +
+      (open ? cuDetail(r) : '') + '</div>';
+  };
+  const shown = list.slice(0, CU.lim);
+  app.innerHTML = hdr('customers', '#orders') + '<div class="wrap">' +
+    '<div class="srch" style="margin:0"><input type="search" id="cuq" placeholder="Search shop, area, code or phone" value="' + esc(CU.q) + '" style="padding-left:16px"></div>' +
+    '<div style="display:flex;gap:6px;overflow-x:auto;padding-bottom:2px">' + CU_GRP.map(g => '<button type="button" data-g="' + g[0] + '" style="' + chipS(CU.grp === g[0]) + '">' + g[1] + ' ' + cnt(g[0]) + '</button>').join('') + '</div>' +
+    '<div style="display:flex;gap:6px;flex-wrap:wrap">' + CU_ONLY.filter(avail).map(o => '<button type="button" data-o="' + o[0] + '" style="' + chipS(CU.only === o[0]) + '">' + o[1] + ' ' + ocnt(o) + '</button>').join('') + '</div>' +
+    '<div style="display:flex;gap:8px;align-items:center"><select id="cus" aria-label="Sort" style="flex:1;min-height:44px">' + CU_SORT.map(s => '<option value="' + s[0] + '"' + (CU.sort === s[0] ? ' selected' : '') + '>' + s[1] + '</option>').join('') + '</select>' +
+    '<button type="button" class="ib" id="cur" aria-label="Refresh" title="Refresh">' + ic('refresh') + '</button></div>' +
+    '<div class="sub">' + list.length + ' shop' + (list.length === 1 ? '' : 's') + ' · updated ' + esc(cuWhen(d.at)) + (note.length ? '<br>' + note.map(esc).join('<br>') : '') + '</div>' +
+    (shown.length ? shown.map(row).join('') : '<div class="card" style="color:var(--muted)">No shops match.</div>') +
+    (list.length > shown.length ? '<button type="button" class="btn s" id="cum">Show more (' + (list.length - shown.length) + ' left)</button>' : '') + '</div>';
+  let qt = 0; $('#cuq').oninput = e => { clearTimeout(qt); qt = setTimeout(() => { CU.q = e.target.value; CU.lim = 120; cuSave(); cuDraw(); const i = $('#cuq'); if (i) { i.focus(); i.setSelectionRange(i.value.length, i.value.length); } }, 250); };
+  app.querySelectorAll('[data-g]').forEach(b => b.onclick = () => { CU.grp = b.dataset.g; CU.lim = 120; cuSave(); cuDraw(); });
+  app.querySelectorAll('[data-o]').forEach(b => b.onclick = () => { CU.only = CU.only === b.dataset.o ? '' : b.dataset.o; CU.lim = 120; cuSave(); cuDraw(); });
+  $('#cus').onchange = e => { CU.sort = e.target.value; cuSave(); cuDraw(); };
+  $('#cur').onclick = async () => { const b = $('#cur'); b.disabled = true; toast('Refreshing from the bot sheet…'); await customersView(true); };
+  const m = $('#cum'); if (m) m.onclick = () => { CU.lim += 200; cuDraw(); };
+  app.querySelectorAll('[data-op]').forEach(b => b.onclick = () => { CU.open = CU.open === b.dataset.op ? '' : b.dataset.op; cuSave(); const y = window.scrollY; cuDraw(); window.scrollTo(0, y); });
+  app.querySelectorAll('[data-nsave]').forEach(b => b.onclick = () => cuNote(b.dataset.nsave, 'note'));
+  app.querySelectorAll('[data-fol]').forEach(b => b.onclick = () => cuNote(b.dataset.fol, 'followed'));
+}
+function cuDetail(r) {
+  const L = (k, v) => v ? '<div style="display:flex;gap:8px;font-size:13.5px"><span style="color:var(--muted);flex:none;width:96px">' + k + '</span><span style="min-width:0;overflow-wrap:anywhere">' + v + '</span></div>' : '';
+  const s = r.s, ch = r.chat, ld = r.lead, pr = r.pr, nt = r.nt || {};
+  return '<div style="display:flex;flex-direction:column;gap:5px;border-top:1px solid var(--hair);padding-top:8px;margin-top:2px">' +
+    L('Phone', r.ph ? '+' + esc(r.ph) : '') + L('Bukku', esc([r.code, r.lg].filter(Boolean).join(' · '))) + L('Type', esc(r.type)) +
+    L('First order', cuDay(r.first)) + (r.i90 || r.a90 ? L('Last 90 days', r.i90 + ' invoices · ' + cuMoney(r.a90, r.cur)) : '') +
+    (r.credit > 0 ? L('Unused credit', cuMoney(r.credit, r.cur)) : '') + (r.out > 0 ? L('Outstanding', cuMoney(r.out, r.cur) + (r.od > 0 ? ' · overdue ' + cuMoney(r.od, r.cur) : '')) : '') +
+    (s ? L('Sample', esc([cuDay(s.d), s.items, s.inv, s.free ? 'free' : cuMoney(s.amt) + (s.paid ? ' paid' : ' unpaid'), s.del ? 'delivered ' + cuDay(s.del) : '', s.exp ? 'credit till ' + cuDay(s.exp) : '', s.st].filter(Boolean).join(' · '))) : '') +
+    (ld ? L('Lead', esc([cuDay(ld.d), ld.person, ld.status, ld.via, ld.freezer ? 'freezer: ' + ld.freezer : '', ld.want].filter(Boolean).join(' · '))) : '') +
+    (pr ? L('Prospect', esc([cuDay(pr.d), pr.st, pr.reply ? 'reply: ' + pr.reply : '', pr.note].filter(Boolean).join(' · '))) : '') +
+    (ch ? L('Chat', esc([ch.i ? 'they wrote ' + cuWhen(ch.i) : '', ch.o ? 'we wrote ' + cuWhen(ch.o) : '', ch.pz ? 'bot paused' : ''].filter(Boolean).join(' · ')) + (ch.t ? '<br><i>“' + esc(ch.t) + '”</i>' : '')) : '') +
+    (r.r && r.r.length ? '<div class="eb" style="margin-top:4px">Recent bot orders</div>' + r.r.map(o => '<div style="font-size:13px">' + esc(cuDay(o.d)) + ' · ' + esc(o.inv || 'no invoice') + ' · ' + cuMoney(o.amt, r.cur) + ' · ' + esc(o.paid) + '<div class="sub">' + esc(o.it) + '</div></div>').join('') : '') +
+    (nt.log && nt.log.length ? '<div class="eb" style="margin-top:4px">Notes</div>' + nt.log.map(x => '<div style="font-size:13px">' + esc(cuWhen(x.at)) + ' · ' + esc(title(x.by)) + ' · ' + (x.kind === 'followed' ? '<b>followed up</b>' + (x.t ? ': ' : '') : '') + esc(x.t) + '</div>').join('') : '') +
+    '<textarea id="cun" rows="2" placeholder="Note (plan, what they said, next step)" style="width:100%;box-sizing:border-box;border-radius:14px;border:2px solid var(--hair);padding:10px;font:500 15px DM Sans,sans-serif;background:var(--milk);color:var(--ink)">' + esc(nt.note || '') + '</textarea>' +
+    '<div style="display:flex;gap:8px"><button type="button" class="btn s" data-nsave="' + esc(r.k) + '" style="min-height:44px;font-size:14px">Save note</button>' +
+    '<button type="button" class="btn" data-fol="' + esc(r.k) + '" style="min-height:44px;font-size:14px">Followed up' + (nt.fol ? ' (last ' + esc(cuWhen(nt.fol)) + ')' : '') + '</button></div></div>';
+}
+async function cuNote(k, kind) {
+  const r = CU_DATA && CU_DATA.rows.find(x => x.k === k); if (!r) return;
+  const t = ($('#cun') || {}).value || '';
+  if (kind === 'note' && !t.trim()) { toast('Type a note first.'); return; }
+  app.querySelectorAll('[data-nsave],[data-fol]').forEach(b => b.disabled = true);
+  try {
+    const x = await api0('customerNote', S.tok, k, r.n, kind, kind === 'note' ? t : t.trim() && t.trim() !== ((r.nt || {}).note || '') ? t : '');
+    const was = r.nt || { log: [] }, nn = x.nt || {};
+    r.nt = { note: nn.noteAt >= (was.noteAt || '') ? nn.note : was.note, noteAt: nn.noteAt > (was.noteAt || '') ? nn.noteAt : was.noteAt, fol: nn.fol > (was.fol || '') ? nn.fol : was.fol,
+      log: (nn.log || []).concat((was.log || []).filter(a => !(nn.log || []).some(b => b.at === a.at && b.kind === a.kind && b.t === a.t))).sort((a, b) => b.at.localeCompare(a.at)).slice(0, 8) };
+    if (kind === 'followed') r.fu = false;
+    RC['customersList' + JSON.stringify([S.tok])] = { j: JSON.stringify(CU_DATA), t: Date.now() }; rcSave();
+    toast(kind === 'followed' ? 'Marked as followed up.' : 'Note saved.');
+  } catch (e) { fail(e); }
+  const y = window.scrollY; cuDraw(); window.scrollTo(0, y);
+}
+
 /* ---------------- consignment (Alfred 12 Dec 2026: Fishclub, CA retail packs; "send ok, balance ok, sales both, bill ok, recon ok").
    Stock stays ours at the outlet. Quantities are PACKS. Every Bukku write (delivery order, monthly invoice draft) is a bot job. ---------------- */
 const rm = n => 'RM ' + (+n || 0).toLocaleString('en-MY', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -4117,6 +4233,7 @@ async function ordersHub() {
      Drafts the bot page covers (bot-made, from the customer group or website) leave the list below; drafts made by hand in Bukku stay. */
   const inv = S.role !== 'checker';   // the server decides who may open it; the card hides itself if not allowed
   app.innerHTML = hdr('orders', '#') + '<div class="wrap">' + (inv ? '<a href="#drafts" id="odr" class="card" style="display:none;gap:12px;align-items:center;text-decoration:none;color:var(--ink);background:#fff;border:1.5px solid var(--line);box-shadow:inset 6px 0 0 var(--lemon-m)"><span style="font-size:26px">🔎</span><div style="flex:1;min-width:0"><b style="font-size:16px">Invoices &amp; payments</b><div class="sub" id="odrs" style="font-size:13px">Checking…</div></div><span style="color:var(--muted);font-size:22px">›</span></a>' : '') +
+    (CUST_OK() ? '<a href="#customers" class="card" style="display:flex;gap:12px;align-items:center;text-decoration:none;color:var(--ink);background:#fff;border:1.5px solid var(--line);box-shadow:inset 6px 0 0 var(--pistachio-m, #9BCB8F)"><span style="font-size:26px">👥</span><div style="flex:1;min-width:0"><b style="font-size:16px">Customers</b><div class="sub" style="font-size:13px">Orders, credit, samples, follow-ups · WhatsApp</div></div><span style="color:var(--muted);font-size:22px">›</span></a>' : '') +
     sec('Late', late.length + lateStray.length, '#E5484D', late.map(card).join('') + lateStray.map(strayCard).join('')) +
     sec('Today', now.length, '#E5484D', now.map(card).join('')) +
     (later.length ? '<div class="eb">Coming up</div>' + byDay(later) : '') +
