@@ -1,6 +1,6 @@
 # BEKU Packing app: help guide
 
-Last updated: 16 Dec 2026 (after Save on a draft invoice the new lines show as pending until Bukku has them; sample credit on the Customers page; Customers page lists BEKU Bukku groups only; new Customers page for Alfred, Joscelyn and Haizul; Google Places key on the Settings page for the bot lead check).
+Last updated: 16 Dec 2026 (after Save on a draft invoice the new lines show as pending until Bukku has them; release to PowerPro early with the delivery date marked; sample credit on the Customers page; Customers page lists BEKU Bukku groups only; new Customers page for Alfred, Joscelyn and Haizul; Google Places key on the Settings page for the bot lead check).
 
 This file is the knowledge of the "?" help chat in the app. The helper reads it live (refreshed every 10 minutes), so editing this file updates the helper without any deploy.
 RULE: every change to the app updates this file in the same pull request. A topic marked [manager] is shown to managers only. Keep answers short and in plain words, and name buttons exactly as the app shows them.
@@ -75,7 +75,7 @@ Open it from the Customers card on Orders, or the Customers link on Home. It sho
 Orders lists every open order: Late, Today, Coming up (by day), No delivery date, and At PowerPro. Each order has one line that says what it is waiting for. Tap an order to open its delivery. Rarely used buttons on an order are under More.
 
 ## When does an order go to PowerPro?
-It goes automatically from 6 PM the day before the delivery date (at once if the date is today or already past), when PowerPro holds the whole order. Pay-first customers must have paid first; credit-terms customers don't wait for payment. An order with no delivery date waits. Set the date, or a manager uses Send from PowerPro. PowerPro customers marked "call first" (for example Vintage Coffee) get a reminder in the PowerPro group to call before delivery.
+It goes automatically from 6 PM the day before the delivery date (at once if the date is today or already past), when PowerPro holds the whole order. Pay-first customers must have paid first; credit-terms customers don't wait for payment. An order with no delivery date waits. Set the date, or a manager uses Send from PowerPro. To send it earlier (Alfred 15 Dec: allowed once the order is confirmed), open the delivery and tap "Release from PowerPro now (deliver on …)". The PowerPro message always starts with the delivery date in bold (DELIVER ON …), and an early release adds "Sent early: please keep it and deliver on this date, not before". Customer notes for PowerPro (for example Fascination: take only cartons marked Fascination Masai, carton of 12) are added by the bot from the bot sheet tab "PowerPro notes". PowerPro customers marked "call first" (for example Vintage Coffee) get a reminder in the PowerPro group to call before delivery.
 
 ## PowerPro delivery
 Orders that PowerPro delivers from the warehouse are released to the PowerPro group. PowerPro doesn't scan. They send a delivery photo with the invoice number in their group, and the app then marks the order Delivered and takes the cartons from the warehouse. The photo shows under the order's Delivery proof. The "DELIVERED" message in the BEKU ORDER staff group then has one link, "Photos (N)", that opens the order's Delivery proof in the app with every photo, instead of one link per photo. A manager can Take the release back if it was released by mistake.
@@ -217,6 +217,7 @@ The help chat shows these as tappable questions. "### Big topic" is a coloured c
 
 ### Delivery & PowerPro
 #### PowerPro
+- Can we send an order to PowerPro before the day before delivery?
 - When does an order go to PowerPro?
 - How does an order close after PowerPro delivers?
 - How do I take back a PowerPro release?
