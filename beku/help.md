@@ -1,6 +1,6 @@
 # BEKU Packing app: help guide
 
-Last updated: 16 Dec 2026 (after Save on a draft invoice the new lines show as pending until Bukku has them; release to PowerPro early with the delivery date marked; sample credit on the Customers page; Customers page lists BEKU Bukku groups only; new Customers page for Alfred, Joscelyn and Haizul; Google Places key on the Settings page for the bot lead check).
+Last updated: 16 Dec 2026 (carton photo check: each carton photo is compared with the batch's other photos and a retake is asked at once; after Save on a draft invoice the new lines show as pending until Bukku has them; release to PowerPro early with the delivery date marked; sample credit on the Customers page; Customers page lists BEKU Bukku groups only; new Customers page for Alfred, Joscelyn and Haizul; Google Places key on the Settings page for the bot lead check).
 
 This file is the knowledge of the "?" help chat in the app. The helper reads it live (refreshed every 10 minutes), so editing this file updates the helper without any deploy.
 RULE: every change to the app updates this file in the same pull request. A topic marked [manager] is shown to managers only. Keep answers short and in plain words, and name buttons exactly as the app shows them.
@@ -93,7 +93,10 @@ Tap Scan in the menu and point the camera at the QR on the carton sticker. The c
 On the transfer, delivery and stock check scan pages the camera keeps scanning, and several cartons in view are each read. Every code shows in the Scan list as saving, then OK or a problem. Saving happens in the background, so keep scanning.
 
 ## Pack a batch
-Make the batch on New batch and print the stickers. Stick one on each carton, scan the carton, and take photo 1 and photo 2. A tick then shows on the batch grid. When all cartons are done, a manager taps Done packing.
+Make the batch on New batch and print the stickers. Stick one on each carton, scan the carton, and take one photo from the top with the lid open and all cakes in it (the app writes the carton number on it). A tick then shows on the batch grid. When all cartons are done, a manager taps Done packing.
+
+## Photo check (retake)
+Every carton needs its own photo. Right after a photo is taken, the app checks it against the other cartons' photos in the same batch: Claude compares the actual contents (how the packs lie, the wrinkles in the wrap, tape and marks on the box), so a second photo of the same carton is caught even from another angle. Old photos used again (from the gallery) are caught too. It also checks the cakes can be seen (lid open, not blurred, not too dark). The check takes about 10 to 40 seconds; keep packing meanwhile. If it fails, a red "Retake carton NN" box pops up and that carton shows red on the batch grid: open the lid of that carton (check the sticker number) and take its own photo. Done packing stays locked until every red carton is retaken. A manager can tap "Keep this photo anyway" when the check is wrong. Done packing also checks any photo that was taken without signal. Every check is saved on the sheet tab "Photo checks".
 
 ## Customer-only products
 Some products are made for one customer only and sit in their own group on New batch, named after the customer: Food Fresh Pte Ltd (star lemon sablé, gingerbread chocolate cookie) and Cavern Restaurant (Raspberry Lychee Rose (Valentine Ispahan), BK-PG-103-CR, 35 pcs a B CTN, the same cake as Raspberry Rose Lychee with heart-shaped chocolate decor). Their stickers carry their own SKU and the customer's product name. They have no par level, so they are only made for that customer's orders.
@@ -237,6 +240,8 @@ The help chat shows these as tappable questions. "### Big topic" is a coloured c
 ##### While packing
 - How do I pack a batch?
 - A carton has no tick. Why?
+- Why does the app ask me to retake a carton photo?
+- Done packing is locked and a carton is red. What do I do?
 #### Scanning
 - The camera won't read the QR. What can I do?
 - Can I scan many cartons at once?
