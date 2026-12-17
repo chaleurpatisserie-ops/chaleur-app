@@ -454,6 +454,18 @@ function cancelBatch(tok, id, reason) {
     return { cancelled: true };
   } finally { lock.releaseLock(); }
 }
+/* V129 (17 Dec audit: SSB202-261216-A showed as packed twice, 16 Dec 4:21 PM and again 17 Dec 1:08 PM after the photo retake).
+   A batch whose photos a manager removed (Photo checks row 'reset') was already reported when it first closed. Closing it again is the
+   SAME cartons with new photos: it goes out as Kind 'batch retake', Qty 0, first line "PHOTOS RETAKEN ... NOT new stock", never as a
+   second Kind 'batch', so nothing that counts packed cartons from the BEKU packing tab counts it twice. Stock itself = carton rows. */
+function batchNotify_(b, cs, by) {
+  const pk = cs.filter(c => ['packed', 'picked', 'sent', 'transit'].indexOf(c.status) >= 0); let again = false;
+  try { again = pcRows_().some(r => r[2] === b.batch && r[4] === 'reset'); } catch (e) {}
+  let text = report_(b, cs, by);
+  if (again) text = '🔁 *PHOTOS RETAKEN* · same ' + pk.length + ' carton(s) as the first report, NOT new stock\n' + text;
+  const queued = notify_(again ? 'batch retake' : 'batch', b.batch, '', text, pk.map(c => c.carton).join(' '), b.batch, '', '', '', b.sku, b.ctype, again ? 0 : pk.length);
+  return { text: text, queued: queued, again: again };
+}
 function report_(b, cs, by) {
   const packed = cs.filter(c => c.status === 'packed' || c.status === 'picked' || c.status === 'sent' || c.status === 'transit'), voided = cs.filter(c => c.status === 'void');
   const people = {}; packed.forEach(c => { if (c.photoBy) people[c.photoBy] = 1; });
@@ -482,9 +494,8 @@ function closeBatch(tok, id, voidRest) {
     if (!packed) throw new Error('No carton has a photo yet.');
     b.status = 'closed'; b.closedBy = u.name; b.closedAt = stamp_(); b.packed = packed; b.voided = cs.filter(c => c.status === 'void').map(c => c.n).join(' ');
     setRow_('Batches', b._row, b);
-    const text = report_(b, cs, u.name);
     log_(u.name, 'close batch', id, { packed: packed, voided: b.voided });
-    const queued = notify_('batch', b.batch, '', text, cs.filter(isPk).map(c => c.carton).join(' '), b.batch, '', '', '', b.sku, b.ctype, packed);
+    const nb = batchNotify_(b, cs, u.name), text = nb.text, queued = nb.queued;
     return { closed: true, packed: packed, report: text, queued: queued, wa: 'https://wa.me/?text=' + encodeURIComponent(text) };
   } finally { lock.releaseLock(); }
 }
@@ -2091,8 +2102,7 @@ function sbJob_(j) {
   if (j.job === 'release' || j.job === 'relcache') { CacheService.getScriptCache().remove('rel'); if (j.job === 'release' && !SBREL_) { SBREL_ = true; release_(); } return; }
   if (j.job === 'batchClosed') {
     const b = rows_('Batches').find(x => x.batch === j.batch); if (!b) return;
-    const cs = rows_('Cartons').filter(c => c.batch === j.batch), pk = cs.filter(isPk);
-    notify_('batch', b.batch, '', report_(b, cs, j.by), pk.map(c => c.carton).join(' '), b.batch, '', '', '', b.sku, b.ctype, pk.length);
+    batchNotify_(b, rows_('Cartons').filter(c => c.batch === j.batch), j.by);
   } else if (j.job === 'transferSent') {
     const t = rows_('Transfers').find(x => x.id === j.id); if (!t) return;
     const text = xferBody_(t, '🚚 *STOCK TRANSFER* – ' + t.id, [], ['Loaded by ' + tc_(j.by) + ' · ' + stamp_().slice(0, 16), 'Receiver: scan every carton in at ' + t.to + '.']);
