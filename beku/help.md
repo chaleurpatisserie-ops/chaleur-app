@@ -1,6 +1,6 @@
 # BEKU Packing app: help guide
 
-Last updated: 16 Dec 2026 (carton photo check: each carton photo is compared with the batch's other photos and a retake is asked at once; after Save on a draft invoice the new lines show as pending until Bukku has them; release to PowerPro early with the delivery date marked; sample credit on the Customers page; Customers page lists BEKU Bukku groups only; new Customers page for Alfred, Joscelyn and Haizul; Google Places key on the Settings page for the bot lead check).
+Last updated: 17 Dec 2026 (batch photo check: Claude checks every carton photo after Done packing, red/orange numbers, manager cards with All OK / Send to team / Repack; staff tick to confirm photos at Done packing; managers can remove all photos of a packed batch; after Save on a draft invoice the new lines show as pending until Bukku has them; release to PowerPro early with the delivery date marked; sample credit on the Customers page; Customers page lists BEKU Bukku groups only; new Customers page for Alfred, Joscelyn and Haizul; Google Places key on the Settings page for the bot lead check).
 
 This file is the knowledge of the "?" help chat in the app. The helper reads it live (refreshed every 10 minutes), so editing this file updates the helper without any deploy.
 RULE: every change to the app updates this file in the same pull request. A topic marked [manager] is shown to managers only. Keep answers short and in plain words, and name buttons exactly as the app shows them.
@@ -93,13 +93,16 @@ Tap Scan in the menu and point the camera at the QR on the carton sticker. The c
 On the transfer, delivery and stock check scan pages the camera keeps scanning, and several cartons in view are each read. Every code shows in the Scan list as saving, then OK or a problem. Saving happens in the background, so keep scanning.
 
 ## Pack a batch
-Make the batch on New batch and print the stickers. Stick one on each carton, scan the carton, and take one photo from the top with the lid open and all cakes in it (the app writes the carton number on it). A tick then shows on the batch grid. When all cartons are done, a manager taps Done packing.
+Make the batch on New batch and print the stickers. Stick one on each carton, scan the carton, and take one photo from the top with the lid open and all cakes in it (the app writes the carton number on it). A tick then shows on the batch grid. When all cartons are done, tap Done packing, tick "I confirm every photo is its own carton" and close the batch.
 
-## Photo check (retake)
-Every carton needs its own photo. Right after a photo is taken, the app checks it against the other cartons' photos in the same batch: Claude compares the actual contents (how the packs lie, the wrinkles in the wrap, tape and marks on the box), so a second photo of the same carton is caught even from another angle. Old photos used again (from the gallery) are caught too. It also checks the cakes can be seen (lid open, not blurred, not too dark). The check takes about 10 to 40 seconds; keep packing meanwhile. If it fails, a red "Retake carton NN" box pops up and that carton shows red on the batch grid: open the lid of that carton (check the sticker number) and take its own photo. Done packing stays locked until every red carton is retaken. A manager can tap "Keep this photo anyway" when the check is wrong. Done packing also checks any photo that was taken without signal. Every check is saved on the sheet tab "Photo checks".
+## Photo check (red and orange cartons)
+Every carton needs its own photo. After Done packing, Claude checks all the photos of the batch together (about a minute; nobody has to wait and nothing is blocked). Red means two photos look like the same carton, even if taken from another angle (same layout, wrinkles, tape or marks). Orange means something smaller to look at: torn or open wrap, a damaged cake, the count looks off, something in the carton that shouldn't be there, or a blurry, dark or closed-lid photo. Those carton numbers turn red or orange on the batch grid for everyone. Staff can carry on as normal.
+
+## Photo check cards [manager]
+A batch with a red or orange photo check shows as a card on the home page, above Open batches. Open it to see each flagged photo with the spot circled and the reason. Then choose: All OK (nothing wrong), Send to team (opens WhatsApp with the list of cartons and reasons; pick the group), or Repack (removes all photos of the batch so staff open each carton again and take new photos). Every check and choice is saved on the sheet tab "Photo checks".
 
 ## Remove all photos of a packed batch [manager]
-When a finished batch's photos are wrong (for example the same carton photographed twice), a manager opens the batch and taps "Remove all photos · staff retake them", then types the reason. This works only while every carton is still at HQ and none is picked for a delivery. The batch opens again, every carton goes back to grey and leaves stock until it has its own new photo, and the old photos go to the Drive trash. Staff scan each carton, open the lid and take a new photo; then a manager taps Done packing again.
+On a finished batch, "Remove all photos · staff retake them" (or Repack on the photo check page) works only while every carton is still at HQ and none is picked for a delivery. The batch opens again, every carton goes back to grey and leaves stock until it has its own new photo, and the old photos go to the Drive trash. Staff scan each carton, open the lid and take a new photo, then tap Done packing again.
 
 ## Customer-only products
 Some products are made for one customer only and sit in their own group on New batch, named after the customer: Food Fresh Pte Ltd (star lemon sablé, gingerbread chocolate cookie) and Cavern Restaurant (Raspberry Lychee Rose (Valentine Ispahan), BK-PG-103-CR, 35 pcs a B CTN, the same cake as Raspberry Rose Lychee with heart-shaped chocolate decor). Their stickers carry their own SKU and the customer's product name. They have no par level, so they are only made for that customer's orders.
@@ -243,8 +246,8 @@ The help chat shows these as tappable questions. "### Big topic" is a coloured c
 ##### While packing
 - How do I pack a batch?
 - A carton has no tick. Why?
-- Why does the app ask me to retake a carton photo?
-- Done packing is locked and a carton is red. What do I do?
+- Why is a carton number red or orange on the batch?
+- What do All OK, Send to team and Repack do on a photo check?
 - How do I remove all the photos of a batch so staff retake them?
 #### Scanning
 - The camera won't read the QR. What can I do?
