@@ -3356,6 +3356,7 @@ async function cartonView(id, local) {
       const data = await compress(f, k === 1 ? c.carton : ''), nonce = id + '_' + k + '_' + Date.now();
       await qPut({ nonce: nonce, cid: id, slot: k, data: data, at: new Date().toLocaleString('sv-SE', { timeZone: TZ }) });
       toast('Photo ' + k + ' saved'); cartonView(id, true); flush();
+      if (k === 1) pfUp(id, data, c.batch);   // checked at once in the background
     } catch (e) { toast('Could not read the photo: ' + e.message, 4000); }
   });
 }
@@ -3364,7 +3365,24 @@ async function cartonView(id, local) {
    After Done packing, Claude checks every carton photo of the batch together (photoConfirm, Apps Script, about 20 to 60 s; nobody waits).
    Red = two cartons look like the same carton; orange = smaller things. The batch grid shows those carton numbers in red / orange (everyone);
    managers get a card on the home page and the #pflag page with the spots circled, and choose All OK, Send to team or Repack. */
-const PFB = {};
+const PFB = {}, PFS = {};   // PFS: small copies of photos already seen this session (17 Dec: "check, and remember, then 2nd then 3rd")
+function pfSmall(src, max) { return new Promise(res => { const im = new Image(); im.onload = () => { const W = im.naturalWidth, H = im.naturalHeight, k = Math.min(1, max / Math.max(W, H)), cv = document.createElement('canvas'); cv.width = Math.round(W * k); cv.height = Math.round(H * k); cv.getContext('2d').drawImage(im, 0, 0, cv.width, cv.height); res(cv.toDataURL('image/jpeg', 0.72)); }; im.onerror = () => res(''); im.src = src; }); }
+/* 17 Dec (Alfred, 1 PM): check each photo the moment it is taken, against the batch's earlier photos (20 nearest carton numbers). Staff see nothing. */
+async function pfUp(cid, data, batch) {
+  try {
+    const n = +cid.split('-').pop(), b = await api0('batchGet', S.tok, batch), q = await qAll();
+    const others = b.list.filter(c => c.carton !== cid && c.status !== 'void' && (c.p1 || q.some(x => x.cid === c.carton && x.slot === 1))).sort((x, y) => Math.abs(x.n - n) - Math.abs(y.n - n)).slice(0, 20);
+    const refs = (await Promise.all(others.map(async c => {
+      if (PFS[c.carton]) return { carton: c.carton, data: PFS[c.carton] };
+      let d = q.filter(x => x.cid === c.carton && x.slot === 1).map(x => x.data).pop() || PV[c.carton + '_1'];
+      if (!d) try { d = (await api0('photoData', S.tok, c.carton, 1)).data; PV[c.carton + '_1'] = d; } catch (e) { return null; }
+      const sm = await pfSmall(d, 640); if (!sm) return null; PFS[c.carton] = sm; return { carton: c.carton, data: sm };
+    }))).filter(Boolean);
+    const big = await pfSmall(data, 1280); PFS[cid] = await pfSmall(data, 640);
+    await api0('photoUpCheck', S.tok, cid, big || data, refs);
+    delete PFB[batch];
+  } catch (e) {}
+}
 function pfBatch(batch) {   // latest check of one batch (kept 60 s)
   const c = PFB[batch]; if (c && Date.now() - c.t < 60000) return Promise.resolve(c.v);
   return api0('photoFlagBatch', S.tok, batch).then(v => { PFB[batch] = { t: Date.now(), v: v }; return v; }).catch(() => c ? c.v : null);
