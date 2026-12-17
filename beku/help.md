@@ -1,6 +1,6 @@
 # BEKU Packing app: help guide
 
-Last updated: 17 Dec 2026 (batch history on New batch; closing a batch again after a photo retake is reported as PHOTOS RETAKEN, not new stock; photo check flags only real problems, not glare, angle or small marks; each photo is checked the moment it is taken; batch photo check: Claude checks every carton photo after Done packing, red/orange numbers, manager cards with All OK / Send to team / Repack; staff tick to confirm photos at Done packing; managers can remove all photos of a packed batch; after Save on a draft invoice the new lines show as pending until Bukku has them; release to PowerPro early with the delivery date marked; sample credit on the Customers page; Customers page lists BEKU Bukku groups only; new Customers page for Alfred, Joscelyn and Haizul; Google Places key on the Settings page for the bot lead check).
+Last updated: 17 Dec 2026 (stock check counts swapped cartons right away; batch history on New batch; closing a batch again after a photo retake is reported as PHOTOS RETAKEN, not new stock; photo check flags only real problems, not glare, angle or small marks; each photo is checked the moment it is taken; batch photo check: Claude checks every carton photo after Done packing, red/orange numbers, manager cards with All OK / Send to team / Repack; staff tick to confirm photos at Done packing; managers can remove all photos of a packed batch; after Save on a draft invoice the new lines show as pending until Bukku has them; release to PowerPro early with the delivery date marked; sample credit on the Customers page; Customers page lists BEKU Bukku groups only; new Customers page for Alfred, Joscelyn and Haizul; Google Places key on the Settings page for the bot lead check).
 
 This file is the knowledge of the "?" help chat in the app. The helper reads it live (refreshed every 10 minutes), so editing this file updates the helper without any deploy.
 RULE: every change to the app updates this file in the same pull request. A topic marked [manager] is shown to managers only. Keep answers short and in plain words, and name buttons exactly as the app shows them.
@@ -147,7 +147,7 @@ There is one line per item and packing spec (Carton of 12, Carton of 6 individua
 Par is the weekly minimum: carton of 6 = 2 weeks of sales (at least 2), carton of 12 = 2. Below par, the kitchen makes one run of about 10 cartons of that cake: carton of 12 up to 2, the rest in carton of 6, never more than 3 months of sales. URGENT means it sells and won't last the week, so it is always made this week. Other runs are max 3 cakes a week, lowest stock first. Orders short of stock also add to To make.
 
 ## Stock check
-On the 15th of each month HQ Freezer is counted. Open the check and scan every carton once. The card on top lists each expected carton, counted or not, with best-before and days left. At the end you see the result and any difference.
+On the 15th of each month HQ Freezer is counted. Open the check and scan every carton once. The card on top lists each expected carton, counted or not, with best-before and days left. At the end you see the result and any difference. A carton the system had as delivered but that is on the shelf is a swap: PowerPro sent another carton of the same product. It counts as found straight away ("swapped" next to the count), and Done counting fixes the records. Only cartons that really should not be there show under "Should not be here".
 
 ## Best-before
 Every carton has a best-before on its batch. A carton past its best-before can't be loaded into a transfer, so take it out. Customers must get at least 6 months of shelf life.
@@ -273,6 +273,7 @@ The help chat shows these as tappable questions. "### Big topic" is a coloured c
 #### Stock changes
 - How do I unpack a carton (sold loose or damaged)?
 - How do I do the monthly stock check?
+- Why does the stock check count look lower than what I counted by hand?
 - A carton is past its best-before. What now?
 
 ### Moving stock
