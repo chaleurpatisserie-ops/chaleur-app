@@ -2758,7 +2758,23 @@ function pimg(x) { return '<img src="beku/img/hd/' + x.sku + '.jpg" alt="' + esc
 const gk = n => String(n).replace(/\s*\((INDIVIDUAL|RETAIL)\)\s*$/, '');
 const specNote = t => /RETAIL/.test(t) ? 'Retail · our brand, barcode stickers' : /INDIV/.test(t) ? 'B2B · plain pack, no brand' : '';
 async function newBatch() {
-  const c = await cat(); const st = { sku: '', ct: 'CTN', n: 20, made: nowParts().iso, q: '' };
+  const c = await cat(); const st = { sku: '', ct: 'CTN', n: 20, made: nowParts().iso, q: '', hq: '', hn: 40 };
+  /* batch history (Alfred 17 Dec: "in new batch, give me a batch history"): every batch, newest first; filtered to the picked product */
+  let H = null; try { H = JSON.parse(localStorage.getItem('beku_bh') || 'null'); } catch (e) {}
+  const drawH = () => {
+    const el = $('#bh'); if (!el) return;
+    if (!H) { el.innerHTML = '<div class="card" style="color:var(--muted)">Loading batch history…</div>'; return; }
+    const p = tiles.find(x => x.sku === st.sku), w = st.hq.toLowerCase().trim().split(/\s+/).filter(Boolean);
+    const all = H.filter(b => (!p || gk(b.name) === gk(p.name)) && w.every(t => (b.batch + ' ' + b.name + ' ' + b.createdBy + ' ' + b.closedBy + ' ' + dmy(b.made)).toLowerCase().indexOf(t) >= 0));
+    const st0 = b => b.status === 'open' ? '<b style="color:var(--pistachio-d)">Packing</b> · ' + b.done + ' of ' + (b.cartons - b.voidN) + ' packed' : b.status === 'cancelled' ? '<b style="color:var(--muted)">Cancelled</b>' : '<b>Done</b> · ' + b.done + ' packed' + (b.out ? ' · ' + b.out + ' sent' : '') + (b.voidN ? ' · ' + b.voidN + ' void' : '');
+    const chk = b => b.check === 'red' || b.check === 'orange' ? ' <span title="Photo check" style="display:inline-block;width:10px;height:10px;border-radius:50%;background:' + (b.check === 'red' ? '#E0245E' : '#F59E0B') + '"></span>' : '';
+    el.innerHTML = (all.length ? all.slice(0, st.hn).map(b => '<a class="card" href="#batch/' + encodeURIComponent(b.batch) + '" style="text-decoration:none;display:flex;flex-direction:column;gap:4px;padding:12px 14px"><div class="row"><b style="font-size:15px">' + esc(title(b.name)) + chk(b) + '</b><span class="spec" style="color:var(--muted)">' + esc(b.batch) + '</span></div>' +
+        '<div class="sub" style="font-size:13px">' + st0(b) + ' · ' + esc(b.ctype) + ' · made ' + esc(dmy(b.made)) + ' · by ' + esc(title(b.closedBy || b.createdBy)) + '</div></a>').join('')
+      : '<div class="card" style="color:var(--muted)">No batch found.</div>') +
+      (all.length > st.hn ? '<button class="btn s" id="bhm" style="width:100%">Show more (' + (all.length - st.hn) + ')</button>' : '');
+    const m = $('#bhm'); if (m) m.onclick = () => { st.hn += 60; drawH(); };
+  };
+  api0('batchHistory', S.tok).then(r => { H = r; try { localStorage.setItem('beku_bh', JSON.stringify(r)); } catch (e) {} if (location.hash === '#new') drawH(); }).catch(() => {});
   const tiles = c.filter(x => !/\((INDIVIDUAL|RETAIL)\)\s*$/.test(x.name));
   const draw = () => {
     const p = tiles.find(x => x.sku === st.sku), today = nowParts().iso;
@@ -2775,7 +2791,12 @@ async function newBatch() {
       '<div class="row"><div class="eb">3 · Cartons</div><div class="stp"><button class="ib" data-n="-1" aria-label="One less">' + ic('minus') + '</button><input id="cn" type="number" inputmode="numeric" min="1" max="200" value="' + st.n + '" aria-label="Number of cartons" style="width:84px;min-height:52px;text-align:center;font:700 28px Fredoka,sans-serif;border-radius:16px;border:2px solid var(--hair);background:var(--milk);color:var(--ink);padding:0"><button class="ib" data-n="1" aria-label="One more">' + ic('plus') + '</button></div></div>' +
       '<div class="line" style="padding:0"><div class="row" style="padding:12px 16px;border-bottom:1px solid var(--hair)"><div><div class="sub" style="font-size:13px">Production date</div><div style="font-weight:700;font-size:16px' + (changed ? ';color:var(--bubblegum-d)' : '') + '">' + (changed ? 'Changed to ' : 'Today · ') + dmy(st.made) + '</div></div><label class="btn s" style="width:auto;min-height:44px;font-size:14px;position:relative">Change<input type="date" id="md" max="' + today + '" value="' + st.made + '" style="position:absolute;inset:0;opacity:0"></label></div>' +
       '<div class="row" style="padding:12px 16px"><div><div class="sub" style="font-size:13px">Best before</div><div style="font-weight:700;font-size:16px">' + dmy(addMonths(st.made, 9)) + '</div></div><span class="spec" style="color:var(--muted)">AUTO · +9 MONTHS</span></div></div>' +
-      '<button class="btn" id="mk"' + (p ? '' : ' disabled') + '>' + (p ? 'Make ' + st.n + ' stickers' : 'Pick a product first') + '</button></div>';
+      '<button class="btn" id="mk"' + (p ? '' : ' disabled') + '>' + (p ? 'Make ' + st.n + ' stickers' : 'Pick a product first') + '</button>' +
+      '<div class="eb" style="margin-top:18px">Batch history' + (p ? ' · ' + esc(title(gk(p.name))) : '') + '</div>' +
+      '<div class="srch"><span class="si">' + ic('search', null, 22) + '</span><input id="hq" type="text" enterkeyhint="search" placeholder="Search batch, date or name" autocomplete="off" value="' + esc(st.hq) + '" aria-label="Search batch history"></div>' +
+      '<div id="bh" style="display:flex;flex-direction:column;gap:8px"></div></div>';
+    const hq = $('#hq'); if (hq) hq.oninput = () => { st.hq = hq.value; st.hn = 40; drawH(); };
+    drawH();
     app.querySelectorAll('[data-sku]').forEach(b => b.onclick = () => { st.sku = b.dataset.sku; draw(); window.scrollTo(0, 0); });
     app.querySelectorAll('#pg .pgsec').forEach(g => g.addEventListener('toggle', () => { if (st.q) return; st.open = st.open || {}; st.open[g.dataset.g] = g.open; }));
     const pch = $('#pchg'); if (pch) pch.onclick = () => { st.sku = ''; draw(); const q = $('#pq'); if (q) q.focus(); };

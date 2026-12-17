@@ -1,6 +1,6 @@
 # BEKU Packing app: help guide
 
-Last updated: 17 Dec 2026 (closing a batch again after a photo retake is reported as PHOTOS RETAKEN, not new stock; photo check flags only real problems, not glare, angle or small marks; each photo is checked the moment it is taken; batch photo check: Claude checks every carton photo after Done packing, red/orange numbers, manager cards with All OK / Send to team / Repack; staff tick to confirm photos at Done packing; managers can remove all photos of a packed batch; after Save on a draft invoice the new lines show as pending until Bukku has them; release to PowerPro early with the delivery date marked; sample credit on the Customers page; Customers page lists BEKU Bukku groups only; new Customers page for Alfred, Joscelyn and Haizul; Google Places key on the Settings page for the bot lead check).
+Last updated: 17 Dec 2026 (batch history on New batch; closing a batch again after a photo retake is reported as PHOTOS RETAKEN, not new stock; photo check flags only real problems, not glare, angle or small marks; each photo is checked the moment it is taken; batch photo check: Claude checks every carton photo after Done packing, red/orange numbers, manager cards with All OK / Send to team / Repack; staff tick to confirm photos at Done packing; managers can remove all photos of a packed batch; after Save on a draft invoice the new lines show as pending until Bukku has them; release to PowerPro early with the delivery date marked; sample credit on the Customers page; Customers page lists BEKU Bukku groups only; new Customers page for Alfred, Joscelyn and Haizul; Google Places key on the Settings page for the bot lead check).
 
 This file is the knowledge of the "?" help chat in the app. The helper reads it live (refreshed every 10 minutes), so editing this file updates the helper without any deploy.
 RULE: every change to the app updates this file in the same pull request. A topic marked [manager] is shown to managers only. Keep answers short and in plain words, and name buttons exactly as the app shows them.
@@ -94,6 +94,9 @@ On the transfer, delivery and stock check scan pages the camera keeps scanning, 
 
 ## Pack a batch
 Make the batch on New batch and print the stickers. Stick one on each carton, scan the carton, and take one photo from the top with the lid open and all cakes in it (the app writes the carton number on it). A tick then shows on the batch grid. When all cartons are done, tap Done packing, tick "I confirm every photo is its own carton" and close the batch.
+
+## Batch history
+At the bottom of New batch is Batch history: every batch, newest first, open, done or cancelled. Each line shows the product, batch number, how many cartons were packed (and sent or void), the carton type, the production date and who packed it. A red or orange dot means its photo check has flags. Pick a product above and the list shows only that product's batches. Search by batch number, date (for example 16/12) or name. Tap a batch to open it.
 
 ## Photo check (red and orange cartons)
 Every carton needs its own photo. The moment a photo is taken, Claude compares it with the batch's earlier photos in the background (nobody has to wait and nothing is blocked). If no photo of a batch was checked yet, Done packing checks them all together. It only flags real problems. Red means two photos are surely the same carton, even from another angle: one-off details match (the same wrap creases, tape, dents or marks), not just the same cakes or layout. Orange means a real problem: a missing pack or piece, something in the carton that shouldn't be there, a smashed or melted cake, a different product mixed in, torn or open wrap, or a photo where the cakes can't be seen at all. Glare, angle, a cut-off edge, slight tilt, small marks and decoration differences are not flagged. Those carton numbers turn red or orange on the batch grid for everyone. Staff can carry on as normal.
@@ -243,6 +246,7 @@ The help chat shows these as tappable questions. "### Big topic" is a coloured c
 ##### Before packing
 - How do I print stickers for a new batch?
 - Where is Cavern's Valentine Ispahan (or another customer-only product)?
+- Where can I see all past batches?
 ##### While packing
 - How do I pack a batch?
 - A carton has no tick. Why?
