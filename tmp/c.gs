@@ -2695,86 +2695,100 @@ function customerNote(tok, key, name, kind, text) {
 /* editor check: builds the list once and logs counts (nothing is written) */
 function custTest() { const b = custBuild_(), c = {}; b.rows.forEach(r => { c[r.tag] = (c[r.tag] || 0) + 1; });
   Logger.log(JSON.stringify({ rows: b.rows.length, tags: c, ms: b.ms, hasBukku: b.hasBukku, hasChat: b.hasChat, kb: Math.round(JSON.stringify(b).length / 1024), top: b.rows.filter(r => r.tag === 'Customer').sort((x, y) => y.ord - x.ord).slice(0, 3).map(r => [r.n, r.ord, r.ctn, r.amt, r.last, r.wa ? 'wa' : '']) })); return c; }
-/* ---------- V124 (Alfred 16 Dec: staff sent one carton twice under two carton numbers, "might be dif angle, but identical details").
-   Every carton photo is checked right after it is taken: the page compares a picture fingerprint (dHash of the top 85 %, so the carton-number
-   band is left out) with the batch's other photos, then Claude compares the actual contents (layout, wrinkles, tape, marks, flaps) with every
-   other carton photo of the batch, whatever the angle, and checks the photo is clear. One row per check on tab 'Photo checks'. A carton whose
-   last row is 'retake' must be photographed again before Done packing (managers can tap Keep anyway: row 'kept'). Fingerprints of other
-   batches from the last 60 days are compared too, so an old picture from the gallery is caught. Model: Script property PHOTO_CLAUDE_MODEL. ---------- */
-const PC_TAB_ = 'Photo checks', PC_HEAD_ = ['at', 'carton', 'batch', 'who', 'verdict', 'same as', 'reason', 'by', 'hash', 'ms'];
+/* ---------- V126 (Alfred 17 Dec): batch photo check for managers only; staff are never stopped.
+   "each batch, staff will click n confirm the picture is real. and before that, the api will check all photo ... flag out circle it immediately
+   if got, show it in my app. no need to show staff, staff can still proceed ... red or orange card ... all ok or send to team or repack."
+   Done packing: staff tick "every photo is its own carton" and close as usual. The page then calls photoConfirm, which sends every carton photo
+   of the batch to Claude in one go: red = two cartons look like the same carton (any angle: layout, wrinkles, tape, marks), orange = smaller
+   things (torn or open wrap, damaged cake, count looks off, something that shouldn't be there, lid closed, blurry). Each flag has a box
+   (0-1000 of the photo) that the app circles. One row per check on tab 'Photo checks'; managers see red/orange cards on the home page and
+   choose All OK, Send to team or Repack (= batchRetake). warmUp checks any closed batch the page missed. Model: PHOTO_CLAUDE_MODEL. ---------- */
+const PC_TAB_ = 'Photo checks', PC_HEAD_ = ['at', 'carton', 'batch', 'who', 'verdict', 'same as', 'reason', 'by', 'hash', 'ms'], PF_FROM_ = '2026-12-17';
 function pcSheet_() {
   const ss = ss_(); let sh = ss.getSheetByName(PC_TAB_);
   if (!sh) { sh = ss.insertSheet(PC_TAB_); sh.appendRow(PC_HEAD_); sh.setFrozenRows(1); sh.getRange(1, 1, 1, PC_HEAD_.length).setFontWeight('bold'); sh.getRange(1, 1, 3000, PC_HEAD_.length).setNumberFormat('@'); }
   return sh;
 }
 function pcRows_() { const sh = pcSheet_(), n = sh.getLastRow(); return n < 2 ? [] : sh.getRange(2, 1, n - 1, PC_HEAD_.length).getDisplayValues(); }
-const pcBatch_ = c => String(c).replace(/-\d+$/, '');
-function pcHam_(a, b) { if (!/^[0-9a-f]{16}$/.test(a) || !/^[0-9a-f]{16}$/.test(b)) return 99; let d = 0; for (let i = 0; i < 16; i++) { let x = parseInt(a[i], 16) ^ parseInt(b[i], 16); while (x) { d += x & 1; x >>= 1; } } return d; }
 function pcAdd_(row) { const sh = pcSheet_(), lock = wlock_(); lock.waitLock(20000); try { sh.appendRow(row); } finally { lock.releaseLock(); } }
-function pcLast_(batch) { let o = {}; pcRows_().forEach(r => { if (r[2] !== batch) return; if (r[4] === 'reset') { o = {}; return; } o[r[1]] = { at: r[0], who: r[3], verdict: r[4], same: r[5], why: r[6], by: r[7] }; }); return o; }   // a 'reset' row (batchRetake) starts the batch afresh
-function photoCheck(tok, cid, img, refs, hash, hashHit) {
-  const u = user_(tok), t0 = Date.now(); cid = clean_(cid, 40).toUpperCase(); const batch = pcBatch_(cid);
-  if (!/^[A-Z][A-Z0-9]*-\d{6}-[A-Z]-\d{2,3}$/.test(cid)) throw new Error('Unknown carton.');
-  hash = /^[0-9a-f]{16}$/.test(String(hash || '')) ? String(hash) : '';
-  refs = (Array.isArray(refs) ? refs : []).filter(r => r && /^data:image\/jpeg;base64,/.test(String(r.data || '')) && String(r.carton || '').toUpperCase() !== cid).slice(0, 30);
-  let v = { verdict: 'ok', same: '', why: '', by: '' };
-  if (hashHit) { const h = clean_(hashHit, 40).toUpperCase(); v = { verdict: 'retake', same: h, why: 'Same picture as the photo of carton ' + h + '.', by: 'fingerprint' }; }
-  if (v.verdict === 'ok' && hash) {   // an old picture used again (another batch, last 60 days)
-    const from = Utilities.formatDate(new Date(Date.now() - 60 * 86400000), TZ, 'yyyy-MM-dd'); let best = null;
-    pcRows_().forEach(r => { if (r[2] !== batch && r[8] && r[0] >= from && r[4] !== 'retake') { const d = pcHam_(hash, r[8]); if (d <= 5 && (!best || d < best.d)) best = { d: d, c: r[1] }; } });
-    if (best) v = { verdict: 'retake', same: best.c, why: 'Same picture as the photo of carton ' + best.c + ' (another batch). Take a new photo of this carton.', by: 'fingerprint' };
-  }
-  if (v.verdict === 'ok') {
-    const key = props_().getProperty('ANTHROPIC_KEY');
-    if (!/^data:image\/jpeg;base64,/.test(String(img || ''))) v = { verdict: 'skip', same: '', why: 'no photo sent', by: '' };
-    else if (!key) v = { verdict: 'skip', same: '', why: 'no Claude key', by: '' };
-    else try { v = pcClaude_(key, cid, img, refs); } catch (e) { v = { verdict: 'skip', same: '', why: 'check failed: ' + String(e.message || e).slice(0, 150), by: 'claude' }; }
-  }
-  pcAdd_([stamp_(), cid, batch, u.name, v.verdict, v.same || '', clean_(v.why, 300), v.by || '', hash, String(Date.now() - t0)]);
-  if (v.verdict === 'retake') try { log_(u.name, 'photo retake', cid, clean_(v.why, 150)); } catch (e) {}
-  return v;
+/* latest state per batch: { verdict: ok|flag-red|flag-orange|error|resolved|reset|confirmed, flags, at, who, action } */
+function pfState_() { const o = {}; pcRows_().forEach(r => { const b = r[2]; if (!b) return; const v = r[4];
+  if (/^(ok|flag-red|flag-orange|error)$/.test(v)) { let f = []; try { f = JSON.parse(r[6] || '[]'); } catch (e) {} o[b] = { verdict: v, flags: f, at: r[0], who: r[3], same: r[5] }; }
+  else if (v === 'resolved' && o[b]) { o[b].verdict = 'resolved'; o[b].action = r[5]; o[b].by = r[3]; }
+  else if (v === 'reset') o[b] = { verdict: 'reset', at: r[0] };
+  else if (v === 'confirmed' && !o[b]) o[b] = { verdict: 'confirmed', at: r[0], who: r[3] }; }); return o; }
+function pfBytes_(c) {   // the carton's own photo 1: Drive link, else the Drive copy by name, else Supabase Storage
+  const p = String(c.photo1 || ''), m = /\/d\/([\w-]{20,})/.exec(p);
+  if (m) try { return DriveApp.getFileById(m[1]).getBlob().getBytes(); } catch (e) {}
+  try { const it = folderFor_(c.batch).getFilesByName(c.carton + '_1.jpg'); let f = null; while (it.hasNext()) { const x = it.next(); if (!f || x.getDateCreated() > f.getDateCreated()) f = x; } if (f) return f.getBlob().getBytes(); } catch (e) {}
+  if (/^sb:/.test(p)) { const cf = sbConf_(); if (cf) { const r = UrlFetchApp.fetch(cf.url + '/storage/v1/object/photos/' + p.slice(3), { muteHttpExceptions: true, headers: { apikey: cf.key, Authorization: 'Bearer ' + cf.key } }); if (r.getResponseCode() < 300) return r.getBlob().getBytes(); } }
+  return null;
 }
-function pcClaude_(key, cid, img, refs) {
-  const b64 = d => String(d).replace(/^data:image\/jpeg;base64,/, ''), im = d => ({ type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: b64(d) } });
-  const content = [{ type: 'text', text: 'NEW photo, filed as carton ' + cid + ':' }, im(img)];
-  refs.forEach(r => content.push({ type: 'text', text: 'REFERENCE photo of carton ' + clean_(r.carton, 40).toUpperCase() + ':' }, im(r.data)));
-  content.push({ type: 'text', text: refs.length ? 'Compare the NEW photo with every REFERENCE photo, then check the NEW photo itself. Reply with the JSON only.' : 'No other carton of this batch has a photo yet. Only check the NEW photo itself (same_as empty). Reply with the JSON only.' });
-  const sys = 'You check packing photos for BEKU, a frozen cake maker. Every carton in a batch must have its OWN photo, taken from above with the lid open so the cakes inside show. ' +
-    'The app writes the carton code on a dark band in the bottom-left corner of each photo: ignore that band when you compare.\n' +
-    'What to catch: staff photograph one carton twice (or use one photo again) and file it under two carton codes. The second shot may be from another angle, distance, rotation, crop or light, so never judge by framing. ' +
-    'Judge by details that belong to one physical carton and cannot repeat in another one: the exact layout and count of the packs, the folds, creases and wrinkles of each plastic wrap and where they sit, gaps and tilts between packs, ' +
-    'tape, stickers, marks, stains, dents and tears on the box and its flaps, and the surface and objects around the box. Cartons of the same product always look alike in general (same cakes, same wrap, same box, same table): ' +
-    'that alone does NOT make them the same carton. Say same_as only when several specific details match.\n' +
-    'Then check the NEW photo itself: clear is false only when the cakes inside cannot be seen properly (lid closed, badly blurred, too dark, or only a small part of the carton in the photo).\n' +
-    'Reply with JSON only: {"same_as": "<the REFERENCE carton code it duplicates, or empty>", "confidence": "high|medium|low", "details": "<max 25 words: the matching details, or why they differ>", "clear": true, "problem": "<max 15 words when not clear, else empty>"}';
-  const txt = claudeAsk_(key, { model: props_().getProperty('PHOTO_CLAUDE_MODEL') || CLAUDE_MODEL_DEFAULT_, max_tokens: 6000, output_config: { effort: 'medium' }, system: sys, messages: [{ role: 'user', content: content }] });
-  const m = txt.match(/\{[\s\S]*\}/); if (!m) throw new Error('no JSON in the reply');
-  const j = JSON.parse(m[0]), conf = String(j.confidence || '').toLowerCase();
-  let same = clean_(j.same_as || '', 40).toUpperCase();
-  if (same && !refs.some(r => String(r.carton).toUpperCase() === same)) { const hit = refs.find(r => String(r.carton).toUpperCase().slice(-same.length) === same); same = hit ? String(hit.carton).toUpperCase() : ''; }
-  if (same && conf !== 'low') return { verdict: 'retake', same: same, why: 'Looks like the same carton as ' + same + ' (' + clean_(j.details, 200) + ').', by: 'claude' };
-  if (j.clear === false) return { verdict: 'retake', same: '', why: 'Photo not clear: ' + clean_(j.problem || 'cakes not visible', 200) + '.', by: 'claude' };
-  return { verdict: 'ok', same: '', why: clean_(j.details || '', 200), by: 'claude' };
+function pfRun_(batch, who) {
+  const t0 = Date.now(); sbPullQ_(); FRESH_ = true;
+  const b = rows_('Batches').find(x => x.batch === batch); if (!b) throw new Error('Batch not found.');
+  const cs = rows_('Cartons').filter(c => c.batch === batch && ['packed', 'picked', 'sent', 'transit'].indexOf(c.status) >= 0).sort((x, y) => (+x.n) - (+y.n)).slice(0, 60);
+  const key = props_().getProperty('ANTHROPIC_KEY');
+  let verdict = 'ok', flags = [], why = '';
+  try {
+    if (!key) throw new Error('no Claude key');
+    const content = [], got = [];
+    cs.forEach(c => { const by = pfBytes_(c); if (!by) return; got.push(c.carton); content.push({ type: 'text', text: 'Carton ' + c.carton + ' (number ' + String(c.n).padStart(2, '0') + '):' }, { type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: Utilities.base64Encode(by) } }); });
+    if (!got.length) throw new Error('no photos found');
+    content.push({ type: 'text', text: 'Batch ' + batch + ': ' + b.name + ', ' + b.ctype + ', ' + (b.pcs || '?') + ' pieces per carton, ' + got.length + ' carton photos above. Reply with the JSON only.' });
+    const sys = 'You check packing photos for BEKU, a frozen cake maker, so a manager can catch problems. Every carton of a batch must have its OWN photo, taken from above with the lid open so all the cakes inside show. ' +
+      'The app writes the carton code on a dark band in the bottom-left corner of each photo: ignore that band.\n' +
+      'RED (serious): two photos that show the SAME physical carton (one carton photographed twice, or one photo used again), filed under two carton codes. The second shot may be from another angle, distance, rotation, crop or light, so never judge by framing. ' +
+      'Judge by details that belong to one physical carton: the exact layout and count of the packs, the folds, creases and wrinkles of each wrap and where they sit, gaps and tilts between packs, tape, stickers, marks, stains, dents and tears on the box and flaps, and what is around the box. ' +
+      'Cartons of the same product always look alike in general; that alone is NOT a match. Flag red when several specific details match, and flag BOTH photos of the pair (same_as = the other carton).\n' +
+      'ORANGE (minor, still worth a look): torn, open or loose wrap; a squashed, broken or melted-looking cake; the number of pieces looks different from the stated pieces per carton; a gap or a missing piece; something that should not be in the carton; dirty or damaged box; lid closed, very blurry, too dark, or only part of the carton showing; a different product mixed in. Be thorough: the manager wants even very small things noticed.\n' +
+      'For each flag give a box around the exact spot to circle, as [x0, y0, x1, y1] in 0-1000 of that photo\'s width and height (for red, the matching details).\n' +
+      'Reply with JSON only: {"flags": [{"carton": "<carton code>", "level": "red|orange", "same_as": "<other carton code for red, else empty>", "issue": "<max 20 words, plain English>", "box": [x0, y0, x1, y1]}]}. No problems: {"flags": []}.';
+    const txt = claudeAsk_(key, { model: props_().getProperty('PHOTO_CLAUDE_MODEL') || CLAUDE_MODEL_DEFAULT_, max_tokens: 16000, output_config: { effort: 'high' }, system: sys, messages: [{ role: 'user', content: content }] });
+    const m = txt.match(/\{[\s\S]*\}/); if (!m) throw new Error('no JSON in the reply');
+    const okC = {}; got.forEach(c => okC[c] = 1);
+    const fix = c => { c = String(c || '').toUpperCase().trim(); if (okC[c]) return c; const h = got.find(g => g.slice(-c.length) === c && c.length >= 2); return h || ''; };
+    flags = (JSON.parse(m[0]).flags || []).map(f => ({ carton: fix(f.carton), level: f.level === 'red' ? 'red' : 'orange', same: fix(f.same_as), issue: clean_(f.issue, 200),
+      box: Array.isArray(f.box) && f.box.length === 4 ? f.box.map(v => Math.max(0, Math.min(1000, Math.round(+v || 0)))) : null })).filter(f => f.carton);
+    verdict = flags.some(f => f.level === 'red') ? 'flag-red' : flags.length ? 'flag-orange' : 'ok';
+    why = got.length + ' photo(s) checked';
+  } catch (e) { verdict = 'error'; why = String(e.message || e).slice(0, 200); }
+  pcAdd_([stamp_(), batch, batch, who || 'SYSTEM', verdict, flags.filter(f => f.level === 'red').map(f => f.carton).join(' '), verdict === 'error' ? why : JSON.stringify(flags).slice(0, 45000), 'claude', why, String(Date.now() - t0)]);
+  if (verdict === 'flag-red' || verdict === 'flag-orange') try { log_(who || 'SYSTEM', 'photo flag', batch, flags.length + ' flag(s), ' + verdict); } catch (e) {}
+  return { verdict: verdict, n: flags.length };
 }
-function photoChecks(tok, batch) { user_(tok); return pcLast_(clean_(batch, 40).toUpperCase()); }
-function photoKeep(tok, cid) {
-  const u = user_(tok); if (!isMgr_(u)) throw new Error('Managers only.'); cid = clean_(cid, 40).toUpperCase();
-  pcAdd_([stamp_(), cid, pcBatch_(cid), u.name, 'kept', '', 'Kept by a manager', 'manager', '', '0']); log_(u.name, 'photo kept', cid, '');
-  return pcLast_(pcBatch_(cid));
+/* staff tapped Done packing with the tick: record who confirmed, then check the batch (the page doesn't wait for the answer) */
+function photoConfirm(tok, batch) {
+  const u = user_(tok); batch = clean_(batch, 40).toUpperCase(); if (!/^[A-Z][A-Z0-9]*-\d{6}-[A-Z]$/.test(batch)) throw new Error('Unknown batch.');
+  pcAdd_([stamp_(), batch, batch, u.name, 'confirmed', '', 'Staff confirmed every photo is its own carton', 'staff', '', '0']);
+  return pfRun_(batch, u.name);
 }
-/* editor check: logs the last 5 photo checks and whether the Claude key is set (writes nothing). */
-function photoCheckTest() { const r = pcRows_(); Logger.log(JSON.stringify({ rows: r.length, last: r.slice(-5).map(x => [x[0], x[1], x[4], x[5], x[6].slice(0, 80), x[7], x[9]]), key: !!props_().getProperty('ANTHROPIC_KEY') })); }
-/* editor test (writes nothing): photoCheckTry() runs the Claude check on the FIRST photo of each carton of batch PC_TRY_BATCH (Drive folder copies). */
-const PC_TRY_BATCH = 'SSB202-261216-A';
-function photoCheckTry() {
-  const key = props_().getProperty('ANTHROPIC_KEY'); if (!key) { Logger.log('no key'); return; }
-  const fo = folderFor_(PC_TRY_BATCH), it = fo.getFiles(), fs = [];
-  while (it.hasNext()) { const f = it.next(), m = /^(.+)_1\.jpg$/.exec(f.getName()); if (m) fs.push({ c: m[1].toUpperCase(), t: f.getDateCreated().getTime(), f: f }); }
-  fs.sort((a, b) => a.t - b.t); const first = {}; fs.forEach(x => { if (!first[x.c]) first[x.c] = x; });
-  const list = Object.keys(first).sort().map(c => ({ carton: c, data: 'data:image/jpeg;base64,' + Utilities.base64Encode(first[c].f.getBlob().getBytes()) }));
-  Logger.log('files ' + fs.length + ', cartons ' + list.map(x => x.carton).join(' '));
-  list.forEach(x => { const t0 = Date.now(); let v; try { v = pcClaude_(key, x.carton, x.data, list.filter(y => y.carton !== x.carton)); } catch (e) { v = { err: String(e.message || e) }; } Logger.log(x.carton + ' ' + (Date.now() - t0) + ' ms ' + JSON.stringify(v)); });
+function pfOpen_() {   // batches with a red/orange check not yet dealt with
+  const st = pfState_(), B = {}; rows_('Batches').forEach(b => B[b.batch] = b);
+  return Object.keys(st).filter(k => /^flag-/.test(st[k].verdict)).map(k => ({ batch: k, level: st[k].verdict === 'flag-red' ? 'red' : 'orange', at: st[k].at, who: st[k].who, flags: st[k].flags,
+    name: B[k] ? B[k].name : '', ctype: B[k] ? B[k].ctype : '', status: B[k] ? B[k].status : '' })).sort((a, b) => (a.level === b.level ? (a.at < b.at ? 1 : -1) : a.level === 'red' ? -1 : 1));
 }
+function photoFlags(tok) { const u = user_(tok); if (!isMgr_(u)) return []; return pfOpen_(); }
+/* one batch's latest check, for the batch grid (red / orange carton numbers) */
+function photoFlagBatch(tok, batch) { user_(tok);   // Alfred 17 Dec: red numbers in the staff view too (nothing is blocked)
+  const s = pfState_()[clean_(batch, 40).toUpperCase()]; return s || null; }
+function photoResolve(tok, batch, action, note) {
+  const u = user_(tok); if (!isMgr_(u)) throw new Error('Managers only.');
+  batch = clean_(batch, 40).toUpperCase(); action = /^(ok|team|repack)$/.test(action) ? action : 'ok'; note = clean_(note, 300);
+  let r = null; if (action === 'repack') r = batchRetake_(u, batch, 'Repack after photo check' + (note ? ': ' + note : ''));
+  pcAdd_([stamp_(), batch, batch, u.name, 'resolved', action, note || (action === 'ok' ? 'All OK' : action === 'team' ? 'Sent to team' : 'Repack'), 'manager', '', '0']);
+  log_(u.name, 'photo check ' + action, batch, note);
+  return { done: true, retake: r };
+}
+/* warmUp: a closed batch (since PF_FROM_) with no check yet gets one (one batch per run) */
+function pfSweep_() {
+  const st = pfState_(), from = PF_FROM_;
+  const b = rows_('Batches').filter(x => x.status === 'closed' && String(x.closedAt || '') >= from && (!st[x.batch] || st[x.batch].verdict === 'confirmed' || st[x.batch].verdict === 'reset')).sort((x, y) => String(x.closedAt) < String(y.closedAt) ? -1 : 1)[0];
+  if (!b) return ''; const r = pfRun_(b.batch, 'SYSTEM'); return b.batch + ' ' + r.verdict;
+}
+/* editor test (writes nothing): Claude check of batch PF_TRY_BATCH, result in the log */
+const PF_TRY_BATCH = 'PG126-261217-A';
+function photoFlagTry() { const add = pcAdd_; let row = null; pcAdd_ = r => { row = r; }; try { Logger.log(JSON.stringify(pfRun_(PF_TRY_BATCH, 'TEST'))); Logger.log(JSON.stringify(row)); } finally { pcAdd_ = add; } }
 /* V124 (Alfred 17 Dec on SSB202-261216-A: "Remove all the pic for this batch"). A manager asks for new photos of a whole batch:
    only while every packed carton is still at HQ (not picked, sent or moved). The batch opens again, each packed carton goes back to
    'printed' with its photos cleared (out of stock until its new photo is in), the old Drive photos go to the Drive trash (30 days),
@@ -2802,10 +2816,10 @@ function batchRetake_(u, id, why) {
   } finally { lock.releaseLock(); }
   try { const cf = sbConf_(); if (cf) { const v = Date.now(), mb = SB_TABLES_.Batches, mc = SB_TABLES_.Cartons;
     sbRpc_(cf, mb.t, mb.k, [sbRow_(mb, b)], v); sbRpc_(cf, mc.t, mc.k, cs.map(c => sbRow_(mc, c)), v); } } catch (e) { try { log_(u.name, 'batch retake sb', id, String(e.message || e).slice(0, 150)); } catch (x) {} }
-  try { pcAdd_([stamp_(), id + '-00', id, u.name, 'reset', '', 'All photos removed by a manager: ' + why, 'manager', '', '0']); } catch (e) {}
+  try { pcAdd_([stamp_(), id, id, u.name, 'reset', '', 'All photos removed by a manager: ' + why, 'manager', '', '0']); } catch (e) {}
   return { open: true, cartons: cs.filter(c => c.status === 'printed').length, trashed: trashed };
 }
-const API_FNS = { batchRetake: batchRetake, photoCheck: photoCheck, photoChecks: photoChecks, photoKeep: photoKeep, customersList: customersList, customerNote: customerNote, consignHome: consignHome, consignOutlet: consignOutlet, consignOutletSave: consignOutletSave, consignSend: consignSend, consignRecord: consignRecord, consignBill: consignBill, consignJobs: consignJobs, helpAsk: helpAsk, deliveryManual: deliveryManual, deliveryAmended: deliveryAmended, sendFromWh: sendFromWh, orderSplit: orderSplit, orderUnsplit: orderUnsplit, ruleSet: ruleSet, login: login, logout: logout, me: me, catalog: catalog, newBatch: newBatch, batchGet: batchGet, batches: batches, carton: carton, photo: photo, photoData: photoData, voidCartons: voidCartons, repackCarton: repackCarton, cartonUnpack: cartonUnpack, keyStatus: keyStatus, keySet: keySet, botKey: botKey, reopenCarton: reopenCarton, closeBatch: closeBatch, printLog: printLog, prints: prints, cancelBatch: cancelBatch, loginCA: loginCA, stock: stock, deliveries: deliveries, deliveryNew: deliveryNew, deliveryGet: deliveryGet, deliveryEdit: deliveryEdit, pick: pick, unpick: unpick, deliveryCancel: deliveryCancel, deliverySend: deliverySend, ordersToPack: ordersToPack, deliveryFromOrder: deliveryFromOrder, deliveryPhoto: deliveryPhoto, deliveryPhotoData: deliveryPhotoData, checkStatus: checkStatus, checkStart: checkStart, checkMove: checkMove, checkGet: checkGet, checkScan: checkScan, checkUnscan: checkUnscan, checkFinish: checkFinish, checkCancel: checkCancel, checkResolve: checkResolve, deliveryHistory: deliveryHistory, deliveryConfirm: deliveryConfirm, deliveryDelivered: deliveryDelivered, toMake: toMake, ordersNew: ordersNew, orderConfirm: orderConfirm, monthReport: monthReport, transfers: transfers, transferNew: transferNew, transferGet: transferGet, transferScan: transferScan, scanMany: scanMany, pull: pull, speedProbe: speedProbe, cacheCheck: cacheCheck, transferUnscan: transferUnscan, transferSend: transferSend, transferClose: transferClose, transferPdf: transferPdf, transferPhoto: transferPhoto, transferPhotoData: transferPhotoData, transferCancel: transferCancel, stockPdf: stockPdf, setDispatchLive: setDispatchLive, bulkSet: bulkSet, lotAdd: lotAdd, lotCancel: lotCancel, dateConfirm: dateConfirm, dateSet: dateSet, resendRelease: resendRelease, proofData: proofData, releaseUndo: releaseUndo, readyQueue: readyQueue, orderReady: orderReady, orderSource: orderSource, stickerList: stickerList, stickerDone: stickerDone, whOverview: whOverview };
+const API_FNS = { batchRetake: batchRetake, photoConfirm: photoConfirm, photoFlags: photoFlags, photoFlagBatch: photoFlagBatch, photoResolve: photoResolve, customersList: customersList, customerNote: customerNote, consignHome: consignHome, consignOutlet: consignOutlet, consignOutletSave: consignOutletSave, consignSend: consignSend, consignRecord: consignRecord, consignBill: consignBill, consignJobs: consignJobs, helpAsk: helpAsk, deliveryManual: deliveryManual, deliveryAmended: deliveryAmended, sendFromWh: sendFromWh, orderSplit: orderSplit, orderUnsplit: orderUnsplit, ruleSet: ruleSet, login: login, logout: logout, me: me, catalog: catalog, newBatch: newBatch, batchGet: batchGet, batches: batches, carton: carton, photo: photo, photoData: photoData, voidCartons: voidCartons, repackCarton: repackCarton, cartonUnpack: cartonUnpack, keyStatus: keyStatus, keySet: keySet, botKey: botKey, reopenCarton: reopenCarton, closeBatch: closeBatch, printLog: printLog, prints: prints, cancelBatch: cancelBatch, loginCA: loginCA, stock: stock, deliveries: deliveries, deliveryNew: deliveryNew, deliveryGet: deliveryGet, deliveryEdit: deliveryEdit, pick: pick, unpick: unpick, deliveryCancel: deliveryCancel, deliverySend: deliverySend, ordersToPack: ordersToPack, deliveryFromOrder: deliveryFromOrder, deliveryPhoto: deliveryPhoto, deliveryPhotoData: deliveryPhotoData, checkStatus: checkStatus, checkStart: checkStart, checkMove: checkMove, checkGet: checkGet, checkScan: checkScan, checkUnscan: checkUnscan, checkFinish: checkFinish, checkCancel: checkCancel, checkResolve: checkResolve, deliveryHistory: deliveryHistory, deliveryConfirm: deliveryConfirm, deliveryDelivered: deliveryDelivered, toMake: toMake, ordersNew: ordersNew, orderConfirm: orderConfirm, monthReport: monthReport, transfers: transfers, transferNew: transferNew, transferGet: transferGet, transferScan: transferScan, scanMany: scanMany, pull: pull, speedProbe: speedProbe, cacheCheck: cacheCheck, transferUnscan: transferUnscan, transferSend: transferSend, transferClose: transferClose, transferPdf: transferPdf, transferPhoto: transferPhoto, transferPhotoData: transferPhotoData, transferCancel: transferCancel, stockPdf: stockPdf, setDispatchLive: setDispatchLive, bulkSet: bulkSet, lotAdd: lotAdd, lotCancel: lotCancel, dateConfirm: dateConfirm, dateSet: dateSet, resendRelease: resendRelease, proofData: proofData, releaseUndo: releaseUndo, readyQueue: readyQueue, orderReady: orderReady, orderSource: orderSource, stickerList: stickerList, stickerDone: stickerDone, whOverview: whOverview };
 function doPost(e) {
   let out;
   try {
@@ -2909,6 +2923,7 @@ function warmUp() {
   try { release_(); done.push('release'); } catch (e) {}
   try { proofs_(); done.push('proofs'); } catch (e) {}
   try { if (sampleDelivered_()) done.push('sampleDel'); } catch (e) {}
+  try { const p = pfSweep_(); if (p) done.push('photo ' + p); } catch (e) {}   // V126: batch photo check the page missed
   ch.putAll({ dsync: '1', proofs: '1', rel: '1' }, 330);  // staff taps skip these jobs until the next warm-up; any change a person makes still runs release_ at once
   ROWS_TTL_ = 360; FRESH_ = false;
   try { verSettle_(false); } catch (e) {}
