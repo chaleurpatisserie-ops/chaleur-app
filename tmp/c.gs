@@ -2779,8 +2779,11 @@ function photoCheckTry() {
    only while every packed carton is still at HQ (not picked, sent or moved). The batch opens again, each packed carton goes back to
    'printed' with its photos cleared (out of stock until its new photo is in), the old Drive photos go to the Drive trash (30 days),
    and staff retake them; Done packing closes it again. Sheet first, then the same rows are pushed to Supabase. */
-function batchRetake(tok, id, why) {
-  const u = user_(tok); if (!isMgr_(u)) throw new Error('Managers only.');
+function batchRetake(tok, id, why) { const u = user_(tok); if (!isMgr_(u)) throw new Error('Managers only.'); return batchRetake_(u, id, why); }
+/* editor: same as the manager button, for the batch in RETAKE_EDITOR (logged as ALFRED (via Claude)) */
+const RETAKE_EDITOR = { batch: 'SSB202-261216-A', why: 'Same cartons photographed twice (01/02, 03/04); Alfred 17 Dec: remove all the pic for this batch' };
+function batchRetakeEditor() { Logger.log(JSON.stringify(batchRetake_({ name: 'ALFRED (via Claude)', role: 'manager' }, RETAKE_EDITOR.batch, RETAKE_EDITOR.why))); }
+function batchRetake_(u, id, why) {
   id = clean_(id, 40).toUpperCase(); why = clean_(why, 200);
   sbPullQ_(); FRESH_ = true;
   const lock = wlock_(); lock.waitLock(20000); let b, cs, trashed = 0;
