@@ -2757,10 +2757,56 @@ function pfRun_(batch, who) {
   if (verdict === 'flag-red' || verdict === 'flag-orange') try { log_(who || 'SYSTEM', 'photo flag', batch, flags.length + ' flag(s), ' + verdict); } catch (e) {}
   return { verdict: verdict, n: flags.length };
 }
+/* V127 (Alfred 17 Dec 1 PM: "claude should look at them and compare it the moment the uploaded, not until all"). Each carton photo is checked
+   as soon as it is taken: the page sends it with the batch's other carton photos (up to 20 nearest numbers, small copies) and Claude
+   compares at once. The result is merged into the batch's flags (same red / orange numbers and manager cards); staff see nothing else. */
+function photoUpCheck(tok, cid, img, refs) {
+  const u = user_(tok), t0 = Date.now(); cid = clean_(cid, 40).toUpperCase(); const batch = cid.replace(/-\d+$/, '');
+  if (!/^[A-Z][A-Z0-9]*-\d{6}-[A-Z]-\d{2,3}$/.test(cid)) throw new Error('Unknown carton.');
+  if (!/^data:image\/jpeg;base64,/.test(String(img || ''))) throw new Error('No photo.');
+  refs = (Array.isArray(refs) ? refs : []).filter(r => r && /^data:image\/jpeg;base64,/.test(String(r.data || '')) && String(r.carton || '').toUpperCase() !== cid).slice(0, 20);
+  const key = props_().getProperty('ANTHROPIC_KEY'); if (!key) return { verdict: 'skip' };
+  const b = rows_('Batches').find(x => x.batch === batch) || {};
+  const b64 = d => String(d).replace(/^data:image\/jpeg;base64,/, ''), im = d => ({ type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: b64(d) } });
+  const content = [{ type: 'text', text: 'NEW photo, carton ' + cid + ':' }, im(img)];
+  refs.forEach(r => content.push({ type: 'text', text: 'Earlier photo, carton ' + clean_(r.carton, 40).toUpperCase() + ':' }, im(r.data)));
+  content.push({ type: 'text', text: 'Batch ' + batch + ': ' + (b.name || '') + ', ' + (b.ctype || '') + ', ' + (b.pcs || '?') + ' pieces per carton. ' + (refs.length ? 'Compare the NEW photo with every earlier photo, then check the NEW photo itself.' : 'No earlier photos: only check the NEW photo itself.') + ' Reply with the JSON only.' });
+  const sys = 'You check packing photos for BEKU, a frozen cake maker, so a manager can catch problems. Every carton of a batch must have its OWN photo, taken from above with the lid open so all the cakes inside show. ' +
+    'The app writes the carton code on a dark band in the bottom-left corner of each photo: ignore that band.\n' +
+    'RED (serious): the NEW photo shows the SAME physical carton as an earlier photo (one carton photographed twice, or a photo used again). The shot may be from another angle, distance, rotation, crop or light, so never judge by framing. ' +
+    'Judge by details that belong to one physical carton: the exact layout and count of the packs, the folds, creases and wrinkles of each wrap and where they sit, gaps and tilts between packs, tape, stickers, marks, stains, dents and tears on the box and flaps, and what is around the box. ' +
+    'Cartons of the same product always look alike in general; that alone is NOT a match. Flag red only when several specific details match.\n' +
+    'ORANGE (minor, still worth a look) on the NEW photo: torn, open or loose wrap; a squashed, broken or melted-looking cake; the number of pieces looks different from the stated pieces per carton; a gap or a missing piece; something that should not be in the carton; dirty or damaged box; lid closed, very blurry, too dark, or only part of the carton showing; a different product mixed in. Be thorough: the manager wants even very small things noticed.\n' +
+    'Boxes are [x0, y0, x1, y1] in 0-1000 of that photo\'s width and height, around the exact spot to circle.\n' +
+    'Reply with JSON only: {"flags": [{"level": "red|orange", "same_as": "<earlier carton code for red, else empty>", "issue": "<max 20 words, plain English>", "box": [x0, y0, x1, y1], "same_box": [x0, y0, x1, y1] or null (red only: the matching spot on the earlier photo)}]}. No problems: {"flags": []}.';
+  let flags = [], verdict = 'ok';
+  try {
+    const txt = claudeAsk_(key, { model: props_().getProperty('PHOTO_CLAUDE_MODEL') || CLAUDE_MODEL_DEFAULT_, max_tokens: 8000, output_config: { effort: 'medium' }, system: sys, messages: [{ role: 'user', content: content }] });
+    const m = txt.match(/\{[\s\S]*\}/); if (!m) throw new Error('no JSON in the reply');
+    const rc = refs.map(r => String(r.carton).toUpperCase()), fix = c => { c = String(c || '').toUpperCase().trim(); return rc.indexOf(c) >= 0 ? c : (rc.find(g => c.length >= 2 && g.slice(-c.length) === c) || ''); };
+    const bx = v => Array.isArray(v) && v.length === 4 ? v.map(x => Math.max(0, Math.min(1000, Math.round(+x || 0)))) : null;
+    (JSON.parse(m[0]).flags || []).forEach(f => {
+      const red = f.level === 'red', same = red ? fix(f.same_as) : '';
+      if (red && !same) return;
+      flags.push({ carton: cid, level: red ? 'red' : 'orange', same: same, issue: clean_(f.issue, 200), box: bx(f.box) });
+      if (red) flags.push({ carton: same, level: 'red', same: cid, issue: 'Looks like the same carton as ' + cid.split('-').pop() + ': ' + clean_(f.issue, 160), box: bx(f.same_box) });
+    });
+  } catch (e) { try { log_(u.name, 'photo check error', cid, String(e.message || e).slice(0, 150)); } catch (x) {} return { verdict: 'skip' }; }
+  const lock = LockService.getScriptLock(); lock.waitLock(30000);
+  try {
+    const st = pfState_()[batch]; let all = st && /^(ok|flag-)/.test(st.verdict) ? (st.flags || []) : [];
+    all = all.filter(f => f.carton !== cid && f.same !== cid).concat(flags);
+    verdict = all.some(f => f.level === 'red') ? 'flag-red' : all.length ? 'flag-orange' : 'ok';
+    pcAdd_([stamp_(), cid, batch, u.name, verdict, all.filter(f => f.level === 'red').map(f => f.carton).join(' '), JSON.stringify(all).slice(0, 45000), 'claude-upload', refs.length + ' earlier photo(s)', String(Date.now() - t0)]);
+  } finally { lock.releaseLock(); }
+  return { verdict: verdict, n: flags.length };
+}
 /* staff tapped Done packing with the tick: record who confirmed, then check the batch (the page doesn't wait for the answer) */
 function photoConfirm(tok, batch) {
   const u = user_(tok); batch = clean_(batch, 40).toUpperCase(); if (!/^[A-Z][A-Z0-9]*-\d{6}-[A-Z]$/.test(batch)) throw new Error('Unknown batch.');
+  const had = pfState_()[batch];   // V127: photos are checked on upload; the whole batch is checked here only if none was
   pcAdd_([stamp_(), batch, batch, u.name, 'confirmed', '', 'Staff confirmed every photo is its own carton', 'staff', '', '0']);
+  if (had && /^(ok|flag-|resolved)/.test(had.verdict)) return { verdict: had.verdict, upload: true };
   return pfRun_(batch, u.name);
 }
 function pfOpen_() {   // batches with a red/orange check not yet dealt with
@@ -2819,7 +2865,7 @@ function batchRetake_(u, id, why) {
   try { pcAdd_([stamp_(), id, id, u.name, 'reset', '', 'All photos removed by a manager: ' + why, 'manager', '', '0']); } catch (e) {}
   return { open: true, cartons: cs.filter(c => c.status === 'printed').length, trashed: trashed };
 }
-const API_FNS = { batchRetake: batchRetake, photoConfirm: photoConfirm, photoFlags: photoFlags, photoFlagBatch: photoFlagBatch, photoResolve: photoResolve, customersList: customersList, customerNote: customerNote, consignHome: consignHome, consignOutlet: consignOutlet, consignOutletSave: consignOutletSave, consignSend: consignSend, consignRecord: consignRecord, consignBill: consignBill, consignJobs: consignJobs, helpAsk: helpAsk, deliveryManual: deliveryManual, deliveryAmended: deliveryAmended, sendFromWh: sendFromWh, orderSplit: orderSplit, orderUnsplit: orderUnsplit, ruleSet: ruleSet, login: login, logout: logout, me: me, catalog: catalog, newBatch: newBatch, batchGet: batchGet, batches: batches, carton: carton, photo: photo, photoData: photoData, voidCartons: voidCartons, repackCarton: repackCarton, cartonUnpack: cartonUnpack, keyStatus: keyStatus, keySet: keySet, botKey: botKey, reopenCarton: reopenCarton, closeBatch: closeBatch, printLog: printLog, prints: prints, cancelBatch: cancelBatch, loginCA: loginCA, stock: stock, deliveries: deliveries, deliveryNew: deliveryNew, deliveryGet: deliveryGet, deliveryEdit: deliveryEdit, pick: pick, unpick: unpick, deliveryCancel: deliveryCancel, deliverySend: deliverySend, ordersToPack: ordersToPack, deliveryFromOrder: deliveryFromOrder, deliveryPhoto: deliveryPhoto, deliveryPhotoData: deliveryPhotoData, checkStatus: checkStatus, checkStart: checkStart, checkMove: checkMove, checkGet: checkGet, checkScan: checkScan, checkUnscan: checkUnscan, checkFinish: checkFinish, checkCancel: checkCancel, checkResolve: checkResolve, deliveryHistory: deliveryHistory, deliveryConfirm: deliveryConfirm, deliveryDelivered: deliveryDelivered, toMake: toMake, ordersNew: ordersNew, orderConfirm: orderConfirm, monthReport: monthReport, transfers: transfers, transferNew: transferNew, transferGet: transferGet, transferScan: transferScan, scanMany: scanMany, pull: pull, speedProbe: speedProbe, cacheCheck: cacheCheck, transferUnscan: transferUnscan, transferSend: transferSend, transferClose: transferClose, transferPdf: transferPdf, transferPhoto: transferPhoto, transferPhotoData: transferPhotoData, transferCancel: transferCancel, stockPdf: stockPdf, setDispatchLive: setDispatchLive, bulkSet: bulkSet, lotAdd: lotAdd, lotCancel: lotCancel, dateConfirm: dateConfirm, dateSet: dateSet, resendRelease: resendRelease, proofData: proofData, releaseUndo: releaseUndo, readyQueue: readyQueue, orderReady: orderReady, orderSource: orderSource, stickerList: stickerList, stickerDone: stickerDone, whOverview: whOverview };
+const API_FNS = { batchRetake: batchRetake, photoUpCheck: photoUpCheck, photoConfirm: photoConfirm, photoFlags: photoFlags, photoFlagBatch: photoFlagBatch, photoResolve: photoResolve, customersList: customersList, customerNote: customerNote, consignHome: consignHome, consignOutlet: consignOutlet, consignOutletSave: consignOutletSave, consignSend: consignSend, consignRecord: consignRecord, consignBill: consignBill, consignJobs: consignJobs, helpAsk: helpAsk, deliveryManual: deliveryManual, deliveryAmended: deliveryAmended, sendFromWh: sendFromWh, orderSplit: orderSplit, orderUnsplit: orderUnsplit, ruleSet: ruleSet, login: login, logout: logout, me: me, catalog: catalog, newBatch: newBatch, batchGet: batchGet, batches: batches, carton: carton, photo: photo, photoData: photoData, voidCartons: voidCartons, repackCarton: repackCarton, cartonUnpack: cartonUnpack, keyStatus: keyStatus, keySet: keySet, botKey: botKey, reopenCarton: reopenCarton, closeBatch: closeBatch, printLog: printLog, prints: prints, cancelBatch: cancelBatch, loginCA: loginCA, stock: stock, deliveries: deliveries, deliveryNew: deliveryNew, deliveryGet: deliveryGet, deliveryEdit: deliveryEdit, pick: pick, unpick: unpick, deliveryCancel: deliveryCancel, deliverySend: deliverySend, ordersToPack: ordersToPack, deliveryFromOrder: deliveryFromOrder, deliveryPhoto: deliveryPhoto, deliveryPhotoData: deliveryPhotoData, checkStatus: checkStatus, checkStart: checkStart, checkMove: checkMove, checkGet: checkGet, checkScan: checkScan, checkUnscan: checkUnscan, checkFinish: checkFinish, checkCancel: checkCancel, checkResolve: checkResolve, deliveryHistory: deliveryHistory, deliveryConfirm: deliveryConfirm, deliveryDelivered: deliveryDelivered, toMake: toMake, ordersNew: ordersNew, orderConfirm: orderConfirm, monthReport: monthReport, transfers: transfers, transferNew: transferNew, transferGet: transferGet, transferScan: transferScan, scanMany: scanMany, pull: pull, speedProbe: speedProbe, cacheCheck: cacheCheck, transferUnscan: transferUnscan, transferSend: transferSend, transferClose: transferClose, transferPdf: transferPdf, transferPhoto: transferPhoto, transferPhotoData: transferPhotoData, transferCancel: transferCancel, stockPdf: stockPdf, setDispatchLive: setDispatchLive, bulkSet: bulkSet, lotAdd: lotAdd, lotCancel: lotCancel, dateConfirm: dateConfirm, dateSet: dateSet, resendRelease: resendRelease, proofData: proofData, releaseUndo: releaseUndo, readyQueue: readyQueue, orderReady: orderReady, orderSource: orderSource, stickerList: stickerList, stickerDone: stickerDone, whOverview: whOverview };
 function doPost(e) {
   let out;
   try {
