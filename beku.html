@@ -3072,19 +3072,25 @@ async function batchView(id) {
   if (BC[id]) renderBatch(BC[id]); else app.innerHTML = hdr('batch', '#') + '<div class="wrap"><div class="card">Loading…</div></div>';
   let b; try { b = BC[id] = await api('batchGet', S.tok, id); } catch (e) { return fail(e); }
   if (decodeURIComponent(location.hash) === '#batch/' + id) renderBatch(b);
+  if (b.status === 'open') pcLoad(id).then(v => { if (v && decodeURIComponent(location.hash) === '#batch/' + id) renderBatch(b); });
 }
 function renderBatch(b) {
   const live = b.list.filter(c => c.status !== 'void'), done = live.filter(c => ['packed', 'picked', 'sent', 'transit'].indexOf(c.status) >= 0).length;
-  const cols = b.list.length > 30 ? 6 : 5;
+  const cols = b.list.length > 30 ? 6 : 5, rt = c => PC[c.carton] && PC[c.carton].verdict === 'retake' && c.status !== 'void', redo = b.status === 'open' ? b.list.filter(rt) : [];
   app.innerHTML = hdr(esc(title(b.name).toLowerCase()), '#') + '<div class="wrap">' +
+    (redo.length ? '<div class="alert r"><b>Retake the photo of carton' + (redo.length > 1 ? 's ' : ' ') + redo.map(c => String(c.n).padStart(2, '0')).join(', ') + '.</b> The check says ' + (redo.length > 1 ? 'they show' : 'it shows') + ' the same carton as another one, or the cakes can\'t be seen. Tap the red number.</div>' : '') +
     '<div class="spec" style="color:var(--muted)">' + esc(b.batch) + ' · ' + esc(b.ctype) + ' ' + (b.pcs || '') + ' pcs · made ' + b.madeDmy + '</div>' +
     (b.status === 'cancelled' ? '<div class="alert r"><b>Cancelled</b> by ' + esc(title(b.closedBy)) + ' · ' + esc(String(b.closedAt).slice(0, 16)) + '. All stickers are void.</div>' : b.status !== 'open' ? '<div class="alert g">Packing done by ' + esc(title(b.closedBy)) + ' · ' + esc(String(b.closedAt).slice(0, 16)) + '</div>' : '') +
     '<div><div class="row"><span class="disp" style="font-size:32px">' + done + '<span style="font-size:18px;color:var(--muted)"> / ' + live.length + '</span></span><span class="sub" style="font-size:14px">cartons packed</span></div><div class="bar" style="margin-top:8px"><i style="width:' + Math.round(100 * done / Math.max(1, live.length)) + '%"></i></div></div>' +
-    '<div class="grid" style="grid-template-columns:repeat(' + cols + ',1fr)">' + b.list.map(c => '<a class="cell ' + (['packed', 'picked', 'sent', 'transit'].indexOf(c.status) >= 0 ? 'ok' : c.status === 'photo' ? 'half' : c.status === 'void' ? 'void' : '') + '" href="#carton/' + encodeURIComponent(c.carton) + '">' + (['packed', 'picked', 'sent', 'transit'].indexOf(c.status) >= 0 ? ic('check', null, 14) : '') + String(c.n).padStart(2, '0') + '</a>').join('') + '</div>' +
-    '<div class="sub" style="font-size:13px">Green = packed (photo in) · grey = not yet · dashed = void. Tap a number to open that carton.</div>' +
+    '<div class="grid" style="grid-template-columns:repeat(' + cols + ',1fr)">' + b.list.map(c => '<a class="cell ' + (['packed', 'picked', 'sent', 'transit'].indexOf(c.status) >= 0 ? 'ok' : c.status === 'photo' ? 'half' : c.status === 'void' ? 'void' : '') + '" href="#carton/' + encodeURIComponent(c.carton) + '"' + (b.status === 'open' && rt(c) ? ' style="background:var(--bubblegum-d);color:#fff;border-color:var(--bubblegum-d)"' : '') + '>' + (['packed', 'picked', 'sent', 'transit'].indexOf(c.status) >= 0 ? ic('check', null, 14) : '') + String(c.n).padStart(2, '0') + '</a>').join('') + '</div>' +
+    '<div class="sub" style="font-size:13px">Green = packed (photo in) · red = retake the photo · grey = not yet · dashed = void. Tap a number to open that carton.</div>' +
     (b.status === 'open' ? '<div class="card txt" style="font-size:14px"><b>1</b> Stick the label on the side of the empty carton. <b>2</b> Pack ' + (/\bBOX\b/.test(b.pack || '') ? esc(String(b.pack).split(' × ').slice(0, 2).join(' × ').toLowerCase()) + ' (' + (b.pcs || '') + ' pcs)' : (b.pcs || '') + ' pcs') + '. <b>3</b> Scan the QR. <b>4</b> One photo from the top: cakes in, lid open. The app writes the carton number on it.</div>' +
       '<a class="btn" href="#scan">' + ic('scan', '#FFFDFA') + 'Scan a carton</a><a class="btn s" href="#print/' + encodeURIComponent(b.batch) + '">Reprint stickers</a><a class="btn s" href="#close/' + encodeURIComponent(b.batch) + '">' + ic('check') + 'Done packing</a>' +
-      (done === 0 && !b.list.some(c => c.status === 'photo') ? '<button class="btn s" id="cb" style="min-height:44px;font-size:14px;color:var(--bubblegum-d)">Cancel this batch (wrong product / date)</button>' : '') : '') + '</div>';
+      (done === 0 && !b.list.some(c => c.status === 'photo') ? '<button class="btn s" id="cb" style="min-height:44px;font-size:14px;color:var(--bubblegum-d)">Cancel this batch (wrong product / date)</button>' : '') : '') +
+    (b.status === 'closed' && S.role === 'manager' && done && !b.list.some(c => ['picked', 'sent', 'transit'].indexOf(c.status) >= 0) ? '<button class="btn s" id="brt" style="min-height:44px;font-size:14px;color:var(--bubblegum-d)">Remove all photos · staff retake them</button>' : '') + '</div>';
+  const brt = $('#brt'); if (brt) brt.onclick = async () => {   // 17 Dec (Alfred): "Remove all the pic for this batch"
+    const why = prompt('Remove the photos of all ' + done + ' cartons of ' + b.batch + '? The batch opens again and the cartons leave stock until each one has its own new photo. Type the reason (e.g. same carton photographed twice):'); if (why === null) return;
+    brt.disabled = true; try { const r = await api('batchRetake', S.tok, b.batch, why); delete BC[b.batch]; for (const k in PCB) delete PCB[k]; b.list.forEach(c => { delete PC[c.carton]; delete PV[c.carton + '_1']; delete CC[c.carton]; }); toast(r.cartons + ' cartons need a new photo', 4000); batchView(b.batch); } catch (e) { fail(e); brt.disabled = false; } };
   const cb = $('#cb'); if (cb) cb.onclick = async () => {
     const why = prompt('Cancel batch ' + b.batch + '? All ' + b.list.length + ' stickers become VOID. Type the reason (e.g. wrong product):'); if (why === null) return;
     if (!why.trim()) return toast('Please type a reason.');
@@ -3319,6 +3325,7 @@ async function cartonView(id, local) {
     (c.void ? '<div class="alert r"><b>Void.</b> This carton number was cancelled. Do not use this sticker.</div>' : '') +
     (closed ? '<div class="alert y">Packing for this batch is done. Photos can no longer be changed.</div>' : '') +
     '<div class="slots" style="grid-template-columns:1fr">' + slot(1, 'Cakes, from the top', 'Lid open, all cakes in the photo. The carton number is written on it for you.') + '</div>' +
+    (c.void ? '' : '<div id="pcst" data-c="' + esc(id) + '">' + pcLine(id) + '</div>') +
     (closed || c.void ? '' : '<div class="sub" style="font-size:13px;display:flex;gap:8px;align-items:center;flex-wrap:wrap">Camera not opening? <label class="btn s" style="width:auto;min-height:40px;font-size:13px;position:relative;overflow:hidden">Photo from gallery<input type="file" accept="image/*" data-slot="1" style="position:absolute;top:0;left:0;width:100%;height:100%;opacity:0"></label></div>') +
     (s.status === 'picked' || s.status === 'sent' ? '<div class="alert g">' + (s.status === 'sent' ? 'Sent' : 'Picked for delivery') + ' · <a href="#send/' + encodeURIComponent(s.delivery) + '">' + esc(s.delivery) + '</a> · ' + esc(s.location) + '</div>' : '') +
     (s.repack && s.repack.opts.length ? '<div class="card" style="display:flex;flex-direction:column;gap:8px"><b style="font-size:15px">Repack into another spec</b><div class="sub" style="font-size:13px">Takes packed cartons of ' + esc(s.repack.ctype) + ' (' + s.repack.pcs + ' pcs each) out of stock and makes a new batch with the same dates. The old stickers are voided.</div>' +
@@ -3336,6 +3343,8 @@ async function cartonView(id, local) {
     rpGo.onclick = async () => { const o = R.opts[+sel.value], n = Math.floor(+nn.value) || 0; if (!(n >= 1) || (n * R.pcs) % o.pcs) return toast('Pick a number of cartons that fills whole cartons'); if (!confirm('Repack ' + n + ' carton(s) of ' + R.ctype + ' into ' + (n * R.pcs / o.pcs) + ' x ' + o.ctype + ' (' + title(o.name) + ')?\n\nThe old carton(s) leave stock. You then print the new stickers and pack.')) return; rpGo.disabled = true; try { const r = await api('repackCarton', S.tok, id, n, o.sku, o.ctype); toast('New batch ' + r.batch); location.hash = '#batch/' + encodeURIComponent(r.batch); } catch (e) { fail(e); rpGo.disabled = false; } }; }
   const upGo = $('#upGo'); if (upGo) upGo.onclick = async () => { const r = $('#upR').value, f = $('#upF').value.trim(); if (!confirm('Unpack ' + id + ' (' + r + ')? It leaves stock.')) return; upGo.disabled = true; try { await save('cartonUnpack', S.tok, id, r, f); toast('Unpacked · out of stock'); delete CC[id]; cartonView(id); } catch (e) { fail(e); upGo.disabled = false; } };
   const uv = $('#uv'); if (uv) uv.onclick = async () => { uv.disabled = true; try { await api('reopenCarton', S.tok, id); toast('Void undone'); cartonView(id); } catch (e) { fail(e); uv.disabled = false; } };
+  { const k = $('#pck'); if (k) k.onclick = () => pcKeep(id); }
+  if (s.p1 && !c.void && !PC[id]) pcLoad(c.batch).then(() => { if (PC[id]) pcShow(id); });
   app.querySelectorAll('img.pv').forEach(im => {
     const k = +im.dataset.k, key = id + '_' + k;
     im.onclick = e => { e.preventDefault(); e.stopPropagation(); if (im.src && im.src.indexOf('data:') === 0) showPhoto(im.src, 'Carton ' + c.n + ' · photo ' + k); };
@@ -3346,9 +3355,68 @@ async function cartonView(id, local) {
     try {
       const data = await compress(f, k === 1 ? c.carton : ''), nonce = id + '_' + k + '_' + Date.now();
       await qPut({ nonce: nonce, cid: id, slot: k, data: data, at: new Date().toLocaleString('sv-SE', { timeZone: TZ }) });
-      toast('Photo ' + k + ' saved'); cartonView(id, true); flush();
+      toast('Photo ' + k + ' saved'); PV[id + '_' + k] = data; if (k === 1) PC[id] = { verdict: 'run' }; cartonView(id, true); flush();
+      if (k === 1) pcRun(id, data, c.batch);   // 16 Dec: check it against the batch's other photos at once
     } catch (e) { toast('Could not read the photo: ' + e.message, 4000); }
   });
+}
+
+/* ---------------- photo check (16 Dec, Alfred: the same carton was photographed twice and filed as two cartons) ----------------
+   Right after a carton photo is taken the app checks it: a picture fingerprint against the batch's other photos, then Claude compares the actual
+   contents (layout, wrinkles, tape, marks) with every other carton photo of the batch, whatever the angle, and checks the photo is clear.
+   A carton flagged 'retake' must get a new photo before Done packing (managers can keep it). Results live on tab 'Photo checks' (Apps Script). */
+const PC = {}, PCB = {};
+function pcImg(data) { return new Promise((res, rej) => { const im = new Image(); im.onload = () => res(im); im.onerror = () => rej(new Error('photo')); im.src = data; }); }
+function pcHash(im) {   // dHash of the top 85 % (the carton-number band at the bottom left is left out)
+  const W = im.naturalWidth || im.width, H = im.naturalHeight || im.height, cv = document.createElement('canvas'); cv.width = 9; cv.height = 8;
+  const x = cv.getContext('2d'); x.drawImage(im, 0, 0, W, Math.round(H * 0.85), 0, 0, 9, 8); const d = x.getImageData(0, 0, 9, 8).data, L = i => d[i * 4] * 0.299 + d[i * 4 + 1] * 0.587 + d[i * 4 + 2] * 0.114;
+  let h = ''; for (let y = 0; y < 8; y++) { let b = 0; for (let k = 0; k < 8; k++) b = b * 2 + (L(y * 9 + k) > L(y * 9 + k + 1) ? 1 : 0); h += b.toString(16).padStart(2, '0'); } return h;
+}
+function pcHam(a, b) { let d = 0; for (let i = 0; i < 16; i++) { let v = parseInt(a[i], 16) ^ parseInt(b[i], 16); while (v) { d += v & 1; v >>= 1; } } return d; }
+function pcSmall(im, max) { const W = im.naturalWidth || im.width, H = im.naturalHeight || im.height, k = Math.min(1, max / Math.max(W, H)), cv = document.createElement('canvas'); cv.width = Math.round(W * k); cv.height = Math.round(H * k); cv.getContext('2d').drawImage(im, 0, 0, cv.width, cv.height); return cv.toDataURL('image/jpeg', 0.75); }
+const pcN = cid => String(+String(cid).split('-').pop() || cid).padStart(2, '0');
+async function pcRun(cid, data, batch, quiet) {
+  PC[cid] = { verdict: 'run' }; pcShow(cid);
+  try {
+    const b = await api0('batchGet', S.tok, batch), q = await qAll();
+    const others = b.list.filter(c => c.carton !== cid && c.status !== 'void' && (c.p1 || q.some(x => x.cid === c.carton && x.slot === 1)));
+    const refs = (await Promise.all(others.map(async c => {
+      const qd = q.filter(x => x.cid === c.carton && x.slot === 1).map(x => x.data).pop(); if (qd) return { carton: c.carton, data: qd };
+      let d = PV[c.carton + '_1']; if (!d) try { d = (await api0('photoData', S.tok, c.carton, 1)).data; PV[c.carton + '_1'] = d; } catch (e) { return null; }
+      return { carton: c.carton, data: d };
+    }))).filter(Boolean);
+    const im = await pcImg(data), h = pcHash(im); let hit = '', best = 99; const small = [];
+    for (const r of refs) { try { const ri = await pcImg(r.data), dd = pcHam(h, pcHash(ri)); if (dd <= 5 && dd < best) { best = dd; hit = r.carton; } small.push({ carton: r.carton, data: pcSmall(ri, 1024) }); } catch (e) {} }
+    PC[cid] = await api0('photoCheck', S.tok, cid, pcSmall(im, 1280), hit ? [] : small, h, hit);
+  } catch (e) { PC[cid] = { verdict: 'skip', why: e.message || '' }; }
+  if (PCB[batch]) PCB[batch].v[cid] = PC[cid];
+  pcShow(cid);
+  if (PC[cid].verdict === 'retake' && !quiet) pcAlert(cid);
+  return PC[cid];
+}
+async function pcLoad(batch, fresh) {   // last check per carton of a batch (Apps Script, about 2 s), kept 60 s
+  const c = PCB[batch]; if (c && !fresh && Date.now() - c.t < 60000) return c.v;
+  try { const v = await api0('photoChecks', S.tok, batch); PCB[batch] = { t: Date.now(), v: v }; for (const k in v) if (!PC[k] || PC[k].verdict !== 'run') PC[k] = v[k]; return v; } catch (e) { return c ? c.v : null; }
+}
+function pcLine(cid) {
+  const v = PC[cid]; if (!v) return '';
+  if (v.verdict === 'run') return '<div class="alert y">🔎 Checking the photo against the other cartons… You can carry on; the app tells you if it needs a retake.</div>';
+  if (v.verdict === 'retake') return '<div class="alert r"><b>Retake this photo.</b> ' + esc(v.why || '') + ' Open the lid of carton ' + pcN(cid) + ' (check the sticker number) and take its own photo.' + (S.role === 'manager' ? ' <button class="btn s" id="pck" style="min-height:36px;font-size:13px;margin-top:6px">Keep this photo anyway (manager)</button>' : '') + '</div>';
+  if (v.verdict === 'ok') return '<div class="sub" style="font-size:13px;color:var(--pistachio-d)">✓ Photo checked: its own carton</div>';
+  if (v.verdict === 'kept') return '<div class="sub" style="font-size:13px">Photo kept by ' + esc(title(v.who || 'a manager')) + '</div>';
+  return '';
+}
+function pcShow(cid) {
+  const el = $('#pcst'); if (el && el.dataset.c === cid) { el.innerHTML = pcLine(cid); const k = $('#pck'); if (k) k.onclick = () => pcKeep(cid); }
+  if (decodeURIComponent(location.hash) === '#batch/' + pcBatch(cid) && BC[pcBatch(cid)]) renderBatch(BC[pcBatch(cid)]);
+}
+const pcBatch = cid => String(cid).replace(/-\d+$/, '');
+async function pcKeep(cid) { if (!confirm('Keep the photo of carton ' + pcN(cid) + ' even though the check says retake?')) return; try { const v = await api0('photoKeep', S.tok, cid); PCB[pcBatch(cid)] = { t: Date.now(), v: v }; PC[cid] = v[cid]; pcShow(cid); toast('Photo kept'); } catch (e) { fail(e); } }
+function pcAlert(cid) {
+  snd('bad'); if (navigator.vibrate) navigator.vibrate([200, 100, 200]);
+  const v = PC[cid], d = document.createElement('div'); d.style.cssText = 'position:fixed;top:0;left:0;right:0;bottom:0;background:rgba(0,0,0,.75);z-index:70;display:flex;align-items:center;justify-content:center;padding:16px';
+  d.innerHTML = '<div class="card" style="max-width:420px;display:flex;flex-direction:column;gap:10px;background:#fff"><b style="font-size:20px;color:var(--bubblegum-d)">🔁 Retake carton ' + pcN(cid) + '</b><div style="font-size:15px">' + esc(v.why || '') + '</div><div style="font-size:15px">Open the lid of carton <b>' + pcN(cid) + '</b> (check the sticker number) and take <b>its own</b> photo. Every carton needs its own photo.</div><a class="btn" href="#carton/' + encodeURIComponent(cid) + '">Retake now</a><button class="btn s">Later</button></div>';
+  d.querySelectorAll('a,button').forEach(x => x.addEventListener('click', () => d.remove())); document.body.appendChild(d);
 }
 
 /* ---------------- close batch ---------------- */
@@ -3357,11 +3425,25 @@ async function closeView(id) {
   await flush();
   const b = await api('batchGet', S.tok, id), live = b.list.filter(c => c.status !== 'void'), done = live.filter(c => ['packed', 'picked', 'sent', 'transit'].indexOf(c.status) >= 0), miss = live.filter(c => ['packed', 'picked', 'sent', 'transit'].indexOf(c.status) < 0), vd = b.list.filter(c => c.status === 'void');
   const pend = (await qAll()).length;
+  /* 16 Dec: every packed carton's photo must pass the photo check (cartons checked offline or before the check existed are checked now) */
+  let pcv = b.status === 'open' && done.length ? await pcLoad(id, true) : null;
+  if (pcv) {
+    const todo = done.filter(c => !pcv[c.carton]);
+    for (let i = 0; i < todo.length; i++) {
+      const c = todo[i]; app.innerHTML = hdr('done packing', '#batch/' + encodeURIComponent(id)) + '<div class="wrap"><div class="card">🔎 Checking the photos: carton ' + String(c.n).padStart(2, '0') + ' (' + (i + 1) + ' of ' + todo.length + ')…</div></div>';
+      let d = PV[c.carton + '_1']; if (!d) try { d = (await api0('photoData', S.tok, c.carton, 1)).data; PV[c.carton + '_1'] = d; } catch (e) { continue; }
+      await pcRun(c.carton, d, id, true);
+    }
+    pcv = PCB[id] ? PCB[id].v : pcv;
+  }
+  const redo = pcv ? done.filter(c => pcv[c.carton] && pcv[c.carton].verdict === 'retake') : [];
   app.innerHTML = hdr('done packing', '#batch/' + encodeURIComponent(id)) + '<div class="wrap"><div class="spec" style="color:var(--muted)">' + esc(b.batch) + ' · ' + esc(title(b.name)) + '</div>' +
     '<div class="line tbl" style="padding:0"><div><span>Packed (photo in)</span><b>' + done.length + ' ' + esc(b.ctype) + '</b></div><div><span>Not packed yet</span><b>' + (miss.length ? 'Carton' + (miss.length > 1 ? 's ' : ' ') + miss.map(c => c.n).join(', ') : 'None ✓') + '</b></div><div><span>Void stickers</span><b>' + (vd.length ? 'Carton' + (vd.length > 1 ? 's ' : ' ') + vd.map(c => c.n).join(', ') : 'None') + '</b></div><div><span>Made · best before</span><b>' + b.madeDmy + ' · ' + b.bbDmy + '</b></div></div>' +
     (pend ? '<div class="alert y">' + pend + ' photo(s) still waiting to upload. Get signal first, then close.</div>' : '') +
     (miss.length ? '<div class="alert r">' + (miss.length > 1 ? 'Cartons ' + miss.map(c => c.n).join(', ') + ' have' : 'Carton ' + miss[0].n + ' has') + ' no photo. If they were not packed, closing marks them <b>void</b>: throw those stickers away.</div>' : '') +
-    '<button class="btn" id="cl"' + (pend || !done.length ? ' disabled' : '') + '>' + ic('check', '#FFFDFA') + (miss.length ? 'Void ' + miss.length + ' unused sticker' + (miss.length > 1 ? 's' : '') + ' &amp; done packing' : 'Done packing') + '</button>' + (!done.length ? '<div class="sub" style="font-size:13px">No carton has a photo yet. Nothing packed? Go back and use <b>Cancel this batch</b>.</div>' : '') + '<div id="rep"></div></div>';
+    (redo.length ? '<div class="alert r"><b>Retake first.</b> These photos don\'t pass the check:' + redo.map(c => '<div style="margin-top:6px"><a href="#carton/' + encodeURIComponent(c.carton) + '"><b>Carton ' + String(c.n).padStart(2, '0') + '</b></a>: ' + esc(pcv[c.carton].why || '') + (S.role === 'manager' ? ' <button class="btn s pck" data-c="' + esc(c.carton) + '" style="min-height:34px;font-size:13px;margin-top:4px">Keep it (manager)</button>' : '') + '</div>').join('') + '</div>' : '') +
+    '<button class="btn" id="cl"' + (pend || !done.length || redo.length ? ' disabled' : '') + '>' + ic('check', '#FFFDFA') + (miss.length ? 'Void ' + miss.length + ' unused sticker' + (miss.length > 1 ? 's' : '') + ' &amp; done packing' : 'Done packing') + '</button>' + (!done.length ? '<div class="sub" style="font-size:13px">No carton has a photo yet. Nothing packed? Go back and use <b>Cancel this batch</b>.</div>' : '') + '<div id="rep"></div></div>';
+  app.querySelectorAll('.pck').forEach(x => x.onclick = async () => { if (!confirm('Keep the photo of carton ' + pcN(x.dataset.c) + ' even though the check says retake?')) return; x.disabled = true; try { await api0('photoKeep', S.tok, x.dataset.c); PC[x.dataset.c] = null; closeView(id); } catch (e) { fail(e); x.disabled = false; } });
   $('#cl').onclick = async () => {
     if (miss.length && !confirm('Void cartons ' + miss.map(c => c.n).join(', ') + ' and close the batch?')) return;
     $('#cl').disabled = true;
