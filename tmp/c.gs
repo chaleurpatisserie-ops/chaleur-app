@@ -2832,6 +2832,16 @@ function pfSweep_() {
   const b = rows_('Batches').filter(x => x.status === 'closed' && String(x.closedAt || '') >= from && (!st[x.batch] || st[x.batch].verdict === 'confirmed' || st[x.batch].verdict === 'reset')).sort((x, y) => String(x.closedAt) < String(y.closedAt) ? -1 : 1)[0];
   if (!b) return ''; const r = pfRun_(b.batch, 'SYSTEM'); return b.batch + ' ' + r.verdict;
 }
+/* editor (Alfred 17 Dec: "check 15 previous batch"): runs the whole-batch check on the 15 most recent closed batches with photos that have no
+   check yet, writing normal 'Photo checks' rows (who BACKCHECK), so flagged ones show as cards. Stops after ~4.5 min; run again to continue. */
+function pfBack() {
+  const t0 = Date.now(), st = pfState_(), C = rows_('Cartons'), has = {}; C.forEach(c => { if (c.photo1 && ['packed', 'picked', 'sent', 'transit'].indexOf(c.status) >= 0) has[c.batch] = (has[c.batch] || 0) + 1; });
+  const list = rows_('Batches').filter(b => b.status === 'closed' && has[b.batch]).sort((x, y) => String(x.closedAt) < String(y.closedAt) ? 1 : -1).slice(0, 15);
+  list.forEach(b => { if (st[b.batch] && st[b.batch].verdict !== 'confirmed') { Logger.log(b.batch + ' already: ' + st[b.batch].verdict); return; }
+    if (Date.now() - t0 > 270000) { Logger.log(b.batch + ' later (time)'); return; }
+    const t = Date.now(); let r; try { r = pfRun_(b.batch, 'BACKCHECK'); } catch (e) { r = { verdict: 'error ' + e.message }; }
+    Logger.log(b.batch + ' ' + has[b.batch] + ' photos ' + Math.round((Date.now() - t) / 1000) + ' s: ' + JSON.stringify(r)); });
+}
 /* editor test (writes nothing): Claude check of batch PF_TRY_BATCH, result in the log */
 const PF_TRY_BATCH = 'PG126-261217-A';
 function photoFlagTry() { const add = pcAdd_; let row = null; pcAdd_ = r => { row = r; }; try { Logger.log(JSON.stringify(pfRun_(PF_TRY_BATCH, 'TEST'))); Logger.log(JSON.stringify(row)); } finally { pcAdd_ = add; } }
