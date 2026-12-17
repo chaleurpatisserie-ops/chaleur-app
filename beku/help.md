@@ -98,6 +98,9 @@ Make the batch on New batch and print the stickers. Stick one on each carton, sc
 ## Photo check (retake)
 Every carton needs its own photo. Right after a photo is taken, the app checks it against the other cartons' photos in the same batch: Claude compares the actual contents (how the packs lie, the wrinkles in the wrap, tape and marks on the box), so a second photo of the same carton is caught even from another angle. Old photos used again (from the gallery) are caught too. It also checks the cakes can be seen (lid open, not blurred, not too dark). The check takes about 10 to 40 seconds; keep packing meanwhile. If it fails, a red "Retake carton NN" box pops up and that carton shows red on the batch grid: open the lid of that carton (check the sticker number) and take its own photo. Done packing stays locked until every red carton is retaken. A manager can tap "Keep this photo anyway" when the check is wrong. Done packing also checks any photo that was taken without signal. Every check is saved on the sheet tab "Photo checks".
 
+## Remove all photos of a packed batch [manager]
+When a finished batch's photos are wrong (for example the same carton photographed twice), a manager opens the batch and taps "Remove all photos · staff retake them", then types the reason. This works only while every carton is still at HQ and none is picked for a delivery. The batch opens again, every carton goes back to grey and leaves stock until it has its own new photo, and the old photos go to the Drive trash. Staff scan each carton, open the lid and take a new photo; then a manager taps Done packing again.
+
 ## Customer-only products
 Some products are made for one customer only and sit in their own group on New batch, named after the customer: Food Fresh Pte Ltd (star lemon sablé, gingerbread chocolate cookie) and Cavern Restaurant (Raspberry Lychee Rose (Valentine Ispahan), BK-PG-103-CR, 35 pcs a B CTN, the same cake as Raspberry Rose Lychee with heart-shaped chocolate decor). Their stickers carry their own SKU and the customer's product name. They have no par level, so they are only made for that customer's orders.
 
@@ -242,6 +245,7 @@ The help chat shows these as tappable questions. "### Big topic" is a coloured c
 - A carton has no tick. Why?
 - Why does the app ask me to retake a carton photo?
 - Done packing is locked and a carton is red. What do I do?
+- How do I remove all the photos of a batch so staff retake them?
 #### Scanning
 - The camera won't read the QR. What can I do?
 - Can I scan many cartons at once?
