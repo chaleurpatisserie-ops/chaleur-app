@@ -2724,6 +2724,16 @@ function pfBytes_(c) {   // the carton's own photo 1: Drive link, else the Drive
   if (/^sb:/.test(p)) { const cf = sbConf_(); if (cf) { const r = UrlFetchApp.fetch(cf.url + '/storage/v1/object/photos/' + p.slice(3), { muteHttpExceptions: true, headers: { apikey: cf.key, Authorization: 'Bearer ' + cf.key } }); if (r.getResponseCode() < 300) return r.getBlob().getBytes(); } }
   return null;
 }
+/* V128 (Alfred 17 Dec 1:13 PM after the 15-batch backcheck: "so far those check they are still consider ok. too much flag.")
+   Only real problems are flagged now: no glare, angle, framing, small marks, tilt or decoration notes. Red needs one-off details. */
+const PF_RED_ = 'Cartons of the same product always look alike: the cakes are mould-made, decorations and toppings sit in the same spots, and staff pack every carton in the same layout. ' +
+  'So matching cake decorations, topping positions, pack layout or tray layout are NOT evidence. Flag red ONLY when you are sure: at least three one-off details that cannot repeat on another carton match ' +
+  '(the same creases or folds in a wrap or bubble wrap, the same tape or sticker position, the same dent, tear, stain or mark on the box or flap, the same objects around the box). If in doubt, do not flag red. ';
+const PF_ORANGE_ = 'ORANGE only for a REAL problem the manager would act on: a missing pack or piece (count clearly lower than the stated pieces per carton, an empty slot or filler where a pack should be); ' +
+  'something that should not be in the carton (foreign object, empty tray, loose filler); a cake that is clearly smashed, broken in pieces or melted; a wrong or different product mixed in; a wrap clearly torn or open; ' +
+  'or a photo where the cakes cannot be checked at all (lid closed, mostly out of frame, black or fully blurred). ' +
+  'NEVER flag: glare or reflections, camera angle, a cut-off edge, dim light, a cake slightly tilted or off-centre, a topping or decoration slightly shifted or different, small crumbs, specks or marks, forks, box wear or corners, lid creases. ' +
+  'If in doubt, do not flag. Most photos have no flags. At most 2 flags per photo. ';
 function pfRun_(batch, who) {
   const t0 = Date.now(); sbPullQ_(); FRESH_ = true;
   const b = rows_('Batches').find(x => x.batch === batch); if (!b) throw new Error('Batch not found.');
@@ -2740,8 +2750,7 @@ function pfRun_(batch, who) {
       'The app writes the carton code on a dark band in the bottom-left corner of each photo: ignore that band.\n' +
       'RED (serious): two photos that show the SAME physical carton (one carton photographed twice, or one photo used again), filed under two carton codes. The second shot may be from another angle, distance, rotation, crop or light, so never judge by framing. ' +
       'Judge by details that belong to one physical carton: the exact layout and count of the packs, the folds, creases and wrinkles of each wrap and where they sit, gaps and tilts between packs, tape, stickers, marks, stains, dents and tears on the box and flaps, and what is around the box. ' +
-      'Cartons of the same product always look alike in general; that alone is NOT a match. Flag red when several specific details match, and flag BOTH photos of the pair (same_as = the other carton).\n' +
-      'ORANGE (minor, still worth a look): torn, open or loose wrap; a squashed, broken or melted-looking cake; the number of pieces looks different from the stated pieces per carton; a gap or a missing piece; something that should not be in the carton; dirty or damaged box; lid closed, very blurry, too dark, or only part of the carton showing; a different product mixed in. Be thorough: the manager wants even very small things noticed.\n' +
+      PF_RED_ + 'Flag BOTH photos of the pair (same_as = the other carton).\n' + PF_ORANGE_ +
       'For each flag give a box around the exact spot to circle, as [x0, y0, x1, y1] in 0-1000 of that photo\'s width and height (for red, the matching details).\n' +
       'Reply with JSON only: {"flags": [{"carton": "<carton code>", "level": "red|orange", "same_as": "<other carton code for red, else empty>", "issue": "<max 20 words, plain English>", "box": [x0, y0, x1, y1]}]}. No problems: {"flags": []}.';
     const txt = claudeAsk_(key, { model: props_().getProperty('PHOTO_CLAUDE_MODEL') || CLAUDE_MODEL_DEFAULT_, max_tokens: 16000, output_config: { effort: 'high' }, system: sys, messages: [{ role: 'user', content: content }] });
@@ -2749,7 +2758,8 @@ function pfRun_(batch, who) {
     const okC = {}; got.forEach(c => okC[c] = 1);
     const fix = c => { c = String(c || '').toUpperCase().trim(); if (okC[c]) return c; const h = got.find(g => g.slice(-c.length) === c && c.length >= 2); return h || ''; };
     flags = (JSON.parse(m[0]).flags || []).map(f => ({ carton: fix(f.carton), level: f.level === 'red' ? 'red' : 'orange', same: fix(f.same_as), issue: clean_(f.issue, 200),
-      box: Array.isArray(f.box) && f.box.length === 4 ? f.box.map(v => Math.max(0, Math.min(1000, Math.round(+v || 0)))) : null })).filter(f => f.carton);
+      box: Array.isArray(f.box) && f.box.length === 4 ? f.box.map(v => Math.max(0, Math.min(1000, Math.round(+v || 0)))) : null })).filter(f => f.carton)
+      .filter((f, i, a) => f.level === 'red' || a.slice(0, i).filter(g => g.carton === f.carton && g.level !== 'red').length < 2);   // V128: max 2 orange per photo
     verdict = flags.some(f => f.level === 'red') ? 'flag-red' : flags.length ? 'flag-orange' : 'ok';
     why = got.length + ' photo(s) checked';
   } catch (e) { verdict = 'error'; why = String(e.message || e).slice(0, 200); }
@@ -2775,8 +2785,7 @@ function photoUpCheck(tok, cid, img, refs) {
     'The app writes the carton code on a dark band in the bottom-left corner of each photo: ignore that band.\n' +
     'RED (serious): the NEW photo shows the SAME physical carton as an earlier photo (one carton photographed twice, or a photo used again). The shot may be from another angle, distance, rotation, crop or light, so never judge by framing. ' +
     'Judge by details that belong to one physical carton: the exact layout and count of the packs, the folds, creases and wrinkles of each wrap and where they sit, gaps and tilts between packs, tape, stickers, marks, stains, dents and tears on the box and flaps, and what is around the box. ' +
-    'Cartons of the same product always look alike in general; that alone is NOT a match. Flag red only when several specific details match.\n' +
-    'ORANGE (minor, still worth a look) on the NEW photo: torn, open or loose wrap; a squashed, broken or melted-looking cake; the number of pieces looks different from the stated pieces per carton; a gap or a missing piece; something that should not be in the carton; dirty or damaged box; lid closed, very blurry, too dark, or only part of the carton showing; a different product mixed in. Be thorough: the manager wants even very small things noticed.\n' +
+    PF_RED_ + '\n' + PF_ORANGE_ + '(ORANGE is about the NEW photo only.)\n' +
     'Boxes are [x0, y0, x1, y1] in 0-1000 of that photo\'s width and height, around the exact spot to circle.\n' +
     'Reply with JSON only: {"flags": [{"level": "red|orange", "same_as": "<earlier carton code for red, else empty>", "issue": "<max 20 words, plain English>", "box": [x0, y0, x1, y1], "same_box": [x0, y0, x1, y1] or null (red only: the matching spot on the earlier photo)}]}. No problems: {"flags": []}.';
   let flags = [], verdict = 'ok';
@@ -2788,6 +2797,7 @@ function photoUpCheck(tok, cid, img, refs) {
     (JSON.parse(m[0]).flags || []).forEach(f => {
       const red = f.level === 'red', same = red ? fix(f.same_as) : '';
       if (red && !same) return;
+      if (!red && flags.filter(g => g.carton === cid && g.level === 'orange').length >= 2) return;   // V128: max 2 orange per photo
       flags.push({ carton: cid, level: red ? 'red' : 'orange', same: same, issue: clean_(f.issue, 200), box: bx(f.box) });
       if (red) flags.push({ carton: same, level: 'red', same: cid, issue: 'Looks like the same carton as ' + cid.split('-').pop() + ': ' + clean_(f.issue, 160), box: bx(f.same_box) });
     });
@@ -2841,6 +2851,13 @@ function pfBack() {
     if (Date.now() - t0 > 270000) { Logger.log(b.batch + ' later (time)'); return; }
     const t = Date.now(); let r; try { r = pfRun_(b.batch, 'BACKCHECK'); } catch (e) { r = { verdict: 'error ' + e.message }; }
     Logger.log(b.batch + ' ' + has[b.batch] + ' photos ' + Math.round((Date.now() - t) / 1000) + ' s: ' + JSON.stringify(r)); });
+}
+/* V128 editor: check every open red/orange card again with the stricter rules (who RECHECK); an ok result clears the card */
+function pfRecheck() {
+  const t0 = Date.now();
+  pfOpen_().forEach(o => { if (Date.now() - t0 > 270000) { Logger.log(o.batch + ' later (time)'); return; }
+    const t = Date.now(); let r; try { r = pfRun_(o.batch, 'RECHECK'); } catch (e) { r = { verdict: 'error ' + e.message }; }
+    Logger.log(o.batch + ' was ' + o.level + ', now ' + Math.round((Date.now() - t) / 1000) + ' s: ' + JSON.stringify(r)); });
 }
 /* editor test (writes nothing): Claude check of batch PF_TRY_BATCH, result in the log */
 const PF_TRY_BATCH = 'PG126-261217-A';
