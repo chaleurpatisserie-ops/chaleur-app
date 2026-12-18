@@ -1648,6 +1648,13 @@ function proofs_() {
       if (kLot) d = alls.find(x => String(x.ref).toUpperCase() === kInv + ' L' + kLot);
       else { const c = alls.filter(x => (x.parent ? String((rows_('Deliveries').find(p => p.id === x.parent) || {}).invoice || '').toUpperCase() === kInv : String(x.invoice || x.ref).toUpperCase() === kInv)); const rel = c.filter(x => x.parent && x.status === 'open' && x.releasedAt); d = c.length === 1 ? c[0] : rel.length === 1 ? rel[0] : null; if (!d && c.length > 1) { mark('which lot? ask for ' + kInv + ' L1/L2…'); continue; } }
       if (!d) { mark('no matching invoice'); continue; }
+      /* V135 (18 Dec, Fascination INV-2611021): the handwritten plan on the invoice ("18/12 Lychee 7ctn, 23/12 Lychee 6ctn Vanilla 4ctn") was read as
+         two deliveries, and the 23 Dec lot was closed on 18 Dec. A photo for a lot whose delivery date is after today is held: nothing is taken,
+         the managers' Home card shows it, and a manager marks it delivered by hand if it really went early. */
+      if (d.status !== 'sent' && d.parent && isoOf_(d.deliveryDate) && isoOf_(d.deliveryDate) > todayIso_()) {
+        if (!String(sh.getRange(r + 1, cPr + 1).getValue() || '').trim()) { mark('held: ' + (d.ref || d.id) + ' is due ' + dmy_(isoOf_(d.deliveryDate)) + ', not today'); log_('system', 'delivery photo held', d.id, (d.ref || '') + ' due ' + isoOf_(d.deliveryDate) + ' · photo ' + String(v[r][cAt] || '').slice(0, 16)); }
+        continue;
+      }
       if (d.status === 'sent') { const add = proofIds_(v[r][cPh]).filter(i => proofIds_(d.proof).indexOf(i) < 0); if (add.length && d.sentBy === 'PowerPro') { d.proof = (String(d.proof || '') + ' ' + add.map(i => 'https://drive.google.com/file/d/' + i + '/view').join(' ')).trim(); setRow_('Deliveries', d._row, d); mark('photo added'); } else mark('already delivered'); continue; }   // V91: a later photo for the same invoice is added
       /* V134 (review): reading the photos can take a minute. Only one run works on an order at a time (10 minutes), the photos read are the whole
          burst PowerPro sent, and the order and cartons are read again under the lock after the read, so two runs can never take stock twice. */
@@ -1888,6 +1895,24 @@ function noStock_(id, who, why) {
 function deliveryNoStock(tok, id, why) {
   FRESH_ = true; const u = user_(tok); if (!isMgr_(u)) throw new Error('Managers only.');
   return noStock_(clean_(id, 30), u.name, clean_(why || '', 120));
+}
+/* editor one-off (18 Dec, V135, Alfred's card): Fascination INV-2611021 L1 (D261215-03, due 23 Dec) was closed by the 18 Dec photo of L2 by mistake.
+   Back to released, its 10 cartons back to packed at PowerPro, the proof row marked so it is not read again. */
+function undoL11218() {
+  FRESH_ = true; const lock = wlock_(); lock.waitLock(20000); const out = [];
+  try {
+    delete MEMO_.Deliveries; delete MEMO_.Cartons;
+    const d = rows_('Deliveries').find(x => x.id === 'D261215-03'); if (!d || d.status !== 'sent' || d.sentBy !== 'PowerPro') { Logger.log('UNDO skipped ' + (d ? d.status + ' ' + d.sentBy : 'none')); return; }
+    const at = stamp_();
+    rows_('Cartons').filter(c => c.delivery === 'D261215-03' && c.status === 'sent').forEach(c => { c.status = 'packed'; c.delivery = ''; c.location = 'PowerPro Warehouse'; c.updatedAt = at; setRow_('Cartons', c._row, c); out.push(c.carton); });
+    const pa = String(d.packedAt || ''); d.status = 'open'; d.sentBy = ''; d.sentAt = ''; d.deliveredBy = ''; d.deliveredAt = ''; d.deliveredNote = ''; d.proof = ''; d.cartons = 0; if (pa.slice(0, 16) === '2026-12-18 17:17') d.packedAt = '';
+    setRow_('Deliveries', d._row, d);
+    log_('ALFRED (via Claude)', 'delivery undone', d.id, 'INV-2611021 L1 was closed by the L2 photo (handwritten plan on the invoice); ' + out.length + ' cartons back at PowerPro: ' + out.join(' '));
+    try { const sh = SpreadsheetApp.openById(BOT_SS_ID).getSheetByName('PowerPro proofs'), v = sh.getDataRange().getValues(), h = v[0].map(x => String(x).toLowerCase()), ci = h.findIndex(x => /invoice/.test(x)), cp = h.findIndex(x => /processed/.test(x));
+      for (let r = 1; r < v.length; r++) if (String(v[r][ci]).trim().toUpperCase() === 'INV-2611021 L1' && /^done/.test(String(v[r][cp]))) sh.getRange(r + 1, cp + 1).setValue('undone 18 Dec: L1 not delivered (photo was L2; handwritten plan)'); } catch (e) { out.push('proof row: ' + e.message); }
+  } finally { lock.releaseLock(); }
+  try { sbSync(); } catch (e) {}
+  Logger.log('UNDO ' + JSON.stringify(out));
 }
 /* editor one-off (18 Dec, V133): IMIAOU INV-2612023 (D261215-01) was closed from PowerPro's photo by taking the oldest cartons on record, but PowerPro had set
    aside other cartons of the same products (not counted at SC261217-01 the night before). Swap the records so they name the cartons that really left. */
