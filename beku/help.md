@@ -1,6 +1,6 @@
 # BEKU Packing app: help guide
 
-Last updated: 18 Dec 2026 (PowerPro delivery photos: carton numbers that can be read on the photos are recorded, the rest are "not identified"; stock check shows cartons delivered since the count; Stock page filter All / HQ / PowerPro; stock check lists cartons set aside for released orders separately, not as missing; scan pages have a smaller camera box, ⤢ Bigger / ⤡ Smaller and a 🔦 Light button; a fully received transfer closes by itself; managers see a "things to look at" card on Home; a save tapped twice is sent once; manager button "Close · already out, no stock" for an order that went out from cartons opened earlier; after "Confirm: mark Ready in Bukku" the card shrinks to one line with a small Resend link; stock check counts swapped cartons right away; batch history on New batch; closing a batch again after a photo retake is reported as PHOTOS RETAKEN, not new stock; photo check flags only real problems, not glare, angle or small marks; each photo is checked the moment it is taken; batch photo check: Claude checks every carton photo after Done packing, red/orange numbers, manager cards with All OK / Send to team / Repack; staff tick to confirm photos at Done packing; managers can remove all photos of a packed batch; after Save on a draft invoice the new lines show as pending until Bukku has them; release to PowerPro early with the delivery date marked; sample credit on the Customers page; Customers page lists BEKU Bukku groups only; new Customers page for Alfred, Joscelyn and Haizul; Google Places key on the Settings page for the bot lead check).
+Last updated: 18 Dec 2026 (new Menu tab at the bottom holds every page that is not a Home tile; Home shows alerts first, then the 6 tiles and open batches; PowerPro delivery photos: carton numbers that can be read on the photos are recorded, the rest are "not identified"; stock check shows cartons delivered since the count; Stock page filter All / HQ / PowerPro; stock check lists cartons set aside for released orders separately, not as missing; scan pages have a smaller camera box, ⤢ Bigger / ⤡ Smaller and a 🔦 Light button; a fully received transfer closes by itself; managers see a "things to look at" card on Home; a save tapped twice is sent once; manager button "Close · already out, no stock" for an order that went out from cartons opened earlier; after "Confirm: mark Ready in Bukku" the card shrinks to one line with a small Resend link; stock check counts swapped cartons right away; batch history on New batch; closing a batch again after a photo retake is reported as PHOTOS RETAKEN, not new stock; photo check flags only real problems, not glare, angle or small marks; each photo is checked the moment it is taken; batch photo check: Claude checks every carton photo after Done packing, red/orange numbers, manager cards with All OK / Send to team / Repack; staff tick to confirm photos at Done packing; managers can remove all photos of a packed batch; after Save on a draft invoice the new lines show as pending until Bukku has them; release to PowerPro early with the delivery date marked; sample credit on the Customers page; Customers page lists BEKU Bukku groups only; new Customers page for Alfred, Joscelyn and Haizul; Google Places key on the Settings page for the bot lead check).
 
 This file is the knowledge of the "?" help chat in the app. The helper reads it live (refreshed every 10 minutes), so editing this file updates the helper without any deploy.
 RULE: every change to the app updates this file in the same pull request. A topic marked [manager] is shown to managers only. Keep answers short and in plain words, and name buttons exactly as the app shows them.
@@ -10,6 +10,7 @@ When the answer is done on a page of the app, end the answer with a link to that
 
 ## App pages (links)
 - [Open Home](#)
+- [Open Menu](#menu): every page that is not a Home tile, in groups (history, print history, reports, PowerPro, consignment, customers, settings, help, sign out)
 - [Open Orders](#orders): open orders, Late / Today / Coming up / At PowerPro; the Invoices & payments card is on top
 - [Open Invoices & payments](#drafts): draft invoices to check, delivered not paid, not delivered not paid (managers, sales, Tong)
 - [Open To make](#make): what the kitchen should make
@@ -26,7 +27,7 @@ When the answer is done on a page of the app, end the answer with a link to that
 - [Open Settings](#keys): keys and settings (owner only)
 
 ## Pages and menu
-The menu at the bottom of every screen has Home, Orders, Scan, Stock and Move. Home has big tiles: Orders, To make, New batch (print stickers), Scan, Stock and Move. It also has small links for Print history, Sent history, Monthly report, PowerPro and Settings (managers). The refresh button (round arrow, top right) loads fresh data from the server and shows "Up to date".
+The bar at the bottom of every screen has Home, Orders, Scan, Stock and Menu. Home shows anything that needs attention first (deliveries today, the managers' "things to look at" card, photo flags), then 6 big tiles: Orders, To make, New batch (print stickers), Scan carton, Stock and Move stock, then the open batches. Menu (the last tab) lists every other page in groups: Orders (Orders, Sent history, Invoices & payments), Kitchen & packing (To make, New batch, Print history), Stock (Stock, Move stock, PowerPro, Consignment), Reports & customers (Monthly report, Customers) and App (Settings for managers, Help, Switch to Chaleur Atelier, Sign out). New pages are added to Menu, not to Home. The refresh button (round arrow, top right) loads fresh data from the server and shows "Up to date".
 
 ## Who can do what
 Managers are anyone whose Team role is owner, manager, office, admin or director. Only managers can repack, unpack a carton, mark delivered without scanning, take a PowerPro release back, close a batch, and edit or mark invoices Ready. Invoices & payments is open to managers, sales or customer-facing roles, and Tong. The Customers page is only for Alfred, Joscelyn and Haizul. Everyone else can pack, scan, load and receive.
@@ -63,7 +64,7 @@ Open Orders > Invoices & payments and tap the unpaid invoice.
 The receipt must show the exact amount paid to Chaleur Atelier F&B at Hong Leong Bank. The bot checks the receipt and waits until the money shows in the bank. Then it records the payment in Bukku, tells the customer "payment received", and the order can go to PowerPro. A reference can only be used once. "Waiting for the money to reach the bank" means try again later with "Try again". A red "The bot refused" message says why: fix it and send again.
 
 ## Customers page (Alfred, Joscelyn and Haizul)
-Open it from the Customers card on Orders, or the Customers link on Home. It shows one row per shop, built from the bot sheet: Bukku customers, customer WhatsApp groups, bot orders, sample boxes, leads who gave their details, prospects who replied, the FOC sample picks and the bot's chat log. Only Alfred, Joscelyn and Haizul can open it. Only BEKU customers are listed: a Bukku contact counts when it is in one of the BEKU groups in Bukku (Malaysia Food Service, Singapore, Singapore Food Service, Singapore Distributor). Chaleur Atelier customers are not shown. A shop that took a sample or gave its details but whose Bukku contact is in no BEKU group still shows, marked "Not in a BEKU group in Bukku": add it to the right group in Bukku. A customer missing from the list is usually not in a BEKU group in Bukku yet.
+Open it from the Customers card on Orders, or Menu > Customers. It shows one row per shop, built from the bot sheet: Bukku customers, customer WhatsApp groups, bot orders, sample boxes, leads who gave their details, prospects who replied, the FOC sample picks and the bot's chat log. Only Alfred, Joscelyn and Haizul can open it. Only BEKU customers are listed: a Bukku contact counts when it is in one of the BEKU groups in Bukku (Malaysia Food Service, Singapore, Singapore Food Service, Singapore Distributor). Chaleur Atelier customers are not shown. A shop that took a sample or gave its details but whose Bukku contact is in no BEKU group still shows, marked "Not in a BEKU group in Bukku": add it to the right group in Bukku. A customer missing from the list is usually not in a BEKU group in Bukku yet.
 - Groups on top: Customers, Sample taken, Leads, Prospects, All. Search by shop name, area, Bukku code or phone.
 - Filters: Unused credit, Sample credit open, Sample no order yet, Free sample (FOC), Follow up, Unpaid, No order 30+ days. Tap a filter again to switch it off.
 - Sort: most or least orders, most or least cartons, highest or lowest amount, most unused credit, last order, last chat, name.
@@ -133,7 +134,7 @@ While the transfer is still Loading, open Loaded cartons and tap the minus next 
 Only while it is still Loading: tap Cancel this transfer. The cartons go back on the shelf.
 
 ## Consignment (outlets like Fishclub)
-Some outlets keep our retail packs in their freezer and pay only for what sells. The packs stay our stock until sold. Open Consignment (Home > small links, or Stock). Each outlet has tabs: Stock, Send, Sales & counts, Recon, and for managers Bill and Settings. Everything is counted in PACKS (a carton has 6).
+Some outlets keep our retail packs in their freezer and pay only for what sells. The packs stay our stock until sold. Open Consignment (Menu > Consignment). Each outlet has tabs: Stock, Send, Sales & counts, Recon, and for managers Bill and Settings. Everything is counted in PACKS (a carton has 6).
 - Send: pick the outlet location, From (PowerPro Warehouse or HQ Freezer) and the number of cartons per product. The app takes the cartons with the earliest best-before first and moves them to the outlet, and a Bukku delivery order is requested for the outlet. From PowerPro, at least 4 cartons to one location.
 - Sales & counts: record the outlet's sales report (packs sold, with the period), or count their freezer yourself (photo required); the app works out what sold. If a count differs from the records, the count wins and the difference shows on Recon. Take back (return) packs near best-before, or write off damaged or expired packs with the cause and who pays (outlet handling or their freezer = outlet pays; delivery damage or a faulty pack = we pay).
 - Recon: packs to pull back (best-before within the outlet's pull-back days, red on Stock), count vs records, damaged/expired list, the Bukku documents and history.
@@ -189,7 +190,7 @@ Managers see a red or orange card on Home when something went wrong or got stuck
 Tap the refresh button (round arrow) on the page. It loads fresh data and shows "Up to date". Orders from the bot reach the app within about a minute.
 
 ## Settings and keys [manager]
-Settings (managers) on Home is where a manager pastes service keys (Supabase, Claude, and the old OpenAI backup). The Claude key also goes to the WhatsApp bot by itself within 5 minutes. The Google Places key is for the bot's lead check (is a new lead a real food business before it gets prices); it also goes to the bot by itself. Only the owner pastes keys, never staff.
+Settings (Menu > Settings, managers) is where a manager pastes service keys (Supabase, Claude, and the old OpenAI backup). The Claude key also goes to the WhatsApp bot by itself within 5 minutes. The Google Places key is for the bot's lead check (is a new lead a real food business before it gets prices); it also goes to the bot by itself. Only the owner pastes keys, never staff.
 
 ## Report a problem
 In this help chat, tap "Report a problem". A manager sees your question and the page you were on.
@@ -313,6 +314,8 @@ The help chat shows these as tappable questions. "### Big topic" is a coloured c
 
 ### Account & app
 - Who can do what in the app?
+- Where did Print history, Monthly report, PowerPro, Consignment and Settings go?
+- How do I sign out?
 - The data looks old. How do I refresh?
 - What is the red or orange "things to look at" card on Home?
 - How do I report a problem?
