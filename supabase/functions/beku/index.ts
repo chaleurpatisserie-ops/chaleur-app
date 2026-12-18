@@ -1177,6 +1177,9 @@ async function health(tok: unknown) {
   T.filter((t) => t.status === "sent" && String(t.sentAt || "").slice(0, 10) <= ago(1)).forEach((t) => add("orange", t.id + " (" + t.from + " → " + t.to + ") still on the way since " + dmy(String(t.sentAt).slice(0, 10)) + ". Scan the cartons in, then close it.", "#move/" + encodeURIComponent(t.id)));
   K.filter((k) => k.status === "open" && String(k.startedAt || "").slice(0, 10) < today).forEach((k) => add("orange", "Stock check " + k.id + " (" + locName(k.location) + ") is still open since " + dmy(String(k.startedAt).slice(0, 10)) + ". Finish or cancel it.", "#check/" + encodeURIComponent(k.id)));
   (pk as unknown as Row[]).forEach((c) => add("orange", c.carton + " is " + c.status + " on " + c.id + ", which is " + c.ds + ". Tell Claude.", "#carton/" + encodeURIComponent(c.carton)));
+  /* 18 Dec (Fascination L1): a PowerPro photo for a lot due later is held by Apps Script (V135), not closed. Show it until the lot is sent or cancelled. */
+  const held = (await sql`select ref, max(detail) detail from log where action = 'delivery photo held' group by ref`) as unknown as Row[];
+  held.forEach((l) => { const d = D.find((x) => x.id === l.ref); if (d && d.status === "open") add("orange", (d.ref || d.id) + " · " + tc(d.customer) + ": PowerPro sent a delivery photo naming this lot, but it is due " + (d.deliveryDate ? dmy(isoOf(d.deliveryDate)) : "later") + ". Nothing was taken. If it really went early, mark it delivered by hand.", "#send/" + encodeURIComponent(d.id)); });
   return { items: out.slice(0, 30) };
 }
 const READS: Record<string, (...a: any[]) => Promise<unknown>> = { health, stock, batches, batchGet, carton, deliveries, toMake, transfers, transferGet, checkStatus, checkGet, scanCheck, ordersToPack, ordersNew, deliveryGet, whOverview, monthReport, catalog, prints, deliveryHistory, stickerList, photoData, deliveryPhotoData, transferPhotoData, draftsToCheck, me };
