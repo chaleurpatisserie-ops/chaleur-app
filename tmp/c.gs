@@ -257,7 +257,7 @@ function newBatch(tok, sku, ctype, count, made) {
     const w = String(count).length < 2 ? 2 : String(count).length;
     const cr = [];
     for (let i = 1; i <= count; i++) { const n = ('000' + i).slice(-w); cr.push([batch + '-' + n, batch, i, count, 'printed', '', '', '', '', 'HQ Freezer', at]); }
-    const sh = sheet_('Cartons'); sh.getRange(sh.getLastRow() + 1, 1, cr.length, cr[0].length).setValues(cr); dropRows_('Batches'); dropRows_('Cartons');
+    const sh = sheet_('Cartons'); room_(sh, cr.length); sh.getRange(sh.getLastRow() + 1, 1, cr.length, cr[0].length).setValues(cr); dropRows_('Batches'); dropRows_('Cartons');
     log_(u.name, 'new batch', batch, { sku: sku, ctype: ct.t, count: count, made: made });
     return batchGet(tok, batch);
   } finally { lock.releaseLock(); }
@@ -418,7 +418,7 @@ function repackCarton(tok, id, n, sku, ctype) {
     sheet_('Batches').appendRow(HEAD.Batches.map(k => ({ batch: batch, sku: p2.sku, code: p2.code, name: p2.name, ctype: pick.ctype, pcs: pick.pcs, cartons: count, made: made, bestBefore: bb, run: run, status: 'open', createdBy: u.name, createdAt: at, closedBy: '', closedAt: '', packed: 0, voided: '', madeChanged: 'repack from ' + b.batch })[k]));
     const w = String(count).length < 2 ? 2 : String(count).length, cr = [];
     for (let i = 1; i <= count; i++) cr.push([batch + '-' + ('000' + i).slice(-w), batch, i, count, 'printed', '', '', '', '', loc, at]);
-    const sh = sheet_('Cartons'); sh.getRange(sh.getLastRow() + 1, 1, cr.length, cr[0].length).setValues(cr);
+    const sh = sheet_('Cartons'); room_(sh, cr.length); sh.getRange(sh.getLastRow() + 1, 1, cr.length, cr[0].length).setValues(cr);
     rows_('Cartons').filter(x => src.indexOf(x.carton) >= 0).forEach(x => { x.status = 'void'; x.updatedAt = at; setRow_('Cartons', x._row, x); });
     dropRows_('Batches'); dropRows_('Cartons');
     log_(u.name, 'repack', batch, { from: b.batch, cartons: src.join(' '), pcs: total, to: pick.ctype + ' x ' + count });
@@ -1599,6 +1599,36 @@ function proofBackfill_() {
   const pr = props_(); if (pr.getProperty('PROOF_BURST_BF')) return; pr.setProperty('PROOF_BURST_BF', '1');
   try { const all = rows_('Deliveries'); all.filter(d => d.status === 'sent' && d.proof && proofIds_(d.proof).length === 1).forEach(d => { const p = proofBurst_(d.proof, d, all); if (p !== d.proof) { d.proof = p; setRow_('Deliveries', d._row, d); log_('system', 'delivery photos added', d.id, proofIds_(p).length + ' photos'); } }); } catch (e) {}
 }
+/* V133 (18 Dec, SC261217-01): PowerPro pulls a released order's cartons aside before delivery, so a PowerPro stock check done after the release
+   does not count them. When that order is delivered, those not-counted cartons of the right product are the ones that left: take them first,
+   so the records name the real cartons (IMIAOU INV-2612023 took 4 other carton numbers on 18 Dec). */
+/* V133: carton numbers that can be read on PowerPro's delivery photos (the sticker prints the carton number under the QR). Only numbers read in full. */
+function proofCartons_(cell) {
+  const ids = proofIds_(cell).slice(0, 10), key = props_().getProperty('ANTHROPIC_KEY'); if (!ids.length || !key) return [];
+  try {
+    const content = []; ids.forEach((id, k) => { try { const b = DriveApp.getFileById(id).getBlob(), by = b.getBytes(); if (by.length > 4500000) return;
+      content.push({ type: 'text', text: 'Photo ' + (k + 1) + ':' }, { type: 'image', source: { type: 'base64', media_type: /png/i.test(b.getContentType() || '') ? 'image/png' : 'image/jpeg', data: Utilities.base64Encode(by) } }); } catch (e) {} });
+    if (!content.length) return [];
+    content.push({ type: 'text', text: 'Reply with the JSON only.' });
+    const sys = 'These are delivery photos from a warehouse (invoice, cartons, opened boxes). BEKU cartons carry a white sticker with a QR code and a printed carton number such as PG119-261204-A-10 or SSB209FFPL-261208-A-08 ' +
+      '(product code, dash, 6-digit date, dash, one letter, dash, 2-3 digit carton number). List every carton number you can read IN FULL on a sticker. Never guess a digit: if any part is unreadable, leave that one out. ' +
+      'Do not list invoice numbers or product SKUs like BK-PG-119. Reply with JSON only: {"cartons": ["..."]}. None readable: {"cartons": []}.';
+    const txt = claudeAsk_(key, { model: props_().getProperty('PHOTO_CLAUDE_MODEL') || CLAUDE_MODEL_DEFAULT_, max_tokens: 2000, output_config: { effort: 'medium' }, system: sys, messages: [{ role: 'user', content: content }] });
+    const m = txt.match(/\{[\s\S]*\}/); if (!m) return [];
+    const out = []; (JSON.parse(m[0]).cartons || []).forEach(x => { const c = String(x || '').toUpperCase().replace(/\s+/g, ''); if (/^[A-Z][A-Z0-9]*-\d{6}-[A-Z]-\d{2,3}$/.test(c) && out.indexOf(c) < 0) out.push(c); });
+    return out;
+  } catch (e) { try { log_('system', 'proof read failed', '', String(e && e.message || e).slice(0, 200)); } catch (x) {} return []; }
+}
+function tsS_(x) { return x instanceof Date ? Utilities.formatDate(x, TZ, 'yyyy-MM-dd HH:mm:ss') : String(x || ''); }
+function aside_(d) {
+  const out = {}; try {
+    const rel = tsS_(d.releasedAt); if (!rel) return out;
+    const ks = rows_('Checks').filter(k => k.status === 'done' && isWh_(locName_(k.location)) && tsS_(k.startedAt) >= rel).sort((a, b) => tsS_(b.doneAt).localeCompare(tsS_(a.doneAt)));
+    if (!ks.length) return out; const k = ks[0], seen = {}; let rs = {}; try { rs = JSON.parse(k.resolved || '{}'); } catch (e) {}
+    rows_('CheckScans').forEach(x => { if (x.check === k.id && x.verdict !== 'removed') seen[x.carton] = 1; });
+    String(k.expected || '').split(' ').filter(Boolean).forEach(c => { if (!seen[c] && !rs[c]) out[c] = 1; });
+  } catch (e) {} return out;
+}
 function proofs_() {
   const ch = CacheService.getScriptCache(); if (ch.get('proofs')) return; ch.put('proofs', '1', 45);
   const was = FRESH_; FRESH_ = true;
@@ -1621,17 +1651,22 @@ function proofs_() {
       if (d.status === 'sent') { const add = proofIds_(v[r][cPh]).filter(i => proofIds_(d.proof).indexOf(i) < 0); if (add.length && d.sentBy === 'PowerPro') { d.proof = (String(d.proof || '') + ' ' + add.map(i => 'https://drive.google.com/file/d/' + i + '/view').join(' ')).trim(); setRow_('Deliveries', d._row, d); mark('photo added'); } else mark('already delivered'); continue; }   // V91: a later photo for the same invoice is added
       let need = []; try { need = JSON.parse(d.need || '[]').filter(i => !i.sample); } catch (e) {}
       const cs = rows_('Cartons').filter(c => c.status === 'packed' && isWh_(locName_(c.location)) && bs[c.batch] && bs[c.batch].status !== 'cancelled');
-      const got = [], short = [];
+      const got = [], short = [], asd = aside_(d);   // V133: cartons PowerPro set aside for this order (not counted at a check after the release) go first
+      /* V133 (Alfred 18 Dec: "u try to read from the delivered photos ... those we couldn't we just leave it as carton id unidentified"):
+         carton numbers readable on PowerPro's photos are the ones that left; the rest are taken by product (set aside, stickered, oldest) and counted as not identified. */
+      const seenIds = proofCartons_(v[r][cPh]), idd = [];
+      need.forEach(i => { let n = +i.n || 0; seenIds.forEach(id => { if (n <= 0) return; const c = cs.find(x => x.carton === id && bs[x.batch].sku === i.sku && got.indexOf(x) < 0); if (c) { got.push(c); idd.push(c.carton); n--; } }); i._left = n; });
       need.forEach(i => {
-        const pool = cs.filter(c => bs[c.batch].sku === i.sku && got.indexOf(c) < 0).sort((a, b) => ((b.sticker ? 1 : 0) - (a.sticker ? 1 : 0)) || ((isOld_(bs[b.batch]) ? 1 : 0) - (isOld_(bs[a.batch]) ? 1 : 0)) || String(bs[a.batch].made).localeCompare(String(bs[b.batch].made)) || String(a.carton).localeCompare(String(b.carton)));
-        const take = pool.slice(0, +i.n || 0); take.forEach(c => got.push(c)); if (take.length < (+i.n || 0)) short.push(tc_(i.name) + ' short ' + ((+i.n || 0) - take.length));
+        const pool = cs.filter(c => bs[c.batch].sku === i.sku && got.indexOf(c) < 0).sort((a, b) => ((asd[b.carton] ? 1 : 0) - (asd[a.carton] ? 1 : 0)) || ((b.sticker ? 1 : 0) - (a.sticker ? 1 : 0)) || ((isOld_(bs[b.batch]) ? 1 : 0) - (isOld_(bs[a.batch]) ? 1 : 0)) || String(bs[a.batch].made).localeCompare(String(bs[b.batch].made)) || String(a.carton).localeCompare(String(b.carton)));
+        const want = i._left == null ? (+i.n || 0) : i._left; const take = pool.slice(0, want); take.forEach(c => got.push(c)); if (take.length < want) short.push(tc_(i.name) + ' short ' + (want - take.length));
       });
       got.forEach(c => { c.status = 'sent'; c.delivery = d.id; c.location = d.customer; c.updatedAt = stamp_(); setRow_('Cartons', c._row, c); });
-      const at = String(v[r][cAt] || '') ? stamp_() : stamp_();
-      d.status = 'sent'; d.sentBy = 'PowerPro'; d.sentAt = at; d.deliveredBy = 'PowerPro'; d.deliveredAt = at; d.deliveredNote = short.length ? 'Stock short: ' + short.join(', ') : '';
+      const at = String(v[r][cAt] || '') ? stamp_() : stamp_(), nId = got.length - idd.length;
+      const idNote = (idd.length ? 'Carton no. read from the photos: ' + idd.join(' ') + '. ' : '') + (nId ? nId + ' carton no. not identified (not on the photos): stock taken by product, set-aside / stickered / oldest first.' : '');
+      d.status = 'sent'; d.sentBy = 'PowerPro'; d.sentAt = at; d.deliveredBy = 'PowerPro'; d.deliveredAt = at; d.deliveredNote = clean_((short.length ? 'Stock short: ' + short.join(', ') + '. ' : '') + idNote, 300);
       d.proof = proofBurst_(String(v[r][cPh] || ''), d, alls); d.packedAt = d.packedAt || at; d.cartons = got.length; setRow_('Deliveries', d._row, d);
       log_('PowerPro', 'delivered (photo)', d.id, got.length + ' cartons' + (short.length ? ' · ' + short.join(', ') : ''));
-      notify_('delivered', d.invoice || d.ref, d.customer, ['🏁 *DELIVERED* – ' + (d.invoice || d.ref), 'Customer: *' + d.customer + '*', 'By PowerPro · ' + at.slice(0, 16), got.length + ' cartons taken from the warehouse (FIFO, stickered first)'].concat(short.length ? ['⚠️ ' + short.join(', ')] : []).concat(d.proof ? ['Photos (' + (proofIds_(d.proof).length || 1) + '): https://chaleurpatisserie-ops.github.io/chaleur-app/beku.html#send/' + encodeURIComponent(d.id)] : [])   /* V111 (Alfred 12 Dec): one link to the order's Delivery proof in the app, not one Drive link per photo */.join('\n'), got.map(c => c.carton).join(' '), '', d.proof || '', '', d.group || '');
+      notify_('delivered', d.invoice || d.ref, d.customer, ['🏁 *DELIVERED* – ' + (d.invoice || d.ref), 'Customer: *' + d.customer + '*', 'By PowerPro · ' + at.slice(0, 16), got.length + ' cartons taken from the warehouse' + (idd.length ? ' (' + idd.length + ' carton no. read from the photos' + (nId ? ', ' + nId + ' not identified' : '') + ')' : ' (carton no. not identified on the photos)')].concat(short.length ? ['⚠️ ' + short.join(', ')] : []).concat(d.proof ? ['Photos (' + (proofIds_(d.proof).length || 1) + '): https://chaleurpatisserie-ops.github.io/chaleur-app/beku.html#send/' + encodeURIComponent(d.id)] : [])   /* V111 (Alfred 12 Dec): one link to the order's Delivery proof in the app, not one Drive link per photo */.join('\n'), got.map(c => c.carton).join(' '), '', d.proof || '', '', d.group || '');
       mark('done ' + got.length + ' cartons' + (short.length ? ' · ' + short.join(', ') : ''));
     }
   } catch (e) { try { log_('system', 'proofs failed', '', String(e && e.message || e)); } catch (x) {} }
@@ -1783,9 +1818,9 @@ function deliveryManual(tok, id, note) {
     let smp = false; try { smp = JSON.parse(d.need || '[]').some(i => i.sample); } catch (e) {}
     if (!need.length && !smp) throw new Error('Nothing to take from stock on this order.');   // 11 Dec (Alfred): a sample-only order is marked done with no stock taken
     const bs = bmap_(), cs = rows_('Cartons').filter(c => c.status === 'packed' && bs[c.batch] && bs[c.batch].status !== 'cancelled');
-    const got = [], short = [];
+    const got = [], short = [], asd = aside_(d);
     need.forEach(i => {
-      const wf = (d.source === 'wh' || d.releasedAt) ? -1 : 1; const pool = cs.filter(c => bs[c.batch].sku === i.sku && got.indexOf(c) < 0).sort((a, b) => wf * ((isWh_(locName_(a.location)) ? 1 : 0) - (isWh_(locName_(b.location)) ? 1 : 0)) || String(bs[a.batch].made).localeCompare(String(bs[b.batch].made)) || String(a.carton).localeCompare(String(b.carton)));
+      const wf = (d.source === 'wh' || d.releasedAt) ? -1 : 1; const pool = cs.filter(c => bs[c.batch].sku === i.sku && got.indexOf(c) < 0).sort((a, b) => ((asd[b.carton] ? 1 : 0) - (asd[a.carton] ? 1 : 0)) || wf * ((isWh_(locName_(a.location)) ? 1 : 0) - (isWh_(locName_(b.location)) ? 1 : 0)) || String(bs[a.batch].made).localeCompare(String(bs[b.batch].made)) || String(a.carton).localeCompare(String(b.carton)));
       const take = pool.slice(0, +i.n || 0); take.forEach(c => got.push(c)); if (take.length < (+i.n || 0)) short.push(tc_(i.name) + ' short ' + ((+i.n || 0) - take.length));
     });
     const at = stamp_();
@@ -1841,6 +1876,23 @@ function noStock_(id, who, why) {
 function deliveryNoStock(tok, id, why) {
   FRESH_ = true; const u = user_(tok); if (!isMgr_(u)) throw new Error('Managers only.');
   return noStock_(clean_(id, 30), u.name, clean_(why || '', 120));
+}
+/* editor one-off (18 Dec, V133): IMIAOU INV-2612023 (D261215-01) was closed from PowerPro's photo by taking the oldest cartons on record, but PowerPro had set
+   aside other cartons of the same products (not counted at SC261217-01 the night before). Swap the records so they name the cartons that really left. */
+function fixAside1218() {
+  FRESH_ = true; const P = [['PG119-261204-A-04', 'PG119-261204-A-10'], ['PG125-261208-A-05', 'PG125-261208-A-08'], ['PG129-261130-A-01', 'PG129-261130-A-13'], ['PG127-261204-A-03', 'PG127-261204-A-10']];
+  const lock = wlock_(); lock.waitLock(20000); const done = [];
+  try {
+    delete MEMO_.Cartons; const cs = rows_('Cartons');
+    P.forEach(([wrong, real]) => { const a = cs.find(c => c.carton === wrong), b = cs.find(c => c.carton === real);
+      if (!a || !b || a.status !== 'sent' || a.delivery !== 'D261215-01' || b.status !== 'packed' || !isWh_(locName_(b.location))) { done.push(wrong + ' skipped'); return; }
+      const at = stamp_();
+      b.status = 'sent'; b.delivery = a.delivery; b.location = a.location; b.updatedAt = at; setRow_('Cartons', b._row, b);
+      a.status = 'packed'; a.delivery = ''; a.location = 'PowerPro Warehouse'; a.updatedAt = at; setRow_('Cartons', a._row, a);
+      log_('Claude (audit)', 'carton record fix', 'D261215-01', real + ' went to the customer (set aside, not counted at SC261217-01); ' + wrong + ' is still at PowerPro (counted)'); done.push(real + ' <- ' + wrong); });
+  } finally { lock.releaseLock(); }
+  try { sbSync(); } catch (e) {}
+  Logger.log('FIXASIDE ' + JSON.stringify(done)); return done;
 }
 /* editor one-off (18 Dec): Cash Sales INV-2612027 */
 function noStock1218() { FRESH_ = true; const r = noStock_('D261217-01', 'ALFRED (via Claude)', 'sold from cartons opened earlier (Alfred 18 Dec)'); try { sbSync(); } catch (e) {} Logger.log('NOSTOCK ' + JSON.stringify(r)); return r; }
@@ -2101,6 +2153,8 @@ function sbCall_(cf, fn, body) {
   const c = res.getResponseCode(); if (c >= 300) throw new Error(fn + ' ' + c + ' ' + res.getContentText().slice(0, 200));
   const tx = res.getContentText(); return tx ? JSON.parse(tx) : null;
 }
+/* V133: a block of new rows written below the last row needs the sheet to have that many rows (tabs were made with 1000-3000 rows) */
+function room_(sh, n) { try { const last = sh.getLastRow(), max = sh.getMaxRows(); if (last + n > max) sh.insertRowsAfter(max, n + 500); } catch (e) {} }
 function sbPull_() {
   if (!sbPushOn_()) return 'off';
   const cf = sbConf_(); if (!cf) return 'no keys';
@@ -2134,7 +2188,7 @@ function sbPull_() {
       }
       ids.push(it.id);
     });
-    Object.keys(app).forEach(n => { const a = Object.keys(app[n]).map(k => HEAD[n].map(h => app[n][k][h] == null ? '' : app[n][k][h])); if (!a.length) return; const sh = sheet_(n); sh.getRange(sh.getLastRow() + 1, 1, a.length, a[0].length).setValues(a); dropRows_(n); });
+    Object.keys(app).forEach(n => { const a = Object.keys(app[n]).map(k => HEAD[n].map(h => app[n][k][h] == null ? '' : app[n][k][h])); if (!a.length) return; const sh = sheet_(n); room_(sh, a.length); sh.getRange(sh.getLastRow() + 1, 1, a.length, a[0].length).setValues(a); dropRows_(n); });
     sbCall_(cf, 'sb_pulled', { ids: ids, logmap: lm });
     res = ids.length;
   } finally { SBQ_ = was; lock.releaseLock(); }
@@ -2273,8 +2327,21 @@ function sbSync(full) {
     } catch (e) { out.extra = 'ERROR ' + (e && e.message || e); }
   } finally { FRESH_ = was; }
   props_().setProperty('SB_LAST', JSON.stringify({ at: stamp_(), full: full === true, tabs: out }));
+  try { const bad = Object.keys(out).filter(k => /^ERROR/.test(String(out[k]))); sbHealth_('sync', !bad.length, bad.map(k => k + ': ' + String(out[k]).slice(6, 160)).join(' · ')); } catch (e) {}
   return out;
 }
+/* V133 (18 Dec): the Deliveries copy to the app failed for 16 hours (17-18 Dec) and the 2 AM check saw it, but only wrote it to tab Speed.
+   Problems now go to Supabase config 'health'; the app shows managers a red card on the home page until it is fixed. */
+function sbHealth_(kind, ok, detail) {
+  const p = props_(); let h = {}; try { h = JSON.parse(p.getProperty('SB_HEALTH') || '{}'); } catch (e) {}
+  const was = h[kind] || {}, now = stamp_();
+  const nu = ok ? { ok: true, at: now } : { ok: false, at: now, since: was.ok === false ? (was.since || now) : now, detail: String(detail || '').slice(0, 600) };
+  const changed = !!was.ok !== !!nu.ok || (!ok && (was.detail !== nu.detail || String(was.sent || '') < addMin_(now, -60)));
+  if (!ok) nu.sent = changed ? now : was.sent; h[kind] = nu; p.setProperty('SB_HEALTH', JSON.stringify(h));
+  if (!changed && was.at) return;
+  const cf = sbConf_(); if (!cf) return; try { sbRpc_(cf, 'config', 'k', [{ k: 'health', v: JSON.stringify(h) }], Date.now()); } catch (e) {}
+}
+function addMin_(st, m) { const d = new Date(Date.parse(String(st).replace(' ', 'T') + '+08:00') + m * 60000); return Utilities.formatDate(d, TZ, 'yyyy-MM-dd HH:mm:ss'); }
 /* run once from the editor after the keys are in: copies everything */
 function sbSyncAll() { return JSON.stringify(sbSync(true)); }
 /* step 2a switch, run from the editor: packets in replies on / off */
@@ -2332,6 +2399,7 @@ function sbCheck() {
   } finally { FRESH_ = was; }
   const sum = (bad ? 'DIFF ' : 'MATCH ') + Object.keys(res).map(k => k + ' ' + res[k]).join(' · ');
   props_().setProperty('SB_CHECK', JSON.stringify({ at: stamp_(), ok: !bad, tabs: res }));
+  try { sbHealth_('check', !bad, Object.keys(res).filter(k => !/^ok /.test(String(res[k]))).map(k => k + ': ' + String(res[k]).slice(0, 160)).join(' · ')); } catch (e) {}
   try { const sh = ss_().getSheetByName('Speed'); if (sh) sh.appendRow([stamp_(), 'sbCheck', Date.now() - t, sum.slice(0, 45000)]); } catch (e) {}
   return sum;
 }
@@ -3077,6 +3145,7 @@ function warmUp() {
   try { proofs_(); done.push('proofs'); } catch (e) {}
   try { if (sampleDelivered_()) done.push('sampleDel'); } catch (e) {}
   try { const p = pfSweep_(); if (p) done.push('photo ' + p); } catch (e) {}   // V126: batch photo check the page missed
+  try { const x = xferAutoClose_(); if (x) done.push('xfer ' + x); } catch (e) {}   // V133
   ch.putAll({ dsync: '1', proofs: '1', rel: '1' }, 330);  // staff taps skip these jobs until the next warm-up; any change a person makes still runs release_ at once
   ROWS_TTL_ = 360; FRESH_ = false;
   try { verSettle_(false); } catch (e) {}
@@ -3087,6 +3156,25 @@ function warmUp() {
   try { sbNightly_(); } catch (e) {}   // nightly sheet vs Supabase check
   try { verSettle_(false); } catch (e) {}
   console.log('warm ' + (Date.now() - t) + ' ms ' + done.join(','));
+}
+/* V133 (18 Dec): T261217-01 had all 29 cartons scanned in at PowerPro but was never closed, so it stayed "on the way" and its received report never went.
+   A sent transfer with nothing left in transit and at least one carton scanned in closes by itself 30 minutes after it was sent. */
+function xferAutoClose_() {
+  const T = rows_('Transfers').filter(t => t.status === 'sent' && tsS_(t.sentAt) && tsS_(t.sentAt) < addMin_(stamp_(), -30)); if (!T.length) return 0;
+  const cs = rows_('Cartons'), L = rows_('Log'); let n = 0;
+  T.forEach(t => {
+    if (cs.some(c => c.delivery === t.id && c.status === 'transit')) return;
+    const rec = L.filter(l => l.action === 'transfer receive' && l.ref === t.id); if (!rec.length) return;
+    const lock = wlock_(); if (!lock.tryLock(10000)) return;
+    try {
+      delete MEMO_.Transfers; const x = rows_('Transfers').find(y => y.id === t.id); if (!x || x.status !== 'sent') return;
+      const last = rec[rec.length - 1];
+      x.status = 'received'; x.receivedBy = String(last.who || 'auto'); x.receivedAt = stamp_(); x.missing = ''; x.note = clean_((x.note ? x.note + ' · ' : '') + 'Closed by the app: every carton was scanned in.', 300); setRow_('Transfers', x._row, x);
+      log_('system', 'transfer close (all received)', x.id, '0 missing'); n++;
+    } finally { lock.releaseLock(); }
+    try { sbJob_({ job: 'transferClosed', id: t.id, by: 'system' }); } catch (e) {}
+  });
+  return n;
 }
 function flushPerf_() {
   const ch = CacheService.getScriptCache(), v = ch.get('perf_log'); if (!v) return;
