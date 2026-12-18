@@ -2608,6 +2608,7 @@ async function route(force) {
     if (v === 'prints') return printsView();
     if (v === 'consign') return consignView(a ? decodeURIComponent(a) : '');
     if (v === 'customers') return customersView();
+    if (v === 'chats') return a ? chatView(decodeURIComponent(a)) : chatsView();
     if (v === 'menu') return menuView();
     return home();
   } catch (e) { fail(e); }
@@ -2738,7 +2739,7 @@ function menuView() {
   const mgr = S.role === 'manager', row = (href, icon, col, t, sub) => '<a href="' + href + '"><span class="mi" style="background:var(--' + col + '-l);color:var(--' + col + '-d)">' + ic(icon, null, 20) + '</span><span class="mt"><b>' + t + '</b><small>' + sub + '</small></span><span class="ch">›</span></a>';
   const grp = (t, rows) => rows.filter(Boolean).length ? '<div class="eb">' + t + '</div><div class="mg">' + rows.filter(Boolean).join('') + '</div>' : '';
   app.innerHTML = hdr('menu', '#') + '<div class="wrap">' +
-    grp('Orders', [row('#orders', 'truck', 'bubblegum', 'Orders', 'Pick &amp; send, confirm, release to PowerPro'), row('#history', 'check', 'bubblegum', 'Sent history', 'Orders already sent and delivered'), mgr ? row('#drafts', 'box', 'bubblegum', 'Invoices &amp; payments', 'Bot drafts to check, waiting for payment') : '']) +
+    grp('Orders', [row('#orders', 'truck', 'bubblegum', 'Orders', 'Pick &amp; send, confirm, release to PowerPro'), row('#history', 'check', 'bubblegum', 'Sent history', 'Orders already sent and delivered'), mgr ? row('#drafts', 'box', 'bubblegum', 'Invoices &amp; payments', 'Bot drafts to check, waiting for payment') : '', mgr ? row('#chats', 'home', 'bubblegum', 'Chats', 'Every client group and chat, what needs a reply') : '']) +
     grp('Kitchen &amp; packing', [row('#make', 'box', 'lemon', 'To make', 'What the kitchen makes this week'), row('#new', 'print', 'pistachio', 'New batch', 'Print carton stickers, batch history'), row('#prints', 'print', 'pistachio', 'Print history', 'Stickers printed before, print again')]) +
     grp('Stock', [row('#stock', 'stack', 'cocoa', 'Stock', 'HQ + PowerPro, stock check'), row('#move', 'swap', 'lilac', 'Move stock', 'Transfers HQ ⇄ PowerPro'), row('#wh', 'truck', 'lilac', 'PowerPro', 'Warehouse stock, orange stickers'), row('#consign', 'swap', 'cocoa', 'Consignment', 'Stock at partner outlets')]) +
     grp('Reports &amp; customers', [row('#report', 'check', 'baby', 'Monthly report', 'Packed, sent and stock by month'), CUST_OK() ? row('#customers', 'home', 'baby', 'Customers', 'BEKU customers and leads') : '']) +
@@ -4205,6 +4206,51 @@ const drAmt = (n, cur) => n ? ({ SGD: 'S$ ', MYR: 'RM ' }[String(cur || '').toUp
 const drGhost = 'background:var(--card);color:var(--ink);border:1px solid var(--line)';
 const drFail = b => !!(b && /^FAILED/i.test(String(b.res || '')));
 const drWait = b => drFail(b) && /not in the bank/i.test(String(b.res || ''));   // bot: money not in the bank yet = wait and try again
+/* ---------------- Chats (18 Dec 2026, Alfred: "app and bot should always read in the group chat from our clients and react ... not just group, even chat with intention, so we dont missed it").
+   Every WhatsApp message (all groups + private chats) is copied by the bot to Supabase chat_inbox; Claude tags it and writes a suggested reply.
+   Open = a person must act. Reply sends from the BEKU number through the bot (within about a minute). Edge fn chat-inbox. */
+const CH_FN = 'https://wjmxczrwkmgvyjapwkqc.supabase.co/functions/v1/chat-inbox';
+async function chCall(fn, body) {
+  const r = await fetch(CH_FN, { method: 'POST', credentials: 'omit', headers: { 'Content-Type': 'text/plain' }, body: JSON.stringify(Object.assign({ fn: fn, tok: S.tok }, body || {})) });
+  const j = await r.json().catch(() => ({ ok: false, error: 'No answer from the server' }));
+  if (!j.ok) throw new Error(j.error || 'Failed');
+  return j;
+}
+const CH_TAG = { complaint: ['⚠️ Complaint', '#C0392B'], payment: ['💰 Payment', '#7A5C00'], delivery: ['🚚 Delivery', '#2D5D8A'], lead: ['🆕 Lead', '#2E7D4F'], sample: ['🎁 Sample', '#2E7D4F'], order: ['🧾 Order', '#555'], change: ['✏️ Change', '#555'], question: ['❓ Question', '#2D5D8A'], feedback: ['💬 Feedback', '#6B4FA0'], chitchat: ['Chat', '#999'], internal: ['Team', '#999'], other: ['Other', '#999'] };
+const chTime = at => { const d = new Date(at), t = d.toLocaleTimeString('en-GB', { timeZone: TZ, hour: '2-digit', minute: '2-digit' }), day = d.toLocaleDateString('sv-SE', { timeZone: TZ }); return day === todayIso() ? t : d.toLocaleDateString('en-GB', { timeZone: TZ, day: 'numeric', month: 'short' }) + ' ' + t; };
+const chName = (x) => esc(x.chat_name || (x.is_group ? 'Group' : '+' + x.chat_id));
+const chPill = tag => { const t = CH_TAG[tag]; return t ? '<span style="font:600 11px DM Sans;color:' + t[1] + ';border:1px solid ' + t[1] + ';border-radius:10px;padding:1px 7px;white-space:nowrap">' + t[0] + '</span>' : ''; };
+async function chatsView() {
+  app.innerHTML = drTop('Chats', '#orders') + '<div class="wrap" id="chp"><div class="card" style="color:var(--muted)">Loading…</div></div>';
+  let d; try { d = await chCall('inbox'); } catch (e) { $('#chp').innerHTML = '<div class="card">' + esc(e.message) + '</div>'; return; }
+  const open = d.open.filter(x => x.status === 'open'), wait = d.open.filter(x => x.status === 'new');
+  const item = x => '<div class="card" style="display:block;border-left:5px solid ' + ((CH_TAG[x.tag] || [])[1] || '#999') + '"><a href="#chats/' + encodeURIComponent(x.chat_id) + '" style="text-decoration:none;color:var(--ink)"><div style="display:flex;gap:8px;align-items:center;justify-content:space-between"><b>' + chName(x) + (x.is_group ? '' : ' <small style="color:var(--muted)">private</small>') + '</b>' + chPill(x.tag) + '</div>' +
+    '<div style="margin:4px 0">' + esc(x.summary || x.body || '(' + x.kind + ')') + '</div><div class="sub" style="font-size:12px">' + esc(x.sender_name || '') + ' · ' + chTime(x.at) + (x.urgency >= 3 ? ' · <b style="color:#C0392B">urgent</b>' : '') + '</div></a>' +
+    '<div style="display:flex;gap:8px;margin-top:8px"><button class="btn" style="flex:1" onclick="location.hash=\'#chats/' + encodeURIComponent(x.chat_id) + '\'">Reply</button><button class="btn s" style="flex:1" onclick="chDone(\'' + esc(x.id) + '\',this)">Done ✓</button></div></div>';
+  const last = x => '<a href="#chats/' + encodeURIComponent(x.chat_id) + '" class="card" style="display:block;text-decoration:none;color:var(--ink)"><div style="display:flex;justify-content:space-between;gap:8px"><b>' + chName(x) + '</b><small style="color:var(--muted)">' + chTime(x.at) + '</small></div><div class="sub" style="font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">' + (x.from_me ? 'BEKU: ' : esc(x.sender_name || '') + ': ') + esc(x.body || '(' + x.kind + ')') + '</div></a>';
+  $('#chp').innerHTML = '<div class="dhd" style="color:#C0392B"><span>Needs a person</span><span>' + open.length + '</span></div>' + (open.length ? open.map(item).join('') : '<div class="card" style="color:var(--muted)">Nothing waiting. 👍</div>') +
+    (wait.length ? '<div class="sub" style="margin:6px 2px">' + wait.length + ' new message(s) still being read by Claude.</div>' : '') +
+    '<div class="dhd" style="color:var(--muted)"><span>All chats, last 7 days</span><span>' + d.chats.length + '</span></div>' + d.chats.map(last).join('');
+}
+async function chDone(id, b) { b.disabled = true; try { await chCall('done', { id: id }); b.closest('.card').remove(); toast('Marked done'); } catch (e) { toast(e.message, 4000); b.disabled = false; } }
+async function chatView(cid) {
+  app.innerHTML = drTop('Chat', '#chats') + '<div class="wrap" id="chv"><div class="card" style="color:var(--muted)">Loading…</div></div>';
+  let d; try { d = await chCall('chat', { chat_id: cid }); } catch (e) { $('#chv').innerHTML = '<div class="card">' + esc(e.message) + '</div>'; return; }
+  const hint = [...d.rows].reverse().find(x => x.status === 'open' && x.reply_hint);
+  const bub = x => '<div style="display:flex;justify-content:' + (x.from_me || x.staff ? 'flex-end' : 'flex-start') + ';margin:4px 0"><div style="max-width:82%;background:' + (x.from_me ? '#DCF5E3' : x.staff ? '#EAF2FB' : '#fff') + ';border:1px solid var(--line);border-radius:12px;padding:7px 10px">' +
+    '<div style="font:600 11px DM Sans;color:var(--muted)">' + esc(x.from_me ? 'BEKU' : x.sender_name || '') + ' · ' + chTime(x.at) + ' ' + (x.status === 'open' ? chPill(x.tag) : '') + '</div>' +
+    (x.quoted ? '<div style="font-size:12px;color:var(--muted);border-left:3px solid var(--line);padding-left:6px;margin:3px 0">' + esc(x.quoted) + '</div>' : '') +
+    '<div style="white-space:pre-wrap;word-break:break-word">' + (x.body ? esc(x.body) : '<i style="color:var(--muted)">(' + esc(x.kind) + (x.kind === 'voice' ? ': listen in WhatsApp' : '') + ')</i>') + '</div>' +
+    (x.status === 'open' && x.summary ? '<div style="font-size:12px;color:#C0392B;margin-top:3px">→ ' + esc(x.summary) + '</div>' : '') + '</div></div>';
+  $('#chv').innerHTML = '<div class="card"><b style="font-size:16px">' + esc(d.name) + '</b><div class="sub" style="font-size:12px">' + (/@g\.us$/.test(cid) ? 'WhatsApp group' : '+' + esc(cid)) + '</div></div>' +
+    '<div id="chl">' + d.rows.map(bub).join('') + '</div>' +
+    '<div class="card" style="display:block;position:sticky;bottom:70px"><textarea id="chr" rows="3" style="width:100%;box-sizing:border-box;font:15px DM Sans;border:1px solid var(--line);border-radius:10px;padding:8px" placeholder="Reply from the BEKU number…">' + esc(hint ? hint.reply_hint : '') + '</textarea>' +
+    (hint ? '<div class="sub" style="font-size:12px;margin:2px 0 6px">Suggested by Claude. Check it before sending.</div>' : '') +
+    '<div style="display:flex;gap:8px"><button class="btn" style="flex:2" id="chs">Send</button><button class="btn s" style="flex:1" id="chd">All done ✓</button></div></div>';
+  window.scrollTo(0, document.body.scrollHeight);
+  $('#chs').onclick = async () => { const t = $('#chr').value.trim(); if (!t) return toast('Type a message first.'); if (!confirm('Send this from the BEKU WhatsApp number?')) return; $('#chs').disabled = true; try { await chCall('reply', { chat_id: cid, text: t }); toast('Sending… it goes out within a minute'); $('#chr').value = ''; } catch (e) { toast(e.message, 4000); } $('#chs').disabled = false; };
+  $('#chd').onclick = async () => { try { await chCall('done', { chat_id: cid }); toast('Marked done'); location.hash = '#chats'; } catch (e) { toast(e.message, 4000); } };
+}
 function drTop(title, back) { const chk = S.role === 'checker'; return '<div class="top" style="justify-content:space-between">' + (back ? '<a class="ib" href="' + back + '" aria-label="Back">' + ic('back') + '</a>' : chk ? LOGO : '<a class="ib" href="#orders" aria-label="Back">' + ic('back') + '</a>') + '<b style="font-size:17px">' + title + '</b>' + (chk && !back ? '<button class="ib" style="width:auto;padding:0 12px;font:500 13px DM Sans" onclick="if(confirm(\'Sign out?\'))signOut()">Sign out</button>' : '<button class="ib" type="button" aria-label="Refresh" onclick="route(true)">' + ic('refresh') + '</button>') + '</div>'; }
 async function drLoad(fresh) { if (Date.now() < (S.freshUntil || 0)) fresh = true; if (!fresh && S.dr && Date.now() - S.drT < 20000) return S.dr; S.dr = await sbOnly('draftsToCheck', S.tok); S.drT = Date.now(); return S.dr; }
 /* Alfred 11 Dec: show the registered company AND the shop name (often different) and the delivery details.
@@ -4449,6 +4495,7 @@ async function ordersHub() {
      Drafts the bot page covers (bot-made, from the customer group or website) leave the list below; drafts made by hand in Bukku stay. */
   const inv = S.role !== 'checker';   // the server decides who may open it; the card hides itself if not allowed
   app.innerHTML = hdr('orders', '#') + '<div class="wrap">' + (inv ? '<a href="#drafts" id="odr" class="card" style="display:none;gap:12px;align-items:center;text-decoration:none;color:var(--ink);background:#fff;border:1.5px solid var(--line);box-shadow:inset 6px 0 0 var(--lemon-m)"><span style="font-size:26px">🔎</span><div style="flex:1;min-width:0"><b style="font-size:16px">Invoices &amp; payments</b><div class="sub" id="odrs" style="font-size:13px">Checking…</div></div><span style="color:var(--muted);font-size:22px">›</span></a>' : '') +
+    (S.role === 'manager' ? '<a href="#chats" class="card" style="display:flex;gap:12px;align-items:center;text-decoration:none;color:var(--ink);background:#fff;border:1.5px solid var(--line);box-shadow:inset 6px 0 0 var(--bubblegum-m, #F2A7C3)"><span style="font-size:26px">💬</span><div style="flex:1;min-width:0"><b style="font-size:16px">Chats <span id="chn"></span></b><div class="sub" style="font-size:13px">Client groups and chats that need a reply</div></div><span style="color:var(--muted);font-size:22px">›</span></a>' : '') +
     (CUST_OK() ? '<a href="#customers" class="card" style="display:flex;gap:12px;align-items:center;text-decoration:none;color:var(--ink);background:#fff;border:1.5px solid var(--line);box-shadow:inset 6px 0 0 var(--pistachio-m, #9BCB8F)"><span style="font-size:26px">👥</span><div style="flex:1;min-width:0"><b style="font-size:16px">Customers</b><div class="sub" style="font-size:13px">Orders, credit, samples, follow-ups · WhatsApp</div></div><span style="color:var(--muted);font-size:22px">›</span></a>' : '') +
     sec('Late', late.length + lateStray.length, '#E5484D', late.map(card).join('') + lateStray.map(strayCard).join('')) +
     sec('Today', now.length, '#E5484D', now.map(card).join('')) +
@@ -4469,6 +4516,7 @@ async function ordersHub() {
     if (!confirm('Mark ' + bt.dataset.rdy + ' Ready in Bukku? The customer gets the invoice.')) return;
     bt.disabled = true; try { await save('orderReady', S.tok, bt.dataset.rdy); toast('Sent to Bukku (Ready)', 3500); ordersHub(); } catch (e) { fail(e); bt.disabled = false; }
   });
+  if (S.role === 'manager') chCall('inbox').then(x => { const n = x.open.filter(o => o.status === 'open').length, e = $('#chn'); if (e && n) e.innerHTML = '<b style="color:#C0392B">· ' + n + ' need a reply</b>'; }).catch(() => {});
   if (inv) sbOnly('draftsToCheck', S.tok).then(x => {
     const st = $('#odrs'); if (!st) return; $('#odr').style.display = 'flex';
     const L = x.list || [], P = x.pay || [], n = L.filter(o => !o.readyAt).length, del = P.filter(o => ['delivered', 'part', 'sent'].includes((o.dl || {}).k)).length;
