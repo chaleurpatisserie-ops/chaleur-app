@@ -1261,6 +1261,39 @@ function ordersToPack(tok) {
   });
   return out.filter(o => o.status !== 'sent').sort((a, b) => (a.deliveryDate || '9').localeCompare(b.deliveryDate || '9'));
 }
+/* V131 (18 Dec): the next free D number, read straight from the sheet (never a cached copy), skipping any number already used */
+function newDelId_() {
+  SpreadsheetApp.flush(); const sh = sheet_('Deliveries'), last = sh.getLastRow();
+  const have = {}; (last >= 2 ? sh.getRange(2, 1, last - 1, 1).getValues() : []).forEach(r => { have[String(r[0])] = 1; });
+  const pre = 'D' + todayIso_().slice(2).replace(/-/g, '') + '-'; let n = Object.keys(have).filter(k => k.indexOf(pre) === 0).length + 1, id;
+  do { id = pre + ('0' + n).slice(-2); n++; } while (have[id]);
+  return id;
+}
+/* V131: rows with the same key (e.g. two deliveries D261216-01) made Supabase refuse the whole tab on every copy (error 21000), so screens
+   went stale. Keep the first row of each key and log the repeat (at most once an hour per tab). */
+function sbUniq_(tab, m, rows) {
+  const seen = {}, dup = [], out = rows.filter(r => { const k = String(r[m.k]); if (seen[k]) { dup.push(k); return false; } seen[k] = 1; return true; });
+  if (dup.length) try { const ch = CacheService.getScriptCache(), ck = 'sbdup_' + tab; if (!ch.get(ck)) { ch.put(ck, '1', 3600); log_('system', 'sync duplicate', tab, dup.join(' ').slice(0, 300)); } } catch (e) {}
+  return out;
+}
+/* V131 one-time (18 Dec, Alfred "FIX ALL"): remove the second, empty copy of each repeated delivery number (keeps the row with the most filled cells) */
+function fixDupDeliveries() {
+  const lock = wlock_(); lock.waitLock(20000); const done = [];
+  try {
+    const sh = sheet_('Deliveries'), v = sh.getDataRange().getValues(), by = {};
+    for (let r = 1; r < v.length; r++) { const id = String(v[r][0] || ''); if (id) (by[id] = by[id] || []).push(r); }
+    const del = [];
+    Object.keys(by).forEach(id => { const rs = by[id]; if (rs.length < 2) return;
+      const fill = r => v[r].filter(x => String(x) !== '').length, keep = rs.slice().sort((a, b) => fill(b) - fill(a) || a - b)[0];
+      rs.forEach(r => { if (r !== keep) { del.push(r); done.push(id + ' row ' + (r + 1) + ' (kept row ' + (keep + 1) + ')'); } }); });
+    del.sort((a, b) => b - a).forEach(r => sh.deleteRow(r + 1));
+    dropRows_('Deliveries');
+    if (done.length) log_('ALFRED (via Claude)', 'duplicate delivery removed', '', done.join('; '));
+  } finally { lock.releaseLock(); }
+  const res = sbSync();
+  Logger.log('FIXDUP ' + JSON.stringify(done) + ' SYNC ' + JSON.stringify(res));
+  return done;
+}
 function deliveryFromOrder(tok, invoice) {
   FRESH_ = true;
   const u = user_(tok); invoice = clean_(invoice, 40);
@@ -1269,10 +1302,10 @@ function deliveryFromOrder(tok, invoice) {
   invoice = o.invoice;
   const lock = wlock_(); lock.waitLock(20000);
   try {
+    delete MEMO_.Deliveries;   // V131 (18 Dec): a second tap read the list before the first one saved, so it made the same D number again
     const ex = rows_('Deliveries').find(x => x.status !== 'cancelled' && (String(x.invoice || x.ref) === invoice || (o.web && String(x.invoice || x.ref) === o.web)));
     if (ex) return deliveryGet(tok, ex.id);
-    const ymd = todayIso_().slice(2).replace(/-/g, ''), pre = 'D' + ymd + '-';
-    const n = rows_('Deliveries').filter(d => String(d.id).indexOf(pre) === 0).length + 1, id = pre + ('0' + n).slice(-2);
+    const id = newDelId_();
     sheet_('Deliveries'); dropRows_('Deliveries');
     sheet_('Deliveries').appendRow([id, o.customer, invoice, 'open', 0, u.name, stamp_(), '', '', '', invoice, o.deliveryDate, o.address, o.group, JSON.stringify(o.items)]);
     log_(u.name, 'delivery from order', id, invoice);
@@ -1527,7 +1560,7 @@ function lotAdd(tok, parentId, date, items) {
     (items || []).forEach(it => { const n = Math.floor(+it.n || 0); if (n <= 0) return; const l = info.items.find(x => x.sku === it.sku); if (!l) throw new Error('Not in this order: ' + it.sku); if (n > l.left) throw new Error(l.name + ': only ' + l.left + ' left to schedule.'); const src = needOf_(par).find(x => x.sku === it.sku); take.push({ name: src.name, n: n, sku: it.sku }); });
     if (!take.length) throw new Error('Enter how many cartons go on this date.');
     const nLot = all.filter(l => l.parent === parentId).length + 1, ref = String(par.invoice || par.ref) + ' L' + nLot;
-    const ymd = todayIso_().slice(2).replace(/-/g, ''), pre = 'D' + ymd + '-', n = all.filter(d => String(d.id).indexOf(pre) === 0).length + 1, id = pre + ('0' + n).slice(-2);
+    const id = newDelId_();
     const o = { id: id, customer: par.customer, ref: ref, status: 'open', cartons: 0, createdBy: u.name, createdAt: stamp_(), invoice: '', deliveryDate: date, address: par.address, group: par.group, need: JSON.stringify(take), parent: parentId };
     sheet_('Deliveries'); dropRows_('Deliveries'); sheet_('Deliveries').appendRow(HEAD.Deliveries.map(k => o[k] === undefined ? '' : o[k]));
     log_(u.name, 'lot add', id, ref + ' ' + date);
@@ -1856,9 +1889,7 @@ function deliveryNew(tok, customer, ref) {
   if (!customer) throw new Error('Type the customer name.');
   const lock = wlock_(); lock.waitLock(20000);
   try {
-    const ymd = todayIso_().slice(2).replace(/-/g, ''), pre = 'D' + ymd + '-';
-    const n = rows_('Deliveries').filter(d => String(d.id).indexOf(pre) === 0).length + 1;
-    const id = pre + ('0' + n).slice(-2);
+    const id = newDelId_();
     dropRows_('Deliveries');
     sheet_('Deliveries').appendRow([id, customer, ref, 'open', 0, u.name, stamp_(), '', '', '']);
     log_(u.name, 'new delivery', id, customer);
@@ -2155,11 +2186,11 @@ function sbPack_() {
   const v = Date.now(), t = [];
   Object.keys(DIRTY_).forEach(tab => {
     const m = SB_TABLES_[tab]; if (!m || tab === 'Log') return;
-    const cg = CHG_[tab]; if (cg && cg !== 'all' && MEMO_[tab]) { const s2 = MEMO_[tab].filter(r => cg[r._row]).map(r => sbRow_(m, r)); if (s2.length) t.push({ t: m.t, k: m.k, r: s2 }); return; }   // V82: only the rows this call changed
+    const cg = CHG_[tab]; if (cg && cg !== 'all' && MEMO_[tab]) { const s2 = MEMO_[tab].filter(r => cg[r._row]).map(r => sbRow_(m, r)); if (s2.length) t.push({ t: m.t, k: m.k, r: sbUniq_(tab, m, s2) }); return; }   // V82: only the rows this call changed
     let rows; try { rows = rows_(tab); } catch (e) { return; }
     let old = {}; try { old = JSON.parse(cacheGet_('sbh_' + tab) || '{}'); } catch (e) {}
     const send = []; rows.forEach(r => { const key = m.k === 'sheet_row' ? String(r._row) : String(r[m.k] || ''); if (!key) return; const row = sbRow_(m, r); if (old[key] !== sbHash_(m, row)) send.push(row); });
-    if (send.length) t.push({ t: m.t, k: m.k, r: send });
+    if (send.length) t.push({ t: m.t, k: m.k, r: sbUniq_(tab, m, send) });
   });
   if (SBQ_.log.length) t.push({ t: 'log', k: 'sheet_row', r: SBQ_.log });
   if (SBQ_.ses.length) t.push({ t: 'sessions', k: 'h', r: SBQ_.ses });
@@ -2205,8 +2236,8 @@ function sbSync(full) {
       try { rows = rows_(tab); } catch (e) { out[tab] = 'no tab'; return; }
       const hk = 'sbh_' + tab; let old = {}; if (full !== true) { try { old = JSON.parse(cacheGet_(hk) || '{}'); } catch (e) { old = {}; } }
       const nu = {}, send = [];
-      rows.forEach(r => { const key = m.k === 'sheet_row' ? String(r._row) : String(r[m.k] || ''); if (!key) return; const row = sbRow_(m, r); nu[key] = sbHash_(m, row); if (old[key] !== nu[key]) send.push(row); });
-      try { if (send.length) sbRpc_(cf, m.t, m.k, send, v); cachePut_(hk, JSON.stringify(nu), 21600); out[tab] = send.length + '/' + rows.length; }
+      rows.forEach(r => { const key = m.k === 'sheet_row' ? String(r._row) : String(r[m.k] || ''); if (!key || key in nu) return; const row = sbRow_(m, r); nu[key] = sbHash_(m, row); if (old[key] !== nu[key]) send.push(row); });
+      try { if (send.length) sbRpc_(cf, m.t, m.k, sbUniq_(tab, m, send), v); cachePut_(hk, JSON.stringify(nu), 21600); out[tab] = send.length + '/' + rows.length; }
       catch (e) { out[tab] = 'ERROR ' + (e && e.message || e); }
     });
     try {
@@ -2266,7 +2297,7 @@ function sbCheck() {
       try {
         const db = {}; sbGetAll_(cf, m).forEach(o => { db[String(o[m.k])] = sbSig_(m, o); });
         let miss = 0, diff = 0; const fix = [], seen = {};
-        rows.forEach(r => { const key = m.k === 'sheet_row' ? String(r._row) : String(r[m.k] || ''); if (!key) return; seen[key] = 1; const row = sbRow_(m, r);
+        rows.forEach(r => { const key = m.k === 'sheet_row' ? String(r._row) : String(r[m.k] || ''); if (!key || seen[key]) return; seen[key] = 1; const row = sbRow_(m, r);
           if (!(key in db)) { miss++; fix.push(row); } else if (db[key] !== sbSig_(m, row)) { diff++; fix.push(row); } });
         const extra = Object.keys(db).filter(k => !seen[k]).length;
         if (fix.length) sbRpc_(cf, m.t, m.k, fix, v);
