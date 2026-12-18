@@ -70,7 +70,7 @@ Open it from the Chats card on Orders, or Menu > Chats (managers, sales, Tong). 
 - Tap a row to open the chat. The reply box is pre-filled with Claude's suggestion. Check and change it, then Send: it goes from the BEKU number within about a minute.
 - **Done ✓** clears one item, **All done ✓** clears the whole chat. A reply from staff in a group clears it too, except complaints, which stay until someone taps Done.
 - Orders in customer groups still become draft invoices by themselves; Chats only shows them for information.
-- Voice notes show as "(voice)": listen to them in WhatsApp.
+- Voice notes are turned into text (🎤 …) within about a minute, in every group and chat, so Claude reads them like a typed message. If one shows "(voice)" only, listen to it in WhatsApp.
 
 ## Customers page (Alfred, Joscelyn and Haizul)
 Open it from the Customers card on Orders, or Menu > Customers. It shows one row per shop, built from the bot sheet: Bukku customers, customer WhatsApp groups, bot orders, sample boxes, leads who gave their details, prospects who replied, the FOC sample picks and the bot's chat log. Only Alfred, Joscelyn and Haizul can open it. Only BEKU customers are listed: a Bukku contact counts when it is in one of the BEKU groups in Bukku (Malaysia Food Service, Singapore, Singapore Food Service, Singapore Distributor). Chaleur Atelier customers are not shown. A shop that took a sample or gave its details but whose Bukku contact is in no BEKU group still shows, marked "Not in a BEKU group in Bukku": add it to the right group in Bukku. A customer missing from the list is usually not in a BEKU group in Bukku yet.

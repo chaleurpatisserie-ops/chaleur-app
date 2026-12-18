@@ -44,7 +44,7 @@ function textOf(m: Row): { kind: string; body: string; media: Row | null } {
   if (m.extendedTextMessage) return { kind: "text", body: m.extendedTextMessage.text || "", media: null };
   if (m.imageMessage) return { kind: "image", body: m.imageMessage.caption || "", media: { mime: m.imageMessage.mimetype } };
   if (m.videoMessage) return { kind: "video", body: m.videoMessage.caption || "", media: { mime: m.videoMessage.mimetype } };
-  if (m.audioMessage) return { kind: "voice", body: "", media: { secs: m.audioMessage.seconds } };
+  if (m.audioMessage) { const a = m.audioMessage; return { kind: "voice", body: a.transcript ? "🎤 " + a.transcript : "", media: { secs: a.seconds, url: a.url, directPath: a.directPath, mediaKey: a.mediaKey, mime: a.mimetype } }; }
   if (m.documentMessage || dwc) { const d = m.documentMessage || dwc; return { kind: "document", body: [d.fileName, d.caption].filter(Boolean).join(" · "), media: { mime: d.mimetype, file: d.fileName } }; }
   if (m.locationMessage || m.liveLocationMessage) { const l = m.locationMessage || m.liveLocationMessage; return { kind: "location", body: [l.name, l.address, `https://maps.google.com/?q=${l.degreesLatitude},${l.degreesLongitude}`].filter(Boolean).join(" · "), media: null }; }
   if (m.stickerMessage) return { kind: "sticker", body: "", media: null };
@@ -82,12 +82,13 @@ async function ingest(p: Row) {
     const fromMe = !!k.fromMe, isStaff = !fromMe && !!sender && (staff.has(sender) || staff.has(num(k.participant)));
     const ts = Number((msg as Row).messageTimestamp) || Math.floor(Date.now() / 1000);
     const at = new Date(ts * 1000).toISOString();
-    const status = fromMe || isStaff ? "info" : (t.kind === "reaction" || t.kind === "sticker" ? "info" : "new");
-    const nm = await sql`select name, contact_id from chat_names where chat_id = ${chat}`;
+    const nm = await sql`select name, contact_id, kind from chat_names where chat_id = ${chat}`;
+    // 18 Dec: chats marked 'mute' in chat_names (e.g. the CA WasapBot's own hand-over alerts to the BEKU number) are kept but never tagged
+    const status = fromMe || isStaff || (nm[0] || {}).kind === "mute" ? "info" : (t.kind === "reaction" || t.kind === "sticker" ? "info" : "new");
     const chatName = (nm[0] || {}).name || (isGroup ? null : (fromMe ? null : (msg as Row).pushName || null));
     await sql`insert into chat_inbox ${sql({ id: String(k.id || crypto.randomUUID()), at, chat_id: chat, is_group: isGroup, chat_name: chatName, contact_id: (nm[0] || {}).contact_id ?? null,
       sender, sender_name: fromMe ? "BEKU" : String((msg as Row).pushName || sender || "").slice(0, 80), from_me: fromMe, staff: isStaff,
-      kind: t.kind, body: String(t.body || "").slice(0, 4000), quoted: quotedOf(m), media: t.media ? JSON.stringify(t.media) : null, status } as Row)}
+      kind: t.kind, body: String(t.body || "").slice(0, 4000), quoted: quotedOf(m), media: t.media ? sql.json(t.media) : null, status } as Row)}
       on conflict (id) do nothing`;
     if (!isGroup && !fromMe && !nm.length && (msg as Row).pushName) await sql`insert into chat_names (chat_id, name, kind) values (${chat}, ${String((msg as Row).pushName).slice(0, 80)}, 'private') on conflict (chat_id) do nothing`;
     // A human reply in a group answers what came before it (complaints stay open until ticked Done in the app)
@@ -111,7 +112,8 @@ async function names(p: Row) {
 }
 
 async function untagged() {
-  const rows = await sql`select id, at, chat_id, is_group, chat_name, sender_name, kind, body, quoted from chat_inbox where status = 'new' order by at limit 30`;
+  const rows = await sql`select id, at, chat_id, is_group, chat_name, sender_name, kind, body, quoted from chat_inbox where status = 'new'
+    and not (kind = 'voice' and coalesce(body, '') = '' and media ? 'mediaKey' and not media ? 'tx' and created_at > now() - interval '3 minutes') order by at limit 30`;
   const chats = [...new Set(rows.map((r) => r.chat_id))];
   const ctx: Row = {};
   for (const c of chats) {
@@ -146,6 +148,18 @@ async function due() {
   return { ok: true, rows: r };
 }
 
+// 18 Dec (Alfred: "beku bot should be able to understand voice msg"): the bot decrypts + transcribes voice notes, then sets the text here
+async function voice() {
+  return { ok: true, rows: await sql`select id, media from chat_inbox where kind = 'voice' and coalesce(body, '') = '' and media ? 'mediaKey' and not media ? 'tx'
+    and at > now() - interval '2 days' order by at limit 6` };
+}
+async function setbody(p: Row) {
+  const text = String(p.body || "").trim();
+  await sql`update chat_inbox set media = coalesce(media, '{}'::jsonb) || jsonb_build_object('tx', ${text ? "ok" : String(p.error || "failed").slice(0, 100)}::text),
+    body = case when ${text} <> '' then ${"🎤 " + text.slice(0, 3900)} else body end,
+    status = case when ${text} <> '' and status in ('open', 'info') and not from_me and not staff then 'new' else status end where id = ${String(p.id)}`;
+  return { ok: true };
+}
 async function outbox() { return { ok: true, rows: await sql`select id, chat_id, body, by_name from chat_outbox where sent_at is null and at > now() - interval '1 hour' order by id limit 10` }; }
 async function sent(p: Row) { await sql`update chat_outbox set sent_at = now(), result = ${String(p.result || "").slice(0, 200)} where id = ${Number(p.id)}`; return { ok: true }; }
 
@@ -201,6 +215,8 @@ Deno.serve(async (req) => {
       if (fn === "tag") return json(200, await tag(p));
       if (fn === "due") return json(200, await due());
       if (fn === "outbox") return json(200, await outbox());
+      if (fn === "voice") return json(200, await voice());
+      if (fn === "setbody") return json(200, await setbody(p));
       if (fn === "sent") return json(200, await sent(p));
       return json(400, { ok: false, error: "unknown fn" });
     }
