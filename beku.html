@@ -81,6 +81,9 @@ label.lb{display:flex;flex-direction:column;gap:6px;font-size:13px;color:var(--m
 .toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:var(--ink);color:var(--milk);padding:12px 18px;border-radius:999px;font-size:14px;z-index:60;max-width:90vw}
 .pend{position:fixed;right:12px;top:12px;background:var(--lemon-l);color:var(--lemon-d);font-size:12px;font-weight:700;padding:6px 10px;border-radius:99px;z-index:40}
 video{width:100%;border-radius:20px;background:#000;max-height:60vh;object-fit:cover}
+.camS video{max-height:24vh}
+.camB{position:absolute;top:8px;z-index:3;min-width:44px;height:44px;border-radius:22px;border:0;background:rgba(0,0,0,.55);color:#fff;font:600 13px DM Sans,sans-serif;padding:0 12px;display:flex;align-items:center;gap:6px}
+.camB.on{background:#FFD23F;color:#1b1b1b}
 .hide{display:none!important}
 .pub .hero{margin:0 20px;padding:16px 16px 16px 20px;border-radius:32px;display:flex;align-items:center;gap:12px}
 .pub .hero img{width:104px;height:104px;object-fit:contain;flex:none}
@@ -2432,7 +2435,14 @@ function bgRedraw() { clearTimeout(bgT); bgT = setTimeout(async () => {
   if (/^#(scan|carton|print|new|close)/.test(location.hash) || document.querySelector('button[disabled]:not(#sd)')) return;
   const y = window.scrollY; S.bg = true; try { await route(); } finally { S.bg = false; } window.scrollTo(0, y);
 }, 120); }
+/* 18 Dec (audit): the same save sent twice within a few seconds (double tap, slow network) made two orders on 16 Dec (D261216-01 twice).
+   An identical save that is still running is not sent again: the second tap gets the first one's answer. */
+const INFL = {};
 function api(fn, ...args) {
+  if (!RD[fn]) { const k = fn + '|' + JSON.stringify(args); if (INFL[k]) return INFL[k]; const pr = apiW(fn, ...args); INFL[k] = pr; const clr = () => { setTimeout(() => { if (INFL[k] === pr) delete INFL[k]; }, 1500); }; pr.then(clr, clr); return pr; }
+  return apiW(fn, ...args);
+}
+function apiW(fn, ...args) {
   if (RD[fn]) {
     const key = fn + JSON.stringify(args), hit = RC[key], h0 = location.hash;
     const net = api0(fn, ...args).then(r => { const js = JSON.stringify(r); if (!hit || hit.j !== js) { RC[key] = { j: js, t: Date.now() }; rcSave(); if (hit && !S.bg && location.hash === h0) bgRedraw(); } return r; });
@@ -2463,7 +2473,8 @@ fetch('https://wjmxczrwkmgvyjapwkqc.supabase.co/functions/v1/beku', { method: 'P
 const SB_W = { scanSave: 1, checkResolve: 1, voidCartons: 1, cancelBatch: 1, pick: 1, unpick: 1, receiveSave: 1, checkSave: 1, newBatch: 1, cartonUnpack: 1, closeBatch: 1, transferNew: 1, transferCancel: 1, transferUnscan: 1, transferSend: 1, transferClose: 1, deliverySend: 1, deliveryConfirm: 1, orderConfirm: 1, dateSet: 1, dateConfirm: 1, readyQueue: 1, orderReady: 1, deliveryDelivered: 1, releaseUndo: 1, orderSource: 1, checkStart: 1, checkMove: 1, checkFinish: 1, checkCancel: 1, deliveryEdit: 1, deliveryCancel: 1, stickerDone: 1, photo: 1, deliveryPhoto: 1, transferPhoto: 1 };   // 11 Dec: receiveSave / checkSave are switches only (receiving and stock check scans through scanSave)
 let SB_DIRTY = false;
 /* 9 Dec: a save that runs on Supabase when switched on (config 'live'), else on Apps Script. Same arguments, same answer. */
-function save(fn, ...args) { if (!sbW(fn)) return api(fn, ...args); for (const k in RC) delete RC[k]; rcSave(); return sbSave(fn, args, fn, args); }
+function save(fn, ...args) { if (!sbW(fn)) return api(fn, ...args); const k = 'sv|' + fn + '|' + JSON.stringify(args); if (INFL[k]) return INFL[k];   // 18 Dec: same double-tap guard as api()
+  for (const x in RC) delete RC[x]; rcSave(); const pr = sbSave(fn, args, fn, args); INFL[k] = pr; const clr = () => { setTimeout(() => { if (INFL[k] === pr) delete INFL[k]; }, 1500); }; pr.then(clr, clr); return pr; }
 const sbW = f => !!(SB_LIVE[f] || localStorage.getItem('beku_sbw') === '1');
 function sbSave(fn, args, gasFn, gasArgs) {
   return sbWait().then(() => sbRead(fn, args)).then(x => { if (!x.j.ok) { if (x.j.user) { const er = new Error(x.j.error); er.server = true; er.user = true; throw er; } throw (x.j.error === 'GAS' ? 1 : 0); } SB_DIRTY = true; return x.j.result; })
@@ -2726,9 +2737,9 @@ async function home() {
     '<a class="tile" id="tstock" href="#stock" style="background:var(--cocoa-l);color:var(--cocoa-d)">' + ic('stack', null, 28) + '<div><div class="st">FREEZER</div><div class="n">Stock</div><small>HQ + PowerPro</small></div></a>' +
     '<a class="tile" href="#move" style="background:var(--lilac-l);color:var(--lilac-d)">' + ic('swap', null, 28) + '<div><div class="st">TRANSFER</div><div class="n">Move stock</div><small>HQ ⇄ PowerPro</small></div></a></div>' +
     '<div class="more">' + '<a href="#prints">Print history</a><a href="#history">Sent history</a><a href="#report">Monthly report</a><a href="#wh">PowerPro</a><a href="#consign">Consignment</a>' + (CUST_OK() ? '<a href="#customers">Customers</a>' : '') + '<a href="#keys">Settings (managers)</a></div>' +
-    '<div id="pfh"></div><div class="eb">Open batches</div><div id="bl"><div class="card" style="color:var(--muted)">Loading…</div></div></div>';
+    '<div id="hlh"></div><div id="pfh"></div><div class="eb">Open batches</div><div id="bl"><div class="card" style="color:var(--muted)">Loading…</div></div></div>';
   cat().catch(() => {});
-  pfHome();
+  pfHome(); hlHome();
   api('ordersNew', S.tok).then(os => { const t = $('#tords'), n = os.filter(o => o.draft).length; if (t && n) t.textContent = 'Pick & send · ' + n + ' draft' + (n > 1 ? 's' : ''); }).catch(() => {});
   api('toMake', S.tok).then(m => { const t = $('#tmake'), n = m.cartons + (m.par ? m.par.cartons : 0); if (t && n) t.insertAdjacentHTML('beforeend', '<span class="bdg">' + n + '</span>'); }).catch(() => {});
   Promise.all(CHECK_LOCS.map(l => api('checkStatus', S.tok, l).catch(() => ({})))).then(a => { const cs = { due: a.some(x => x.due), open: a.some(x => x.open) }, t = $('#tstock'); if (t && (cs.due || cs.open)) t.insertAdjacentHTML('beforeend', '<span class="bdg" style="font-size:12px">' + (cs.open ? 'COUNTING' : 'CHECK DUE') + '</span>'); }).catch(() => {});
@@ -3161,6 +3172,42 @@ function camTap(box, v, trk) {
     } catch (e) {}
   });
 }
+/* 18 Dec (Alfred): "make the screen smaller as the content below when we doing stock check is more important" + "let us use flash light too,
+   make sure all devices system get to use". Scan screens with a list under the camera start with a short camera box (⤢ makes it big again,
+   remembered on this phone). 🔦 turns the phone's light on (Android Chrome; iPhone where iOS allows it). If the camera in use has no
+   light, it looks for another back camera that has one. Phones whose browser can't drive the light are told so. */
+function camTools(box, v, trk0, opt) {
+  let trk = trk0; const multi = !!(opt && (opt.many || opt.small));
+  const big = localStorage.getItem('beku_cambig') === '1';
+  if (multi && !big) box.classList.add('camS'); else box.classList.remove('camS');
+  const mk = (txt, side) => { const b = document.createElement('button'); b.type = 'button'; b.className = 'camB'; b.style[side] = '8px'; b.innerHTML = txt; box.appendChild(b); return b; };
+  if (multi) { const sz = mk(box.classList.contains('camS') ? '⤢ Bigger' : '⤡ Smaller', 'right');
+    sz.onclick = ev => { ev.stopPropagation(); const small = !box.classList.contains('camS'); box.classList.toggle('camS', small); localStorage.setItem('beku_cambig', small ? '0' : '1'); sz.innerHTML = small ? '⤢ Bigger' : '⤡ Smaller'; }; }
+  const lt = mk('🔦 Light', 'left'); let on = false;
+  const hasTorch = t => { try { const c = t.getCapabilities ? t.getCapabilities() : {}; return !!c.torch; } catch (e) { return false; } };
+  const setT = async (t, val) => { try { await t.applyConstraints({ advanced: [{ torch: val }] }); } catch (e) { await t.applyConstraints({ torch: val }); }
+    const st = t.getSettings ? t.getSettings() : {}; if (!val) return true; return st.torch === true || (hasTorch(t) && st.torch !== false); };   // a camera with no light ignores the ask quietly: don't show "on" then
+  /* phones with several back cameras: the one picked may have no light. Switch to a back camera that has one. */
+  const findLit = async () => { try {
+    const devs = (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === 'videoinput'), cur = trk.getSettings ? trk.getSettings().deviceId : '';
+    for (const d of devs) { if (d.deviceId === cur || /front|user|face/i.test(d.label)) continue;
+      let s2; try { s2 = await navigator.mediaDevices.getUserMedia({ video: { deviceId: { exact: d.deviceId }, width: { ideal: 1280 }, height: { ideal: 720 } }, audio: false }); } catch (e) { continue; }
+      const t2 = s2.getVideoTracks()[0]; await new Promise(r => setTimeout(r, 300));
+      if (hasTorch(t2)) { if (stream) stream.getTracks().forEach(x => x.stop()); stream = s2; v.srcObject = s2; await v.play().catch(() => {}); camFocus(t2); trk = t2; return true; }
+      s2.getTracks().forEach(x => x.stop()); }
+  } catch (e) {} return false; };
+  lt.onclick = async ev => { ev.stopPropagation(); const want = !on; lt.disabled = true;
+    try {
+      if (want && !hasTorch(trk) && !/iPhone|iPad|Macintosh/i.test(navigator.userAgent)) await findLit();
+      const ok = await setT(trk, want); if (!ok) throw new Error('no');
+      on = want; lt.classList.toggle('on', on); lt.innerHTML = on ? '🔦 Light on' : '🔦 Light';
+      try { localStorage.setItem('beku_torch', on ? '1' : '0'); } catch (e) {}
+    } catch (e) { on = false; lt.classList.remove('on'); lt.innerHTML = '🔦 Light';
+      toast(/iPhone|iPad/i.test(navigator.userAgent) ? 'This iPhone can\'t turn the light on from the app. Update iOS, or swipe down and turn on the torch in Control Centre.' : 'This phone\'s browser can\'t turn the light on. Use Chrome, or turn on the torch from the quick settings.', 6000); }
+    lt.disabled = false; };
+  /* light was on last time: turn it on again (only where the camera says it has one, so no message pops up) */
+  if (localStorage.getItem('beku_torch') === '1' && hasTorch(trk)) setT(trk, true).then(ok => { if (ok) { on = true; lt.classList.add('on'); lt.innerHTML = '🔦 Light on'; } }).catch(() => {});
+}
 /* Camera scanner. Uses the phone's built-in reader where it has one (Android Chrome), else jsQR (iPhone). onHit(id) returns true to keep scanning. */
 async function startScanner(box, onHit, opt) {
   stopCam();
@@ -3172,6 +3219,7 @@ async function startScanner(box, onHit, opt) {
     const trk = stream.getVideoTracks()[0]; camFocus(trk);
     const v = document.createElement('video'); v.setAttribute('playsinline', ''); v.setAttribute('muted', ''); v.muted = true; v.autoplay = true; v.srcObject = stream;
     box.innerHTML = ''; box.style.position = 'relative'; box.appendChild(v); await v.play(); camTap(box, v, trk);
+    camTools(box, v, trk, opt);
     const cv = document.createElement('canvas'), cx = cv.getContext('2d', { willReadFrequently: true });
     const seen = {}; let n = 0, detErr = 0, pend = [], busy = false, done = false;
     /* the camera keeps scanning while the server work runs behind, one carton at a time in order */
@@ -3300,7 +3348,7 @@ async function scanView(target) {
     return true;
   };
   $('#og').onclick = async () => { const v = idFrom($('#cid').value); if (!v) return toast('That is not a carton number.'); $('#cid').value = ''; await onHit(v); };
-  startScanner($('#cam'), onHit);
+  startScanner($('#cam'), onHit, del ? { small: true } : null);
 }
 async function pickInto(del, id, say) {
   try {
@@ -3420,6 +3468,17 @@ function pfCircle(src, flags) {   // draw the photo with each flagged spot circl
       x.lineWidth = Math.max(5, W / 160); x.strokeStyle = f.level === 'red' ? '#E0245E' : '#F59E0B'; x.beginPath(); x.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2); x.stroke(); });
     res(cv.toDataURL('image/jpeg', 0.8)); }; im.onerror = () => res(src); im.src = src; });
 }
+/* 18 Dec (Alfred: "run a full audit ... prevent issue from happening"): managers see on the home page anything that went wrong or got stuck
+   (copy between sheet and app failing, an order made twice, a transfer or stock check left open, orders sent but never marked delivered). */
+async function hlHome() {
+  if (S.role !== 'manager') return; let h; try { h = await sbOnly('health', S.tok); } catch (e) { return; }
+  const el = $('#hlh'); if (!el) return; const L = (h && h.items) || [];
+  if (!L.length) { el.innerHTML = ''; el.style.cssText = ''; return; }
+  const red = L.some(x => x.level === 'red');
+  el.innerHTML = '<details class="card"' + (red ? ' open' : '') + ' style="padding:10px 14px;background:' + (red ? '#FDE8EE' : '#FEF3C7') + ';border:2px solid ' + (red ? '#E0245E' : '#F59E0B') + '"><summary style="cursor:pointer;font-size:15px"><b>' + (red ? '🔴' : '🟠') + ' ' + L.length + ' thing' + (L.length > 1 ? 's' : '') + ' to look at</b> <span class="sub" style="font-size:12px">(managers)</span></summary>' +
+    '<div style="display:flex;flex-direction:column;gap:6px;margin-top:8px">' + L.map(x => (x.link ? '<a href="' + esc(x.link) + '" style="color:var(--ink);text-decoration:none' : '<div style="') + ';font-size:13px;display:flex;gap:8px"><span>' + (x.level === 'red' ? '🔴' : '🟠') + '</span><span>' + esc(x.text) + (x.link ? ' ›' : '') + '</span>' + (x.link ? '</a>' : '</div>')).join('') + '</div></details>';
+  el.style.cssText = 'margin-bottom:10px';
+}
 async function pfHome() {   // managers: red / orange cards above the open batches
   if (S.role !== 'manager') return; let fs = []; try { fs = await api0('photoFlags', S.tok); } catch (e) { return; }
   const el = $('#pfh'); if (!el) return;
@@ -3489,17 +3548,24 @@ function stockGroups(st, prow, hasPar) {
 }
 async function stockView() {
   app.innerHTML = hdr('stock', '#') + '<div class="wrap"><div class="card">Loading…</div></div>';
-  const [st, ...css] = await Promise.all([api('stock', S.tok)].concat(CHECK_LOCS.map(l => api('checkStatus', S.tok, l).catch(() => null))));
+  const [st0, ...css] = await Promise.all([api('stock', S.tok)].concat(CHECK_LOCS.map(l => api('checkStatus', S.tok, l).catch(() => null))));
+  /* 18 Dec (Alfred: "in the stock, let us too filter hq and powerpro. so we can see where is our stock"): All / HQ / PowerPro.
+     A place shows only the cartons there; "reserve" there = released to PowerPro and going out. Orders confirmed but not released and par show under All only. */
+  const LF = ['hq', 'pp'].indexOf(localStorage.getItem('beku_stkloc')) >= 0 ? localStorage.getItem('beku_stkloc') : 'all', atLF = l => LF === 'pp' ? /warehouse|powerpro/i.test(l.loc) : !/warehouse|powerpro/i.test(l.loc);
+  const st = LF === 'all' ? st0 : st0.map(p => { const L = p.lots.filter(atLF), n = L.reduce((a, l) => a + (+l.inStock || 0), 0), pe = L.reduce((a, l) => a + (+l.pending || 0), 0);
+    return Object.assign({}, p, { lots: L, inStock: n, reserved: pe, pending: pe, resv: 0, remaining: n - pe, avail: n - pe, par: null, parMake: false, short: 0, draftN: 0, orders: [], onOrder: 0, transit: 0 }); }).filter(p => p.inStock > 0);
+  const locChips = '<div style="display:flex;gap:6px;margin:2px 0 8px">' + [['all', 'All'], ['hq', 'HQ'], ['pp', 'PowerPro']].map(x => '<button class="ib" data-stl="' + x[0] + '" style="width:auto;padding:0 14px;font:600 13px DM Sans;' + (LF === x[0] ? 'background:var(--ink);color:#fff' : '') + '">' + x[1] + '</button>').join('') + '</div>';
   const tot = st.reduce((a, p) => a + (p.remaining != null ? p.remaining : p.avail != null ? p.avail : p.inStock), 0), resT = st.reduce((a, p) => a + (p.reserved || 0), 0), pend = 0, trn = st.reduce((a, p) => a + (p.transit || 0), 0), byLoc = {};
   st.forEach(p => p.lots.forEach(l => { byLoc[l.loc] = (byLoc[l.loc] || 0) + (l.avail != null ? l.avail : l.inStock); }));
   const multi = Object.keys(byLoc).length > 1 || trn, hasPar = st.some(p => p.par != null);   // 11 Dec: every product is listed (also at 0) with its par level
-  app.innerHTML = hdr('stock', '#') + '<div class="wrap"><div class="more"><a href="#move">Move stock</a><a href="#wh">PowerPro</a><a href="#consign">Consignment</a><a href="#report">Monthly report</a></div>' + checkCards(css) + '<div class="row"><div><div style="display:flex;gap:18px;align-items:flex-end"><div><div class="disp" style="font-size:28px">' + st.reduce((a, p) => a + (+p.inStock || 0), 0) + '</div><div class="sub" style="font-size:12.5px">total</div></div><div><div class="disp" style="font-size:28px;color:var(--lemon-d)">' + resT + '</div><div class="sub" style="font-size:12.5px">reserve for order</div></div><div><div class="disp" style="font-size:28px">' + tot + '</div><div class="sub" style="font-size:12.5px">remaining in stock for sell</div></div></div>' + (pend ? '<div class="sub" style="font-size:12.5px;color:var(--lemon-d)"><b>' + pend + '</b> more pending delivery (released, going out soon)</div>' : '') + (multi ? '<div class="sub" style="font-size:12.5px">' + Object.keys(byLoc).map(k => esc(k) + ' ' + byLoc[k]).join(' · ') + (trn ? ' · in transit ' + trn : '') + '</div>' : '') + '</div></div>' +
+  app.innerHTML = hdr('stock', '#') + '<div class="wrap"><div class="more"><a href="#move">Move stock</a><a href="#wh">PowerPro</a><a href="#consign">Consignment</a><a href="#report">Monthly report</a></div>' + checkCards(css) + locChips + '<div class="row"><div><div style="display:flex;gap:18px;align-items:flex-end"><div><div class="disp" style="font-size:28px">' + st.reduce((a, p) => a + (+p.inStock || 0), 0) + '</div><div class="sub" style="font-size:12.5px">total</div></div><div><div class="disp" style="font-size:28px;color:var(--lemon-d)">' + resT + '</div><div class="sub" style="font-size:12.5px">reserve for order</div></div><div><div class="disp" style="font-size:28px">' + tot + '</div><div class="sub" style="font-size:12.5px">remaining in stock for sell</div></div></div>' + (pend ? '<div class="sub" style="font-size:12.5px;color:var(--lemon-d)"><b>' + pend + '</b> more pending delivery (released, going out soon)</div>' : '') + (multi ? '<div class="sub" style="font-size:12.5px">' + Object.keys(byLoc).map(k => esc(k) + ' ' + byLoc[k]).join(' · ') + (trn ? ' · in transit ' + trn : '') + '</div>' : '') + '</div></div>' +
     (st.length ? '<div class="card" style="padding:0 10px 6px;display:flex;flex-direction:column;max-height:calc(100vh - 150px);overflow:auto;overscroll-behavior:contain"><div style="position:sticky;top:0;z-index:2;background:var(--sugar);display:flex;gap:10px;align-items:flex-end;padding:10px 2px 8px;border-bottom:2px solid var(--ink);font-size:11.5px;line-height:1.15;font-weight:700;color:var(--ink)"><span style="flex:1;font-size:13px">Product<br><span style="font-weight:500;color:var(--muted)">cartons</span></span><span style="display:inline-grid;grid-template-columns:repeat(' + (hasPar ? 4 : 3) + ',48px);gap:2px;text-align:center"><span>In<br>stock</span><span style="color:var(--lemon-d);font-size:10.5px">Reserve for order</span><span style="font-size:10.5px">Remaining for sell</span>' + (hasPar ? '<span style="font-size:10.5px">Minimum par</span>' : '') + '</span><span style="width:10px"></span></div>' + stockGroups(st, p => { const av = p.remaining != null ? p.remaining : p.avail != null ? p.avail : p.inStock; return '<details style="border-bottom:1px solid var(--line,#e6e0d8);padding:2px 0"><summary style="list-style:none;cursor:pointer;display:flex;align-items:center;gap:10px;padding:10px 2px"><span style="width:10px;height:10px;border-radius:50%;flex:none;background:' + fc(p.fam, 1) + '"></span><span style="flex:1;font-size:14px;padding-left:4px">' + esc(p.spec || title(p.name)) + '</span><span style="text-align:right"><span style="display:inline-grid;grid-template-columns:repeat(' + (hasPar ? 4 : 3) + ',48px);gap:2px;text-align:center;align-items:baseline"><b style="font-size:16px">' + p.inStock + '</b><b style="font-size:16px;color:' + (p.reserved ? 'var(--lemon-d)' : 'var(--muted)') + '">' + (p.reserved || 0) + '</b><span class="disp" style="font-size:22px;color:' + (av ? 'var(--ink)' : 'var(--bubblegum-d)') + '">' + av + '</span>' + (hasPar ? '<b style="font-size:16px;color:' + (p.parMake ? 'var(--bubblegum-d)' : 'var(--pistachio-d)') + '">' + (p.private || p.hold ? '–' : p.par) + '</b>' : '') + '</span>' + (p.draftN ? '<div style="font-size:11.5px;font-weight:600;color:var(--muted)">+ ' + p.draftN + ' in draft</div>' : '') + (p.short ? '<div style="font-size:11.5px;font-weight:600;color:var(--bubblegum-d)">short ' + p.short + '</div>' : '') + '</span><span style="color:var(--muted);font-size:18px;flex:none">›</span></summary><div style="display:flex;flex-direction:column;gap:6px;padding:0 0 10px">' + '<div style="font-size:13px;background:var(--milk);border-radius:12px;padding:8px 10px"><b>' + p.inStock + ' in stock</b> = <b>' + av + ' remaining in stock for sell</b> + <b>' + p.reserved + ' reserve for order</b>' + (p.reserved ? ' (' + (p.pending ? p.pending + ' released, going out' : '') + (p.pending && p.resv ? ' · ' : '') + (p.resv ? p.resv + ' for confirmed orders, not released' : '') + ')' : '') + '</div>' + (p.orders && p.orders.length ? '<div style="font-size:13px;background:var(--milk);border-radius:12px;padding:8px 10px"><b>On order (not sent yet): ' + p.onOrder + '</b>' + (p.short ? ' · <span style="color:var(--bubblegum-d);font-weight:700">short ' + p.short + ', to make</span>' : ' · <span style="color:var(--pistachio-d)">covered ✓</span>') + p.orders.map(o => '<div class="row" style="font-size:12.5px;margin-top:4px"><span>' + esc(o.inv) + ' · ' + esc(o.cust) + (o.date ? ' · ' + esc(o.date) : '') + (o.draft ? ' · <b style="color:var(--lemon-d)">DRAFT</b>' : '') + (o.pay ? ' · <b>' + (o.pay === 'paid' ? 'PAID' : 'UNPAID') + '</b>' : '') + '</span><b>' + o.n + '</b></div>').join('') + '</div>' : '') +
       p.lots.map(l => '<div class="row" style="font-size:13px;color:var(--ink);background:var(--milk);border-radius:12px;padding:8px 10px"><span><b>' + esc(l.batch) + '</b> · ' + esc(l.ctype) + (multi ? ' · ' + esc(l.loc) : '') + '<br><span style="color:' + (l.expired ? 'var(--bubblegum-d)' : l.soon ? 'var(--lemon-d)' : 'var(--muted)') + '">' + (l.expired ? 'EXPIRED ' : l.soon ? 'Expires soon · ' : 'Best before ') + l.bbDmy + '</span></span><span style="text-align:right"><b>' + (l.avail != null ? l.avail : l.inStock) + '</b> in stock' + (l.pending ? '<br><span style="color:var(--lemon-d)">' + l.pending + ' pending delivery</span>' : '') + (l.picked ? '<br>' + l.picked + ' picked' : '') + '</span></div>').join('') + '</div></details>'; }, hasPar) + '</div>'
       : '<div class="card" style="color:var(--muted)">No packed cartons in stock yet.</div>') +
     '<div class="sub" style="font-size:12px">The list scrolls by itself; the column names stay on top. Tap an item to see its batches and dates (oldest best-before first). Send oldest first.' + (hasPar ? ' Reserve for order = held for confirmed orders. Remaining for sell = in stock and not reserved. Minimum par = the least to keep for cakes (carton of 6: 2 weeks of sales, carton of 12: 2; set every Monday); below it the kitchen makes a run. Red = below minimum par: see <a href="#make">To make</a>. Retail, cookies and bakes have no par (made to order).' : '') + '</div>' +
     '</div>';
   bindCheckCard();
+  app.querySelectorAll('[data-stl]').forEach(b => b.onclick = () => { localStorage.setItem('beku_stkloc', b.dataset.stl); stockView(); });
 }
 
 /* ---------------- stock check ---------------- */
@@ -3547,7 +3613,7 @@ function cartonCard(k, open) {
   const short = L.filter(c => c.need > c.have), lifeTxt = c => c.left == null ? '' : c.left < 0 ? '<b style="color:#E5484D">expired</b>' : c.left < 60 ? '<b style="color:var(--bubblegum-d)">' + c.left + ' days left</b>' : c.left + ' days left';
   const order = L.slice().sort((a, b) => ((b.need > b.have) - (a.need > a.have)) || (a.found - b.found) || ((a.left == null ? 1e9 : a.left) - (b.left == null ? 1e9 : b.left)) || a.carton.localeCompare(b.carton));
   const row = c => { const need = c.need > c.have, tick = need && open && k.wh;
-    return '<div class="row" style="font-size:13px;gap:8px;padding:6px 0;border-bottom:1px solid var(--line,#e6e0d8)"><span style="display:flex;gap:8px;align-items:flex-start">' + (tick ? '<input type="checkbox" class="cstk" value="' + esc(c.carton) + '" style="margin-top:3px">' : '') + '<span>' + (c.found ? '✅' : '⬜') + ' <b>' + esc(c.carton) + '</b> · ' + esc(title(c.name)) + (c.ctype ? ' ' + esc(c.ctype) : '') + '<br><span class="sub" style="font-size:12px">' + (c.made ? 'made ' + esc(c.made) + ' · ' : '') + (c.bb ? 'BB ' + esc(c.bb) + ' · ' : '') + '</span>' + lifeTxt(c) + '</span></span>' +
+    return '<div class="row" style="font-size:13px;gap:8px;padding:6px 0;border-bottom:1px solid var(--line,#e6e0d8)"><span style="display:flex;gap:8px;align-items:flex-start">' + (tick ? '<input type="checkbox" class="cstk" value="' + esc(c.carton) + '" style="margin-top:3px">' : '') + '<span>' + (c.found ? '✅' : c.held ? '📦' : '⬜') + ' <b>' + esc(c.carton) + '</b> · ' + esc(title(c.name)) + (c.ctype ? ' ' + esc(c.ctype) : '') + '<br><span class="sub" style="font-size:12px">' + (c.made ? 'made ' + esc(c.made) + ' · ' : '') + (c.bb ? 'BB ' + esc(c.bb) + ' · ' : '') + '</span>' + lifeTxt(c) + '</span></span>' +
       '<span style="text-align:right;font-size:12px;white-space:nowrap">' + (!k.wh ? '' : c.need ? (need ? '<b style="color:#E5484D">' + stkDots(c.need) + ' needed</b>' + (c.have ? '<br><span class="sub">has ' + c.have + '</span>' : '') : '<b style="color:var(--pistachio-d)">' + stkDots(c.need) + ' on ✓</b>') + '<br><span class="sub">' + esc(c.why) + '</span>' : c.have ? '<span class="sub">' + stkDots(c.have) + ' (not needed now)</span>' : '<span class="sub">no sticker</span>') + '</span></div>'; };
   return '<details class="card" open style="padding:8px 12px"><summary style="cursor:pointer;font-size:14px"><b>Cartons: status, shelf life' + (k.wh ? ', stickers' : '') + '</b><br><span class="sub" style="font-size:12px">' + L.filter(c => c.found).length + ' of ' + L.length + ' counted' + (k.wh ? ' · ' + (short.length ? '<b style="color:#E5484D">' + short.length + ' need orange sticker</b>' : 'stickers all on ✓') : '') + '</span></summary>' +
     (k.wh ? '<div class="sub" style="font-size:12px;margin:4px 0">1 orange 🟠 = oldest date when a product has more than one date. 2 orange 🟠🟠 = 30+ days since made. Retail: on hold.</div>' : '') +
@@ -3562,8 +3628,11 @@ async function checkView(id) {
      swap (PowerPro sent another carton of the same product). Count it straight away against a missing carton of the same product; Done
      counting then fixes the records. Only real extras stay under "Should not be here". */
   const swapFor = {}, used = {};
-  if (open) k.odd.forEach(o => { if (o.name === '?' || o.status !== 'sent') return; const m = k.missing.find(x => !used[x.carton] && !res[x.carton] && x.name === o.name); if (m) { used[m.carton] = 1; swapFor[o.carton] = m.carton; } });
-  const nSwap = Object.keys(swapFor).length, oddReal = k.odd.filter(o => !swapFor[o.carton]), missOpen = k.missing.filter(m => !used[m.carton]);
+  if (open && k.v2) k.missing.forEach(m => { if (m.swap && !res[m.carton]) { used[m.carton] = 1; swapFor[m.swap] = m.carton; } });   // 18 Dec: the server pairs swaps by product
+  else if (open) k.odd.forEach(o => { if (o.name === '?' || o.status !== 'sent') return; const m = k.missing.find(x => !used[x.carton] && !res[x.carton] && x.name === o.name); if (m) { used[m.carton] = 1; swapFor[o.carton] = m.carton; } });
+  /* 18 Dec (SC261217-01): cartons PowerPro set aside for released, not yet delivered orders are listed on their own, not as missing */
+  const heldL = k.missing.filter(m => m.held && !used[m.carton] && !res[m.carton]);
+  const nSwap = Object.keys(swapFor).length, oddReal = k.odd.filter(o => !swapFor[o.carton]), missOpen = k.missing.filter(m => !used[m.carton] && !(m.held && !res[m.carton]));
   const pct = k.expected ? Math.round(100 * (k.found + nSwap) / k.expected) : 100;
   const miss = missOpen.map(m => { const r = res[m.carton];
     return '<div class="row" style="font-size:13px;gap:8px"><span><b>' + esc(m.carton) + '</b><br><span class="sub">' + esc(title(m.name)) + (m.bb ? ' · BB ' + esc(m.bb) : '') + '</span></span>' +
@@ -3571,16 +3640,17 @@ async function checkView(id) {
         !open && k.mgr ? '<span style="display:flex;gap:6px"><button class="ib" style="width:auto;padding:0 10px;font:500 12px DM Sans" data-rs="found" data-c="' + esc(m.carton) + '">Found</button><button class="ib" style="width:auto;padding:0 10px;font:500 12px DM Sans;color:#E5484D" data-rs="lost" data-c="' + esc(m.carton) + '">Lost</button><button class="ib" style="width:auto;padding:0 10px;font:500 12px DM Sans;color:#E5484D" data-rs="damaged" data-c="' + esc(m.carton) + '">Damaged</button></span>' : '<span class="sub">missing</span>') + '</div>'; }).join('');
   app.innerHTML = hdr('stock check', '#stock') + '<div class="wrap">' +
     '<div class="spec" style="color:var(--muted)">' + esc(k.id) + ' · ' + esc(k.loc || 'HQ Freezer') + ' · ' + (open ? 'COUNTING · started ' + esc(k.startedAt.slice(11, 16)) + ' by ' + esc(title(k.startedBy)) : String(k.status).toUpperCase() + ' ' + esc(k.doneAt.slice(0, 16)) + ' by ' + esc(title(k.doneBy))) + '</div>' +
-    '<div class="row"><div><div class="disp" style="font-size:40px">' + (k.found + nSwap) + '<span style="font-size:22px;color:var(--muted)"> / ' + k.expected + '</span></div><div class="sub" style="font-size:14px">cartons found' + (nSwap ? ' (' + nSwap + ' swapped)' : '') + '</div></div>' +
+    '<div class="row"><div><div class="disp" style="font-size:40px">' + (k.found + nSwap) + '<span style="font-size:22px;color:var(--muted)"> / ' + k.expected + '</span></div><div class="sub" style="font-size:14px">cartons found' + (nSwap ? ' (' + nSwap + ' swapped)' : '') + (heldL.length ? '<br><b style="color:var(--baby-d)">+ ' + heldL.length + ' set aside for released orders</b>' : '') + '</div></div>' +
       '<div style="text-align:right;font-size:13px">' + (missOpen.length ? '<b style="color:#E5484D">' + missOpen.length + (open ? ' not found yet' : ' missing') + '</b>' : '<b style="color:var(--pistachio-d)">All found ✓</b>') + (oddReal.length ? '<br><b style="color:var(--lemon-d)">' + oddReal.length + ' should not be here</b>' : '') + '</div></div>' +
     '<div class="bar"><i style="width:' + pct + '%"></i></div>' +
     (open ? '<div class="card" style="display:flex;flex-direction:column;gap:8px"><div class="row"><span class="sub" style="font-size:13px">Counting at</span><b style="font-size:16px">' + esc(pp(k.loc || 'HQ Freezer')) + '</b></div>' +
       '<button class="btn s" id="cmv" style="min-height:44px;font-size:14px">Wrong place? Change location</button></div>' : '') +
     (open ? '<a class="btn" href="#scan/' + encodeURIComponent(k.id) + '">' + ic('scan', '#FFFDFA') + 'Scan cartons</a>' : '') + cartonCard(k, open) +
-    '<div class="line tbl" style="padding:0"><div style="font-weight:700"><span>Product</span><b>found / expected</b></div><div class="sub" style="font-size:12px;padding:0 14px 6px">Tap a product to see each carton.</div>' + (k.products.length ? k.products.map(p => '<details style="border-top:1px solid var(--line,#e6e0d8);padding:0 14px"><summary style="list-style:none;cursor:pointer;display:flex;justify-content:space-between;gap:8px;padding:10px 0"><span>' + esc(title(p.name)) + ' <span class="sub" style="font-size:12px">▾</span></span><b style="color:' + (p.found === p.exp ? 'var(--pistachio-d)' : 'var(--ink)') + '">' + (p.found === p.exp ? '✓ ' : '') + p.found + ' / ' + p.exp + '</b></summary>' +
-      (p.ids ? '<div style="display:flex;flex-direction:column;gap:2px;padding:0 0 10px;font-size:13px">' + p.ids.slice().sort((a, b) => (a.f ? 1 : 0) - (b.f ? 1 : 0) || a.c.localeCompare(b.c)).map(x => '<a href="#carton/' + encodeURIComponent(x.c) + '" style="display:flex;gap:8px;color:' + (x.f ? 'var(--ink)' : '#E5484D') + ';text-decoration:none"><span>' + (x.f ? '✅' : '❌') + '</span><b>' + esc(x.c) + '</b>' + (x.f ? '' : '<span>not scanned</span>') + '</a>').join('') + '</div>' : '<div class="sub" style="font-size:12px;padding-bottom:8px">Refresh to see the cartons.</div>') + '</details>').join('') : '<div><span class="sub">No cartons expected in stock.</span><b></b></div>') + '</div>' +
+    '<div class="line tbl" style="padding:0"><div style="font-weight:700"><span>Product</span><b>found / expected</b></div><div class="sub" style="font-size:12px;padding:0 14px 6px">Tap a product to see each carton.</div>' + (k.products.length ? k.products.map(p => '<details style="border-top:1px solid var(--line,#e6e0d8);padding:0 14px"><summary style="list-style:none;cursor:pointer;display:flex;justify-content:space-between;gap:8px;padding:10px 0"><span>' + esc(title(p.name)) + ' <span class="sub" style="font-size:12px">▾</span></span><b style="color:' + (p.found + (p.held || 0) === p.exp ? 'var(--pistachio-d)' : 'var(--ink)') + '">' + (p.found + (p.held || 0) === p.exp ? '✓ ' : '') + p.found + ' / ' + p.exp + (p.held ? ' <span style="font-weight:500;font-size:12px;color:var(--baby-d)">+' + p.held + ' set aside</span>' : '') + '</b></summary>' +
+      (p.ids ? '<div style="display:flex;flex-direction:column;gap:2px;padding:0 0 10px;font-size:13px">' + p.ids.slice().sort((a, b) => (a.f ? 1 : 0) - (b.f ? 1 : 0) || a.c.localeCompare(b.c)).map(x => '<a href="#carton/' + encodeURIComponent(x.c) + '" style="display:flex;gap:8px;color:' + (x.f ? 'var(--ink)' : x.h ? 'var(--baby-d)' : '#E5484D') + ';text-decoration:none"><span>' + (x.f ? '✅' : x.h ? '📦' : '❌') + '</span><b>' + esc(x.c) + '</b>' + (x.f ? '' : x.h ? '<span>set aside for ' + esc(x.h) + '</span>' : '<span>not scanned</span>') + '</a>').join('') + '</div>' : '<div class="sub" style="font-size:12px;padding-bottom:8px">Refresh to see the cartons.</div>') + '</details>').join('') : '<div><span class="sub">No cartons expected in stock.</span><b></b></div>') + '</div>' +
     (k.expired.length ? '<div class="alert r"><b>Expired, take out of the freezer:</b> ' + k.expired.map(esc).join(', ') + '</div>' : '') +
     (nSwap ? '<div class="eb">Swapped, counted (' + nSwap + ')</div><div class="card" style="display:flex;flex-direction:column;gap:8px">' + Object.keys(swapFor).map(c => '<div class="row" style="font-size:13px"><span><b>' + esc(c) + '</b> is here<br><span class="sub">instead of ' + esc(swapFor[c]) + ' (PowerPro sent another carton of the same product)</span></span><b style="color:var(--pistachio-d)">✓</b></div>').join('') + '<div class="sub" style="font-size:12px">Done counting fixes the records.</div></div>' : '') +
+    (heldL.length ? '<div class="eb">Set aside for released orders (' + heldL.length + ')</div><div class="card" style="display:flex;flex-direction:column;gap:8px">' + heldL.map(m => '<div class="row" style="font-size:13px;gap:8px"><span><b>' + esc(m.carton) + '</b><br><span class="sub">' + esc(title(m.name)) + '</span></span><span style="text-align:right;color:var(--baby-d);font-weight:700">📦 ' + esc(m.held.ref) + '<br><span class="sub" style="font-weight:500">' + esc(title(m.held.cust)) + (m.held.date ? ' · ' + esc(m.held.date) : '') + '</span></span></div>').join('') + '<div class="sub" style="font-size:12px">Released to PowerPro and not delivered yet: PowerPro keeps these aside, so they are not in the freezer count. Not missing.</div></div>' : '') +
     (oddReal.length ? '<div class="eb">Should not be here (' + oddReal.length + ')</div><div class="card" style="display:flex;flex-direction:column;gap:8px">' + oddReal.map(o => '<div class="row" style="font-size:13px"><span><b>' + esc(o.carton) + '</b><br><span class="sub">' + esc(o.name === '?' ? 'Not in the system' : title(o.name)) + '</span></span><span style="color:var(--lemon-d);font-weight:700;text-align:right">system: ' + esc(o.status) + (o.delivery ? '<br>' + esc(o.delivery) : '') + '</span></div>').join('') + '<div class="sub" style="font-size:12px">Usually a carton scanned at dispatch but not loaded, or a sticker reused. Tell the manager.</div></div>' : '') +
     (missOpen.length ? '<div class="eb">' + (open ? 'Not found yet' : 'Missing') + ' (' + missOpen.length + ')</div><div class="card" style="display:flex;flex-direction:column;gap:10px">' + miss + (!open && !k.mgr ? '<div class="sub" style="font-size:12px">A manager marks each one Found, Lost or Damaged.</div>' : '') + '</div>' : '') +
     (open ? '<label class="lb">Note (optional)<input type="text" id="cnote" placeholder="e.g. freezer door left open"></label><button class="btn w" id="cfin">' + ic('check', '#fff') + 'Done counting</button><button class="btn s" id="ccx" style="min-height:44px;font-size:14px;color:var(--bubblegum-d)">Cancel this check</button>'

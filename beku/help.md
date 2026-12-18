@@ -1,6 +1,6 @@
 # BEKU Packing app: help guide
 
-Last updated: 18 Dec 2026 (manager button "Close · already out, no stock" for an order that went out from cartons opened earlier; after "Confirm: mark Ready in Bukku" the card shrinks to one line with a small Resend link; stock check counts swapped cartons right away; batch history on New batch; closing a batch again after a photo retake is reported as PHOTOS RETAKEN, not new stock; photo check flags only real problems, not glare, angle or small marks; each photo is checked the moment it is taken; batch photo check: Claude checks every carton photo after Done packing, red/orange numbers, manager cards with All OK / Send to team / Repack; staff tick to confirm photos at Done packing; managers can remove all photos of a packed batch; after Save on a draft invoice the new lines show as pending until Bukku has them; release to PowerPro early with the delivery date marked; sample credit on the Customers page; Customers page lists BEKU Bukku groups only; new Customers page for Alfred, Joscelyn and Haizul; Google Places key on the Settings page for the bot lead check).
+Last updated: 18 Dec 2026 (Stock page filter All / HQ / PowerPro; stock check lists cartons set aside for released orders separately, not as missing; scan pages have a smaller camera box, ⤢ Bigger / ⤡ Smaller and a 🔦 Light button; a fully received transfer closes by itself; managers see a "things to look at" card on Home; a save tapped twice is sent once; manager button "Close · already out, no stock" for an order that went out from cartons opened earlier; after "Confirm: mark Ready in Bukku" the card shrinks to one line with a small Resend link; stock check counts swapped cartons right away; batch history on New batch; closing a batch again after a photo retake is reported as PHOTOS RETAKEN, not new stock; photo check flags only real problems, not glare, angle or small marks; each photo is checked the moment it is taken; batch photo check: Claude checks every carton photo after Done packing, red/orange numbers, manager cards with All OK / Send to team / Repack; staff tick to confirm photos at Done packing; managers can remove all photos of a packed batch; after Save on a draft invoice the new lines show as pending until Bukku has them; release to PowerPro early with the delivery date marked; sample credit on the Customers page; Customers page lists BEKU Bukku groups only; new Customers page for Alfred, Joscelyn and Haizul; Google Places key on the Settings page for the bot lead check).
 
 This file is the knowledge of the "?" help chat in the app. The helper reads it live (refreshed every 10 minutes), so editing this file updates the helper without any deploy.
 RULE: every change to the app updates this file in the same pull request. A topic marked [manager] is shown to managers only. Keep answers short and in plain words, and name buttons exactly as the app shows them.
@@ -94,6 +94,8 @@ Tap Scan in the menu and point the camera at the QR on the carton sticker. The c
 ## Scan many cartons
 On the transfer, delivery and stock check scan pages the camera keeps scanning, and several cartons in view are each read. Every code shows in the Scan list as saving, then OK or a problem. Saving happens in the background, so keep scanning.
 
+On these pages the camera box is short, so the scan list and carton cards below stay in view. Tap ⤢ Bigger on the camera to make it big again (⤡ Smaller to shrink it). The phone remembers your choice. Tap 🔦 Light to turn on the phone's flashlight in a dark freezer, and tap it again to turn it off. It works on Android in Chrome and on iPhones whose iOS allows it. If the phone can't, the app says so: turn on the torch from the phone's quick settings or Control Centre instead.
+
 ## Pack a batch
 Make the batch on New batch and print the stickers. Stick one on each carton, scan the carton, and take one photo from the top with the lid open and all cakes in it (the app writes the carton number on it). A tick then shows on the batch grid. When all cartons are done, tap Done packing, tick "I confirm every photo is its own carton" and close the batch.
 
@@ -119,7 +121,7 @@ The 8 Chaleur Atelier retail packs for consignment outlets like Fishclub are in 
 A carton already loaded into a transfer still counts as packed. If a carton shows no tick, open it and check both photos are uploaded. "N photos waiting to upload" means the phone will send them when it's online.
 
 ## Move stock (transfer HQ to PowerPro)
-Go to Move > new transfer and choose from and to. Scan every carton to load it (only packed cartons at the From place can be loaded). Tap Loaded, then send. At the other end, scan every carton in (Receive). The number received must equal the number loaded. Only then tap Finish receiving.
+Go to Move > new transfer and choose from and to. Scan every carton to load it (only packed cartons at the From place can be loaded). Tap Loaded, then send. At the other end, scan every carton in (Receive). The number received must equal the number loaded. Only then tap Finish receiving. If every carton was scanned in but nobody tapped Finish receiving, the app closes the transfer by itself 30 minutes after it was sent (note "Closed by the app: every carton was scanned in").
 
 ## Finish receiving with missing cartons
 If some cartons aren't scanned in, Finish receiving asks you to type MISSING. Only do this if they really are missing. A closed transfer lists the missing cartons and has "Scan a missing carton in" for one found later.
@@ -143,13 +145,15 @@ Bill: pick the period and tap Show what will be billed: every pack sold (and pac
 At PowerPro, when the same product and carton type has cartons from more than one made date, the OLDEST date gets 1 orange sticker. Cartons 30 or more days since made get 2 orange stickers. The scan card and the stock check card say how many to put on. Tick it and save during an open PowerPro check.
 
 ## Stock page
-There is one line per item and packing spec (Carton of 12, Carton of 6 individual, ...). In stock = cartons on the shelf. For orders = kept for confirmed orders. Left free = in stock minus for orders. Keep (par) = the weekly minimum. Bukku drafts are not kept, because only confirmed orders keep stock.
+There is one line per item and packing spec (Carton of 12, Carton of 6 individual, ...). Use the buttons at the top to see All, HQ only or PowerPro only. With HQ or PowerPro, only the cartons at that place are listed; reserve there means released to PowerPro and going out. Orders confirmed but not released, drafts and par show under All only. In stock = cartons on the shelf. For orders = kept for confirmed orders. Left free = in stock minus for orders. Keep (par) = the weekly minimum. Bukku drafts are not kept, because only confirmed orders keep stock.
 
 ## To make (par and runs)
 Par is the weekly minimum: carton of 6 = 2 weeks of sales (at least 2), carton of 12 = 2. Below par, the kitchen makes one run of about 10 cartons of that cake: carton of 12 up to 2, the rest in carton of 6, never more than 3 months of sales. URGENT means it sells and won't last the week, so it is always made this week. Other runs are max 3 cakes a week, lowest stock first. Orders short of stock also add to To make.
 
 ## Stock check
 On the 15th of each month HQ Freezer is counted. Open the check and scan every carton once. The card on top lists each expected carton, counted or not, with best-before and days left. At the end you see the result and any difference. A carton the system had as delivered but that is on the shelf is a swap: PowerPro sent another carton of the same product. It counts as found straight away ("swapped" next to the count), and Done counting fixes the records. Only cartons that really should not be there show under "Should not be here".
+
+At PowerPro, cartons for an order that was released and not delivered yet are usually set aside by PowerPro, so they are not in the freezer when you count. The check lists them under "Set aside for released orders" with the invoice, and they are not counted as missing (📦 in the lists). When that order is delivered, the app records those set-aside cartons as the ones that left. Only cartons under "Missing" are really unaccounted for.
 
 ## Best-before
 Every carton has a best-before on its batch. A carton past its best-before can't be loaded into a transfer, so take it out. Customers must get at least 6 months of shelf life.
@@ -177,6 +181,9 @@ Allow the camera for this site in the phone settings, then refresh the page. The
 
 ## Sounds
 High beep = QR read. Two rising notes = saved. Low buzz = error. The phone must not be on silent, and the page must have been tapped once.
+
+## Things to look at (Home) [manager]
+Managers see a red or orange card on Home when something went wrong or got stuck: the copy between the sheet and the app failing, an invoice with two orders in the app, a transfer still on the way after a day, a stock check left open, an order sent but not marked delivered after 3 days, or a released order with no PowerPro photo a day after its date. Tap a line to open it. Red ones: tell Claude.
 
 ## Data looks old
 Tap the refresh button (round arrow) on the page. It loads fresh data and shows "Up to date". Orders from the bot reach the app within about a minute.
@@ -259,6 +266,8 @@ The help chat shows these as tappable questions. "### Big topic" is a coloured c
 #### Scanning
 - The camera won't read the QR. What can I do?
 - Can I scan many cartons at once?
+- How do I turn on the flashlight when scanning?
+- The camera box is too small. How do I make it bigger?
 - What do the sounds mean?
 #### Mistakes
 - A carton was packed in the wrong spec. How do I fix it?
@@ -269,6 +278,7 @@ The help chat shows these as tappable questions. "### Big topic" is a coloured c
 ### Stock & To make
 #### Stock page
 - What do the numbers on the Stock page mean?
+- How do I see only HQ or only PowerPro stock?
 - Why doesn't a draft order keep stock?
 #### To make
 - What is par and how much should the kitchen make?
@@ -277,6 +287,7 @@ The help chat shows these as tappable questions. "### Big topic" is a coloured c
 - How do I unpack a carton (sold loose or damaged)?
 - How do I do the monthly stock check?
 - Why does the stock check count look lower than what I counted by hand?
+- What does "Set aside for released orders" mean on a PowerPro stock check?
 - A carton is past its best-before. What now?
 
 ### Moving stock
@@ -300,4 +311,5 @@ The help chat shows these as tappable questions. "### Big topic" is a coloured c
 ### Account & app
 - Who can do what in the app?
 - The data looks old. How do I refresh?
+- What is the red or orange "things to look at" card on Home?
 - How do I report a problem?

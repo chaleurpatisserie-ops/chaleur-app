@@ -568,11 +568,11 @@ async function checkStatus(tok: unknown, locIn: unknown) {
 /* 9 Dec: stock check screen, same answer as Apps Script checkGet (scans copied from sheet tab CheckScans; 'removed' = taken back) */
 async function checkGet(tok: unknown, id: unknown) {
   const u = await user(tok);
-  const [K, C, B, CAT, S] = await Promise.all([rows("Checks"), rows("Cartons"), rows("Batches"), cfg("catalog"), sql`select "check", carton, "by", at, verdict from checkscans where "check" = ${String(id)} order by (sheet_row < 0), abs(sheet_row)`]);
+  const [K, C, B, CAT, S, D] = await Promise.all([rows("Checks"), rows("Cartons"), rows("Batches"), cfg("catalog"), sql`select "check", carton, "by", at, verdict from checkscans where "check" = ${String(id)} order by (sheet_row < 0), abs(sheet_row)`, rows("Deliveries")]);
   const k = K.find((x) => x.id === id); if (!k) throw new Error("Stock check not found.");
-  return checkSum(k, C, bmapOf(B), CAT || [], S as unknown as Row[], isMgr(u));
+  return checkSum(k, C, bmapOf(B), CAT || [], S as unknown as Row[], isMgr(u), D);
 }
-function checkSum(k: Row, C: Row[], bs: Record<string, Row>, CAT: Row[], S: Row[], mgr: boolean) {
+function checkSum(k: Row, C: Row[], bs: Record<string, Row>, CAT: Row[], S: Row[], mgr: boolean, D?: Row[]) {
   const scans = S.filter((s) => s.verdict !== "removed");
   const nm = (sku: string) => ((CAT as Row[]).find((x) => x.sku === sku) || {}).name;
   const exp = String(k.expected || "").split(" ").filter(Boolean), seen: Row = {}, odd: Row[] = [];
@@ -584,14 +584,30 @@ function checkSum(k: Row, C: Row[], bs: Record<string, Row>, CAT: Row[], S: Row[
   const today = todayIso();
   scans.forEach((s) => { if (exp.indexOf(s.carton) < 0) { const c = byId[s.carton], b = c && bs[c.batch]; odd.push({ carton: s.carton, name: b ? nm(b.sku) || b.name : "?", status: c ? c.status : "unknown", delivery: c ? c.delivery || "" : "", by: s.by }); } });
   const expired = scans.map((s) => byId[s.carton]).filter((c) => c && bs[c.batch] && String(bs[c.batch].bestBefore) < today).map((c) => c.carton);
+  /* 18 Dec (SC261217-01: 12 "missing" at PowerPro were the cartons PowerPro had set aside for two orders released for 18 Dec). First a counted carton
+     the system had as SENT takes the place of a missing carton of the same product (swap); then missing cartons of a product that a released,
+     not yet delivered order needs are shown as set aside for that order (oldest made first), not as missing. */
+  const skuC = (cid: string) => { const c = byId[cid], b = c && bs[c.batch]; return b ? String(b.sku) : ""; };
+  const madeC = (cid: string) => { const c = byId[cid], b = c && bs[c.batch]; return b ? isoOf(b.made) : ""; };
+  odd.forEach((o) => { const c = byId[o.carton]; if (!c || c.status !== "sent" || !c.delivery) return; const m = missing.find((x) => !x.swap && skuC(x.carton) === skuC(o.carton)); if (m) m.swap = o.carton; });
+  const heldBy: Record<string, Row> = {};
+  if (isWh(locName(k.location)) && D) {
+    D.filter((d) => d.status === "open" && d.releasedAt && !d.deliveredAt && d.bulk !== "split")
+      .sort((a, b) => String(isoOf(a.deliveryDate) || a.releasedAt).localeCompare(String(isoOf(b.deliveryDate) || b.releasedAt)))
+      .forEach((d) => needOf(d).forEach((i: Row) => { if (!i.sku) return; let n = +i.n || 0;
+        missing.filter((m) => !m.swap && !m.held && m.status === "packed" && skuC(m.carton) === String(i.sku)).sort((a, b) => madeC(a.carton).localeCompare(madeC(b.carton)) || String(a.carton).localeCompare(String(b.carton)))
+          .forEach((m) => { if (n <= 0) return; n--; m.held = { id: d.id, ref: String(d.invoice || d.ref || d.id), cust: String(d.customer || ""), date: d.deliveryDate ? dmy(isoOf(d.deliveryDate)) : "" }; heldBy[m.carton] = m.held; });
+      }));
+  }
+  Object.keys(prod).forEach((x) => { const p = prod[x]; p.held = p.ids.filter((i: Row) => !i.f && heldBy[i.c]).length; p.ids.forEach((i: Row) => { if (!i.f && heldBy[i.c]) i.h = heldBy[i.c].ref; }); });
   // 11 Dec (Alfred): card on top of the check: each carton, found or not, shelf life left and orange-sticker status (PowerPro only)
   const wh = isWh(locName(k.location)), SM = wh ? stickerMap(C, bs, CAT) : {};
   const cards = exp.map((cid) => { const c = byId[cid], b = c ? bs[c.batch] : undefined; const bb = b ? String(b.bestBefore) : "", m = b ? isoOf(b.made) : "";
     return { carton: cid, name: b ? nm(b.sku) || b.name : "?", ctype: b ? b.ctype : "", found: !!seen[cid], status: c ? c.status : "?", made: m ? dmy(m) : "", bb: bb ? dmy(bb) : "",
-      left: bb ? daysTo(bb) : null, need: SM[cid] ? SM[cid].need : 0, why: SM[cid] ? SM[cid].why : "", have: c ? stickHave(c.sticker) : 0 }; });
+      left: bb ? daysTo(bb) : null, need: SM[cid] ? SM[cid].need : 0, why: SM[cid] ? SM[cid].why : "", have: c ? stickHave(c.sticker) : 0, held: heldBy[cid] ? heldBy[cid].ref : "" }; });
   return { id: k.id, status: k.status, startedBy: k.startedBy, startedAt: String(k.startedAt), doneBy: k.doneBy, doneAt: String(k.doneAt || ""), expected: exp.length, cards: cards, wh: wh,
     found: exp.length - missing.length, scanned: scans.length, products: Object.keys(prod).map((x) => prod[x]).sort((a, b) => String(a.sku).localeCompare(String(b.sku))),
-    missing: missing, odd: odd, expired: expired, resolved: k.resolved ? JSON.parse(k.resolved) : {}, mgr: mgr, loc: locName(k.location) };
+    missing: missing, odd: odd, expired: expired, resolved: k.resolved ? JSON.parse(k.resolved) : {}, mgr: mgr, loc: locName(k.location), held: missing.filter((m) => m.held).length, v2: true };
 }
 /* 8 Dec: instant check for a scanned carton (transfer load/receive, stock check). Same rules as Apps Script transferScan / checkScan;
    only for showing ✓ / ✗ at once. Apps Script still saves and has the last word. */
@@ -1019,7 +1035,7 @@ async function transferNew(tok: unknown, fromIn: unknown, toIn: unknown) {
     const v = Date.now();
     await tx`select pg_advisory_xact_lock(424202)`;   // one new transfer at a time (number)
     const pre = "T" + todayIso().slice(2).replace(/-/g, "") + "-";
-    const n = Number(((await tx`select count(*)::int as n from transfers where id like ${pre + "%"}`) as unknown as Row[])[0].n) + 1, tid = pre + ("0" + n).slice(-2);
+    const n = Number(((await tx`select coalesce(max(nullif(regexp_replace(substr(id, ${pre.length + 1}), '[^0-9]', '', 'g'), '')::int), 0) as n from transfers where id like ${pre + "%"}`) as unknown as Row[])[0].n) + 1, tid = pre + ("0" + n).slice(-2);   // 18 Dec: highest number + 1 (a count repeats a number after a row is removed)
     await insRows(tx, "transfers", [{ id: tid, from, to, status: "loading", createdBy: u.name, createdAt: stamp(), sentBy: "", sentAt: "", receivedBy: "", receivedAt: "", missing: "", note: "" }], v);
     await logRow(tx, u.name, "transfer new", tid, from + " → " + to, v);
     return tid;
@@ -1071,7 +1087,9 @@ async function transferClose(tok: unknown, idIn: unknown, noteIn: unknown) {
   const u = await user(tok), id = String(idIn);
   await sql.begin(async (tx) => {
     const v = Date.now();
-    const t = ((await tx`select * from transfers where id = ${id} for update`) as unknown as Row[])[0]; if (!t || t.status !== "sent") throw new UserErr("Only a sent transfer can be closed.");
+    const t = ((await tx`select * from transfers where id = ${id} for update`) as unknown as Row[])[0];
+    if (t && t.status === "received") return;   // 18 Dec: already closed (the app closes a fully received transfer by itself)
+    if (!t || t.status !== "sent") throw new UserErr("Only a sent transfer can be closed.");
     const miss = ((await tx`select carton from cartons where delivery = ${id} and status = 'transit' order by sheet_row nulls last`) as unknown as Row[]).map((c) => String(c.carton));
     await setRow(tx, "transfers", id, { status: "received", receivedBy: u.name, receivedAt: stamp(), missing: miss.join(" "), note: clean(noteIn || "", 300) }, v);
     await logRow(tx, u.name, "transfer close", id, miss.length + " missing", v);
@@ -1126,7 +1144,34 @@ async function stickerList(tok: unknown) {
     .sort((a, b) => b.need - a.need || a.name.localeCompare(b.name) || a.carton.localeCompare(b.carton));
   return { list, rule: "1 orange = oldest date when a product has more than one date · 2 orange = 30+ days since made" };
 }
-const READS: Record<string, (...a: any[]) => Promise<unknown>> = { stock, batches, batchGet, carton, deliveries, toMake, transfers, transferGet, checkStatus, checkGet, scanCheck, ordersToPack, ordersNew, deliveryGet, whOverview, monthReport, catalog, prints, deliveryHistory, stickerList, photoData, deliveryPhotoData, transferPhotoData, draftsToCheck, me };
+/* 18 Dec (Alfred: "run a full audit ... prevent issue from happening"): one list of things that have gone wrong or got stuck, for the managers'
+   home page. Problems are found here so nobody has to notice them by chance (the Deliveries copy failed for 16 hours on 17-18 Dec unseen). */
+async function health(tok: unknown) {
+  const u = await user(tok); if (!isMgr(u)) return { items: [] };
+  const out: Row[] = [], add = (level: string, text: string, link = "") => out.push({ level, text, link });
+  const H = (await cfg("health")) || {};
+  if (H.sync && H.sync.ok === false) add("red", "Copy between the sheet and the app is failing since " + String(H.sync.since || H.sync.at).slice(0, 16) + ": " + String(H.sync.detail || "").slice(0, 200) + ". Screens may show old data. Tell Claude.");
+  if (H.check && H.check.ok === false && String(H.check.at || "") >= stamp().slice(0, 10)) add("orange", "Last night's sheet vs app check found differences (" + String(H.check.detail || "").slice(0, 200) + "). They were re-sent; tell Claude if this shows again tomorrow.");
+  const [D, T, K, ob, pk] = await Promise.all([rows("Deliveries"), rows("Transfers"), rows("Checks"),
+    sql`select count(*)::int n, min(at) a from outbox where not done and at < now() - interval '15 minutes'`,
+    sql`select c.carton, c.status, d.id, d.status ds from cartons c join deliveries d on d.id = c.delivery where (c.status = 'picked' and d.status <> 'open') or (c.status = 'sent' and d.status = 'open')`]);
+  const o = (ob as unknown as Row[])[0]; if (o && o.n) add("red", o.n + " save(s) made in the app have not reached the sheet for over 15 minutes. Tell Claude.");
+  const today = todayIso(), ago = (n: number) => new Date(Date.now() + 8 * 3600e3 - n * 864e5).toISOString().slice(0, 10);
+  const seen: Record<string, string> = {};
+  D.forEach((d) => {
+    if (d.status === "cancelled" || d.parent || !String(d.invoice || "")) return; const k = String(d.invoice).toUpperCase();
+    if (seen[k]) add("red", k + " has two orders in the app (" + seen[k] + " and " + d.id + "). One is a duplicate: cancel it.", "#send/" + encodeURIComponent(d.id)); else seen[k] = d.id;
+  });
+  D.filter((d) => d.status === "sent" && !d.deliveredAt && String(d.sentAt || "").slice(0, 10) <= ago(3)).forEach((d) =>
+    add("orange", (d.invoice || d.ref || d.id) + " · " + tc(d.customer) + ": sent " + dmy(String(d.sentAt).slice(0, 10)) + " but never marked delivered.", "#send/" + encodeURIComponent(d.id)));
+  D.filter((d) => d.status === "open" && d.releasedAt && !d.deliveredAt && d.deliveryDate && isoOf(d.deliveryDate) && isoOf(d.deliveryDate) < ago(1)).forEach((d) =>
+    add("orange", (d.invoice || d.ref || d.id) + " · " + tc(d.customer) + ": released to PowerPro for " + dmy(isoOf(d.deliveryDate)) + ", no delivery photo yet.", "#send/" + encodeURIComponent(d.id)));
+  T.filter((t) => t.status === "sent" && String(t.sentAt || "").slice(0, 10) <= ago(1)).forEach((t) => add("orange", t.id + " (" + t.from + " → " + t.to + ") still on the way since " + dmy(String(t.sentAt).slice(0, 10)) + ". Scan the cartons in, then close it.", "#move/" + encodeURIComponent(t.id)));
+  K.filter((k) => k.status === "open" && String(k.startedAt || "").slice(0, 10) < today).forEach((k) => add("orange", "Stock check " + k.id + " (" + locName(k.location) + ") is still open since " + dmy(String(k.startedAt).slice(0, 10)) + ". Finish or cancel it.", "#check/" + encodeURIComponent(k.id)));
+  (pk as unknown as Row[]).forEach((c) => add("orange", c.carton + " is " + c.status + " on " + c.id + ", which is " + c.ds + ". Tell Claude.", "#carton/" + encodeURIComponent(c.carton)));
+  return { items: out.slice(0, 30) };
+}
+const READS: Record<string, (...a: any[]) => Promise<unknown>> = { health, stock, batches, batchGet, carton, deliveries, toMake, transfers, transferGet, checkStatus, checkGet, scanCheck, ordersToPack, ordersNew, deliveryGet, whOverview, monthReport, catalog, prints, deliveryHistory, stickerList, photoData, deliveryPhotoData, transferPhotoData, draftsToCheck, me };
 /* shadow mode: the page sends whether the Supabase answer matched the Apps Script one */
 /* 11 Dec (Alfred: "move all to supabase ... everything within 0.2 s"): order / delivery buttons saved here first, same rules and messages as Apps Script.
    WhatsApp messages and the PowerPro release go to the outbox as jobs ('notify' = Apps Script notify_ with these arguments, 'release' = release_),
@@ -1476,7 +1521,7 @@ async function checkStart(tok: unknown, locIn: unknown) {
     const K = (await tx`select id, status, location from checks`) as unknown as Row[];
     const ex = K.find((k) => k.status === "open" && locName(k.location).toUpperCase() === loc.toUpperCase()); if (ex) return String(ex.id);
     const [C, B] = await Promise.all([rows("Cartons"), rows("Batches")]), exp = expAt(C, bmapOf(B), loc);
-    const pre = "SC" + todayIso().slice(2).replace(/-/g, "") + "-", n = K.filter((k) => String(k.id).indexOf(pre) === 0).length + 1, cid = pre + ("0" + n).slice(-2);
+    const pre = "SC" + todayIso().slice(2).replace(/-/g, "") + "-", n = K.filter((k) => String(k.id).indexOf(pre) === 0).reduce((m, k) => Math.max(m, Number(String(k.id).slice(pre.length)) || 0), 0) + 1, cid = pre + ("0" + n).slice(-2);
     await insRows(tx, "checks", [{ id: cid, status: "open", location: loc, startedBy: u.name, startedAt: stamp(), expected: exp.join(" "), doneBy: "", doneAt: "", report: "", note: "", resolved: "" }], v);
     await logRow(tx, u.name, "stock check start", cid, exp.length + " expected", v);
     return cid;
@@ -1507,7 +1552,7 @@ async function checkFinish(tok: unknown, idIn: unknown, noteIn: unknown) {
     const v = Date.now();
     const k = ((await tx`select * from checks where id = ${id} for update`) as unknown as Row[])[0]; if (!k) throw new UserErr("Stock check not found.");
     if (k.status !== "open") throw new UserErr("This stock check is already finished.");
-    const [C0, B, CAT0, S0] = await Promise.all([rows("Cartons"), rows("Batches"), cfg("catalog"), tx`select "check", carton, "by", at, verdict from checkscans where "check" = ${id} order by (sheet_row < 0), abs(sheet_row)`]);
+    const [C0, B, CAT0, S0, D] = await Promise.all([rows("Cartons"), rows("Batches"), cfg("catalog"), tx`select "check", carton, "by", at, verdict from checkscans where "check" = ${id} order by (sheet_row < 0), abs(sheet_row)`, rows("Deliveries")]);
     const bs = bmapOf(B), CAT: Row[] = CAT0 || [], S = S0 as unknown as Row[];
     const C = C0.map((c) => Object.assign({}, c)), byId: Record<string, Row> = {}; C.forEach((c) => { byId[c.carton] = c; });
     const loc = locName(k.location), swaps: Row[] = [];
@@ -1524,20 +1569,21 @@ async function checkFinish(tok: unknown, idIn: unknown, noteIn: unknown) {
       }
       if (swaps.length) k.expected = exp.join(" ");
     }
-    const sm = checkSum(k, C, bs, CAT, S, false), at = stamp();
+    const sm = checkSum(k, C, bs, CAT, S, false, D), at = stamp(), held = sm.missing.filter((m: Row) => m.held), lost = sm.missing.filter((m: Row) => !m.held);
     const text = ["🧊 *BEKU STOCK CHECK* – " + loc, "Counted by " + tc(u.name) + " · " + at.slice(0, 16), "",
-      (sm.missing.length || sm.odd.length ? "⚠️ " : "✅ ") + "*" + sm.found + " of " + sm.expected + " cartons found*", ""]
-      .concat(sm.products.map((p: Row) => (p.found === p.exp ? "✓ " : "✗ ") + tc(p.name) + ": " + p.found + " / " + p.exp))
+      (lost.length || sm.odd.length ? "⚠️ " : "✅ ") + "*" + sm.found + " of " + sm.expected + " cartons found*" + (held.length ? " + " + held.length + " set aside for released orders" : ""), ""]
+      .concat(sm.products.map((p: Row) => (p.found + (p.held || 0) === p.exp ? "✓ " : "✗ ") + tc(p.name) + ": " + p.found + " / " + p.exp + (p.held ? " (+" + p.held + " set aside)" : "")))
       .concat(swaps.length ? ["", "🔁 *Corrected (" + swaps.length + ")* – PowerPro took a different carton than the system picked:"].concat(swaps.map((w) => "• " + w.here + " is here; " + w.gone + " was delivered (" + w.delivery + ")")) : [])
-      .concat(sm.missing.length ? ["", "❌ *Missing (" + sm.missing.length + ")*"].concat(sm.missing.map((m: Row) => "• " + m.carton + " · " + tc(m.name))) : [])
+      .concat(held.length ? ["", "📦 *Set aside for released orders (" + held.length + ")* – not missing, PowerPro keeps them aside until delivery:"].concat(held.map((m: Row) => "• " + m.carton + " · " + tc(m.name) + " → " + m.held.ref + (m.held.date ? " (" + m.held.date + ")" : ""))) : [])
+      .concat(lost.length ? ["", "❌ *Missing (" + lost.length + ")*"].concat(lost.map((m: Row) => "• " + m.carton + " · " + tc(m.name))) : [])
       .concat(sm.odd.length ? ["", "⚠️ *Should not be here (" + sm.odd.length + ")*"].concat(sm.odd.map((o: Row) => "• " + o.carton + " · " + (o.name === "?" ? "unknown" : tc(o.name)) + " · system: " + o.status + (o.delivery ? " " + o.delivery : ""))) : [])
       .concat(sm.expired.length ? ["", "📅 *Expired, take out (" + sm.expired.length + ")*"].concat(sm.expired.map((x: string) => "• " + x)) : [])
       .concat(note ? ["", "Note: " + note] : []).concat(["", "Ref " + id]).join("\n");
     const ch: Row = { status: "done", doneBy: u.name, doneAt: at, report: text, note: note }; if (swaps.length) ch.expected = k.expected;
     await setRow(tx, "checks", id, ch, v);
-    await jobRow(tx, { job: "notify", a: ["stockcheck", id, "", text, sm.missing.map((m: Row) => m.carton).join(" "), ""] });
+    await jobRow(tx, { job: "notify", a: ["stockcheck", id, "", text, lost.map((m: Row) => m.carton).join(" "), ""] });
     await logRow(tx, u.name, "stock check done", id, sm.found + "/" + sm.expected, v);
-    const res = checkSum(Object.assign({}, k, ch), C, bs, CAT, S, isMgr(u)); res.report = text; res.queued = true; return res;
+    const res = checkSum(Object.assign({}, k, ch), C, bs, CAT, S, isMgr(u), D); res.report = text; res.queued = true; return res;
   });
   pullSoon();
   return out;
