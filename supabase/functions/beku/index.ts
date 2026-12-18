@@ -589,7 +589,7 @@ function checkSum(k: Row, C: Row[], bs: Record<string, Row>, CAT: Row[], S: Row[
      not yet delivered order needs are shown as set aside for that order (oldest made first), not as missing. */
   const skuC = (cid: string) => { const c = byId[cid], b = c && bs[c.batch]; return b ? String(b.sku) : ""; };
   const madeC = (cid: string) => { const c = byId[cid], b = c && bs[c.batch]; return b ? isoOf(b.made) : ""; };
-  odd.forEach((o) => { const c = byId[o.carton]; if (!c || c.status !== "sent" || !c.delivery) return; const m = missing.find((x) => !x.swap && skuC(x.carton) === skuC(o.carton)); if (m) m.swap = o.carton; });
+  odd.forEach((o) => { const c = byId[o.carton]; if (!c || c.status !== "sent" || !c.delivery) return; const m = missing.find((x) => !x.swap && x.status !== "sent" && skuC(x.carton) === skuC(o.carton)); if (m) m.swap = o.carton; });
   const heldBy: Record<string, Row> = {};
   if (isWh(locName(k.location)) && D) {
     D.filter((d) => d.status === "open" && d.releasedAt && !d.deliveredAt && d.bulk !== "split")
@@ -599,15 +599,21 @@ function checkSum(k: Row, C: Row[], bs: Record<string, Row>, CAT: Row[], S: Row[
           .forEach((m) => { if (n <= 0) return; n--; m.held = { id: d.id, ref: String(d.invoice || d.ref || d.id), cust: String(d.customer || ""), date: d.deliveryDate ? dmy(isoOf(d.deliveryDate)) : "" }; heldBy[m.carton] = m.held; });
       }));
   }
-  Object.keys(prod).forEach((x) => { const p = prod[x]; p.held = p.ids.filter((i: Row) => !i.f && heldBy[i.c]).length; p.ids.forEach((i: Row) => { if (!i.f && heldBy[i.c]) i.h = heldBy[i.c].ref; }); });
+  /* 18 Dec (review): a carton of the count that has since left with an order (delivery photo, or the records were corrected) is not missing:
+     it is shown with the invoice it went out on, and can't be marked lost. */
+  const goneBy: Record<string, Row> = {};
+  missing.forEach((m) => { const c = byId[m.carton]; if (m.swap || m.held || !c || c.status !== "sent" || !c.delivery) return; const d = (D || []).find((x) => x.id === c.delivery);
+    m.gone = { id: String(c.delivery), ref: d ? String(d.invoice || d.ref || d.id) : String(c.delivery), cust: d ? String(d.customer || "") : "" }; goneBy[m.carton] = m.gone; });
+  Object.keys(prod).forEach((x) => { const p = prod[x]; p.held = p.ids.filter((i: Row) => !i.f && heldBy[i.c]).length; p.gone = p.ids.filter((i: Row) => !i.f && goneBy[i.c]).length;
+    p.ids.forEach((i: Row) => { if (!i.f && heldBy[i.c]) i.h = heldBy[i.c].ref; if (!i.f && goneBy[i.c]) i.g = goneBy[i.c].ref; }); });
   // 11 Dec (Alfred): card on top of the check: each carton, found or not, shelf life left and orange-sticker status (PowerPro only)
   const wh = isWh(locName(k.location)), SM = wh ? stickerMap(C, bs, CAT) : {};
   const cards = exp.map((cid) => { const c = byId[cid], b = c ? bs[c.batch] : undefined; const bb = b ? String(b.bestBefore) : "", m = b ? isoOf(b.made) : "";
     return { carton: cid, name: b ? nm(b.sku) || b.name : "?", ctype: b ? b.ctype : "", found: !!seen[cid], status: c ? c.status : "?", made: m ? dmy(m) : "", bb: bb ? dmy(bb) : "",
-      left: bb ? daysTo(bb) : null, need: SM[cid] ? SM[cid].need : 0, why: SM[cid] ? SM[cid].why : "", have: c ? stickHave(c.sticker) : 0, held: heldBy[cid] ? heldBy[cid].ref : "" }; });
+      left: bb ? daysTo(bb) : null, need: SM[cid] ? SM[cid].need : 0, why: SM[cid] ? SM[cid].why : "", have: c ? stickHave(c.sticker) : 0, held: heldBy[cid] ? heldBy[cid].ref : "", gone: goneBy[cid] ? goneBy[cid].ref : "" }; });
   return { id: k.id, status: k.status, startedBy: k.startedBy, startedAt: String(k.startedAt), doneBy: k.doneBy, doneAt: String(k.doneAt || ""), expected: exp.length, cards: cards, wh: wh,
     found: exp.length - missing.length, scanned: scans.length, products: Object.keys(prod).map((x) => prod[x]).sort((a, b) => String(a.sku).localeCompare(String(b.sku))),
-    missing: missing, odd: odd, expired: expired, resolved: k.resolved ? JSON.parse(k.resolved) : {}, mgr: mgr, loc: locName(k.location), held: missing.filter((m) => m.held).length, v2: true };
+    missing: missing, odd: odd, expired: expired, resolved: k.resolved ? JSON.parse(k.resolved) : {}, mgr: mgr, loc: locName(k.location), held: missing.filter((m) => m.held).length, gone: missing.filter((m) => m.gone).length, v2: true };
 }
 /* 8 Dec: instant check for a scanned carton (transfer load/receive, stock check). Same rules as Apps Script transferScan / checkScan;
    only for showing ✓ / ✗ at once. Apps Script still saves and has the last word. */
@@ -1151,6 +1157,8 @@ async function health(tok: unknown) {
   const out: Row[] = [], add = (level: string, text: string, link = "") => out.push({ level, text, link });
   const H = (await cfg("health")) || {};
   if (H.sync && H.sync.ok === false) add("red", "Copy between the sheet and the app is failing since " + String(H.sync.since || H.sync.at).slice(0, 16) + ": " + String(H.sync.detail || "").slice(0, 200) + ". Screens may show old data. Tell Claude.");
+  /* the sheet job says "still running" once an hour (Apps Script V134). Nothing for 100 minutes = the job itself has stopped (script blocked, Google account, quota) */
+  if (H.sync && H.sync.ok !== false && H.sync.sent) { const t = Date.parse(String(H.sync.sent).replace(" ", "T") + "Z"); if (t && Date.now() + 8 * 3600e3 - t > 100 * 60000) add("red", "The job that copies between the sheet and the app has not run since " + String(H.sync.sent).slice(0, 16) + ". Orders from the bot, PowerPro photos and WhatsApp reports are not moving. Tell Claude."); }
   if (H.check && H.check.ok === false && String(H.check.at || "") >= stamp().slice(0, 10)) add("orange", "Last night's sheet vs app check found differences (" + String(H.check.detail || "").slice(0, 200) + "). They were re-sent; tell Claude if this shows again tomorrow.");
   const [D, T, K, ob, pk] = await Promise.all([rows("Deliveries"), rows("Transfers"), rows("Checks"),
     sql`select count(*)::int n, min(at) a from outbox where not done and at < now() - interval '15 minutes'`,
@@ -1560,7 +1568,7 @@ async function checkFinish(tok: unknown, idIn: unknown, noteIn: unknown) {
       const skuOf = (x: string) => { const c = byId[x], b = c && bs[c.batch]; return b ? b.sku : ""; };
       const sm0 = checkSum(k, C, bs, CAT, S, false), miss = sm0.missing.slice(); let exp = String(k.expected || "").split(" ").filter(Boolean);
       for (const o of sm0.odd.filter((o: Row) => byId[o.carton] && byId[o.carton].status === "sent" && byId[o.carton].delivery)) {
-        const i = miss.findIndex((m: Row) => skuOf(m.carton) === skuOf(o.carton)); if (i < 0) continue;
+        const i = miss.findIndex((m: Row) => m.status !== "sent" && skuOf(m.carton) === skuOf(o.carton)); if (i < 0) continue;
         const m = miss.splice(i, 1)[0], co = byId[o.carton], cm = byId[m.carton], dl = co.delivery, at = stamp();
         Object.assign(cm, { status: "sent", delivery: dl, location: co.location, updatedAt: at }); await setRow(tx, "cartons", cm.carton, { status: "sent", delivery: dl, location: co.location, updatedAt: at }, v);
         Object.assign(co, { status: "packed", delivery: "", location: loc, updatedAt: at }); await setRow(tx, "cartons", co.carton, { status: "packed", delivery: "", location: loc, updatedAt: at }, v);
@@ -1569,12 +1577,13 @@ async function checkFinish(tok: unknown, idIn: unknown, noteIn: unknown) {
       }
       if (swaps.length) k.expected = exp.join(" ");
     }
-    const sm = checkSum(k, C, bs, CAT, S, false, D), at = stamp(), held = sm.missing.filter((m: Row) => m.held), lost = sm.missing.filter((m: Row) => !m.held);
+    const sm = checkSum(k, C, bs, CAT, S, false, D), at = stamp(), held = sm.missing.filter((m: Row) => m.held), gone = sm.missing.filter((m: Row) => m.gone), lost = sm.missing.filter((m: Row) => !m.held && !m.gone);
     const text = ["🧊 *BEKU STOCK CHECK* – " + loc, "Counted by " + tc(u.name) + " · " + at.slice(0, 16), "",
-      (lost.length || sm.odd.length ? "⚠️ " : "✅ ") + "*" + sm.found + " of " + sm.expected + " cartons found*" + (held.length ? " + " + held.length + " set aside for released orders" : ""), ""]
-      .concat(sm.products.map((p: Row) => (p.found + (p.held || 0) === p.exp ? "✓ " : "✗ ") + tc(p.name) + ": " + p.found + " / " + p.exp + (p.held ? " (+" + p.held + " set aside)" : "")))
+      (lost.length || sm.odd.length ? "⚠️ " : "✅ ") + "*" + sm.found + " of " + sm.expected + " cartons found*" + (held.length ? " + " + held.length + " set aside for released orders" : "") + (gone.length ? " + " + gone.length + " delivered during the count" : ""), ""]
+      .concat(sm.products.map((p: Row) => (p.found + (p.held || 0) + (p.gone || 0) === p.exp ? "✓ " : "✗ ") + tc(p.name) + ": " + p.found + " / " + p.exp + (p.held ? " (+" + p.held + " set aside)" : "") + (p.gone ? " (+" + p.gone + " delivered)" : "")))
       .concat(swaps.length ? ["", "🔁 *Corrected (" + swaps.length + ")* – PowerPro took a different carton than the system picked:"].concat(swaps.map((w) => "• " + w.here + " is here; " + w.gone + " was delivered (" + w.delivery + ")")) : [])
       .concat(held.length ? ["", "📦 *Set aside for released orders (" + held.length + ")* – not missing, PowerPro keeps them aside until delivery:"].concat(held.map((m: Row) => "• " + m.carton + " · " + tc(m.name) + " → " + m.held.ref + (m.held.date ? " (" + m.held.date + ")" : ""))) : [])
+      .concat(gone.length ? ["", "🚚 *Delivered during the count (" + gone.length + ")* – not missing:"].concat(gone.map((m: Row) => "• " + m.carton + " · " + tc(m.name) + " → " + m.gone.ref)) : [])
       .concat(lost.length ? ["", "❌ *Missing (" + lost.length + ")*"].concat(lost.map((m: Row) => "• " + m.carton + " · " + tc(m.name))) : [])
       .concat(sm.odd.length ? ["", "⚠️ *Should not be here (" + sm.odd.length + ")*"].concat(sm.odd.map((o: Row) => "• " + o.carton + " · " + (o.name === "?" ? "unknown" : tc(o.name)) + " · system: " + o.status + (o.delivery ? " " + o.delivery : ""))) : [])
       .concat(sm.expired.length ? ["", "📅 *Expired, take out (" + sm.expired.length + ")*"].concat(sm.expired.map((x: string) => "• " + x)) : [])
