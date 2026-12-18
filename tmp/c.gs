@@ -1606,7 +1606,7 @@ function proofBackfill_() {
 function proofCartons_(cell) {
   const ids = proofIds_(cell).slice(0, 10), key = props_().getProperty('ANTHROPIC_KEY'); if (!ids.length || !key) return [];
   try {
-    const content = []; ids.forEach((id, k) => { try { const b = DriveApp.getFileById(id).getBlob(), by = b.getBytes(); if (by.length > 4500000) return;
+    const content = []; let tot = 0; ids.forEach((id, k) => { try { const b = DriveApp.getFileById(id).getBlob(), by = b.getBytes(); if (by.length > 3500000 || tot + by.length > 20000000) return; tot += by.length;
       content.push({ type: 'text', text: 'Photo ' + (k + 1) + ':' }, { type: 'image', source: { type: 'base64', media_type: /png/i.test(b.getContentType() || '') ? 'image/png' : 'image/jpeg', data: Utilities.base64Encode(by) } }); } catch (e) {} });
     if (!content.length) return [];
     content.push({ type: 'text', text: 'Reply with the JSON only.' });
@@ -1649,25 +1649,37 @@ function proofs_() {
       else { const c = alls.filter(x => (x.parent ? String((rows_('Deliveries').find(p => p.id === x.parent) || {}).invoice || '').toUpperCase() === kInv : String(x.invoice || x.ref).toUpperCase() === kInv)); const rel = c.filter(x => x.parent && x.status === 'open' && x.releasedAt); d = c.length === 1 ? c[0] : rel.length === 1 ? rel[0] : null; if (!d && c.length > 1) { mark('which lot? ask for ' + kInv + ' L1/L2…'); continue; } }
       if (!d) { mark('no matching invoice'); continue; }
       if (d.status === 'sent') { const add = proofIds_(v[r][cPh]).filter(i => proofIds_(d.proof).indexOf(i) < 0); if (add.length && d.sentBy === 'PowerPro') { d.proof = (String(d.proof || '') + ' ' + add.map(i => 'https://drive.google.com/file/d/' + i + '/view').join(' ')).trim(); setRow_('Deliveries', d._row, d); mark('photo added'); } else mark('already delivered'); continue; }   // V91: a later photo for the same invoice is added
+      /* V134 (review): reading the photos can take a minute. Only one run works on an order at a time (10 minutes), the photos read are the whole
+         burst PowerPro sent, and the order and cartons are read again under the lock after the read, so two runs can never take stock twice. */
+      const gk = 'pfr_' + d.id; if (ch.get(gk)) continue; ch.put(gk, '1', 600);
+      const burst = proofBurst_(String(v[r][cPh] || ''), d, alls), seenIds = proofCartons_(burst), idd = [], offP = [];
+      const lock = wlock_(); lock.waitLock(25000);
+      let got = [], short = [], at = '', nId = 0;
+      try {
+      delete MEMO_.Deliveries; delete MEMO_.Cartons;
+      if (String(sh.getRange(r + 1, cPr + 1).getValue() || '').trim()) continue;
+      d = rows_('Deliveries').find(x => x.id === d.id); if (!d || d.status === 'cancelled') { mark('no matching invoice'); continue; }
+      if (d.status === 'sent') { mark('already delivered'); continue; }
       let need = []; try { need = JSON.parse(d.need || '[]').filter(i => !i.sample); } catch (e) {}
-      const cs = rows_('Cartons').filter(c => c.status === 'packed' && isWh_(locName_(c.location)) && bs[c.batch] && bs[c.batch].status !== 'cancelled');
-      const got = [], short = [], asd = aside_(d);   // V133: cartons PowerPro set aside for this order (not counted at a check after the release) go first
+      const all0 = rows_('Cartons'), cs = all0.filter(c => c.status === 'packed' && isWh_(locName_(c.location)) && bs[c.batch] && bs[c.batch].status !== 'cancelled');
+      const asd = aside_(d);   // V133: cartons PowerPro set aside for this order (not counted at a check after the release) go first
       /* V133 (Alfred 18 Dec: "u try to read from the delivered photos ... those we couldn't we just leave it as carton id unidentified"):
          carton numbers readable on PowerPro's photos are the ones that left; the rest are taken by product (set aside, stickered, oldest) and counted as not identified. */
-      const seenIds = proofCartons_(v[r][cPh]), idd = [];
       need.forEach(i => { let n = +i.n || 0; seenIds.forEach(id => { if (n <= 0) return; const c = cs.find(x => x.carton === id && bs[x.batch].sku === i.sku && got.indexOf(x) < 0); if (c) { got.push(c); idd.push(c.carton); n--; } }); i._left = n; });
       need.forEach(i => {
         const pool = cs.filter(c => bs[c.batch].sku === i.sku && got.indexOf(c) < 0).sort((a, b) => ((asd[b.carton] ? 1 : 0) - (asd[a.carton] ? 1 : 0)) || ((b.sticker ? 1 : 0) - (a.sticker ? 1 : 0)) || ((isOld_(bs[b.batch]) ? 1 : 0) - (isOld_(bs[a.batch]) ? 1 : 0)) || String(bs[a.batch].made).localeCompare(String(bs[b.batch].made)) || String(a.carton).localeCompare(String(b.carton)));
         const want = i._left == null ? (+i.n || 0) : i._left; const take = pool.slice(0, want); take.forEach(c => got.push(c)); if (take.length < want) short.push(tc_(i.name) + ' short ' + (want - take.length));
       });
       got.forEach(c => { c.status = 'sent'; c.delivery = d.id; c.location = d.customer; c.updatedAt = stamp_(); setRow_('Cartons', c._row, c); });
-      const at = String(v[r][cAt] || '') ? stamp_() : stamp_(), nId = got.length - idd.length;
+      seenIds.forEach(id => { if (idd.indexOf(id) < 0) offP.push(id); });   // on a photo but not this order's product in warehouse stock (other order's carton, already recorded out, misread)
+      at = stamp_(); nId = got.length - idd.length;
       const idNote = (idd.length ? 'Carton no. read from the photos: ' + idd.join(' ') + '. ' : '') + (nId ? nId + ' carton no. not identified (not on the photos): stock taken by product, set-aside / stickered / oldest first.' : '');
       d.status = 'sent'; d.sentBy = 'PowerPro'; d.sentAt = at; d.deliveredBy = 'PowerPro'; d.deliveredAt = at; d.deliveredNote = clean_((short.length ? 'Stock short: ' + short.join(', ') + '. ' : '') + idNote, 300);
-      d.proof = proofBurst_(String(v[r][cPh] || ''), d, alls); d.packedAt = d.packedAt || at; d.cartons = got.length; setRow_('Deliveries', d._row, d);
-      log_('PowerPro', 'delivered (photo)', d.id, got.length + ' cartons' + (short.length ? ' · ' + short.join(', ') : ''));
-      notify_('delivered', d.invoice || d.ref, d.customer, ['🏁 *DELIVERED* – ' + (d.invoice || d.ref), 'Customer: *' + d.customer + '*', 'By PowerPro · ' + at.slice(0, 16), got.length + ' cartons taken from the warehouse' + (idd.length ? ' (' + idd.length + ' carton no. read from the photos' + (nId ? ', ' + nId + ' not identified' : '') + ')' : ' (carton no. not identified on the photos)')].concat(short.length ? ['⚠️ ' + short.join(', ')] : []).concat(d.proof ? ['Photos (' + (proofIds_(d.proof).length || 1) + '): https://chaleurpatisserie-ops.github.io/chaleur-app/beku.html#send/' + encodeURIComponent(d.id)] : [])   /* V111 (Alfred 12 Dec): one link to the order's Delivery proof in the app, not one Drive link per photo */.join('\n'), got.map(c => c.carton).join(' '), '', d.proof || '', '', d.group || '');
+      d.proof = burst; d.packedAt = d.packedAt || at; d.cartons = got.length; setRow_('Deliveries', d._row, d);
+      log_('PowerPro', 'delivered (photo)', d.id, got.length + ' cartons' + (short.length ? ' · ' + short.join(', ') : '') + (idd.length ? ' · read on photos: ' + idd.join(' ') : '') + (offP.length ? ' · on photos but not taken: ' + offP.join(' ') : ''));
       mark('done ' + got.length + ' cartons' + (short.length ? ' · ' + short.join(', ') : ''));
+      } finally { lock.releaseLock(); ch.remove(gk); }
+      notify_('delivered', d.invoice || d.ref, d.customer, ['🏁 *DELIVERED* – ' + (d.invoice || d.ref), 'Customer: *' + d.customer + '*', 'By PowerPro · ' + at.slice(0, 16), got.length + ' cartons taken from the warehouse' + (idd.length ? ' (' + idd.length + ' carton no. read from the photos' + (nId ? ', ' + nId + ' not identified' : '') + ')' : ' (carton no. not identified on the photos)')].concat(short.length ? ['⚠️ ' + short.join(', ')] : []).concat(d.proof ? ['Photos (' + (proofIds_(d.proof).length || 1) + '): https://chaleurpatisserie-ops.github.io/chaleur-app/beku.html#send/' + encodeURIComponent(d.id)] : [])   /* V111 (Alfred 12 Dec): one link to the order's Delivery proof in the app, not one Drive link per photo */.join('\n'), got.map(c => c.carton).join(' '), '', d.proof || '', '', d.group || '');
     }
   } catch (e) { try { log_('system', 'proofs failed', '', String(e && e.message || e)); } catch (x) {} }
   finally { FRESH_ = was; }
@@ -2336,8 +2348,8 @@ function sbHealth_(kind, ok, detail) {
   const p = props_(); let h = {}; try { h = JSON.parse(p.getProperty('SB_HEALTH') || '{}'); } catch (e) {}
   const was = h[kind] || {}, now = stamp_();
   const nu = ok ? { ok: true, at: now } : { ok: false, at: now, since: was.ok === false ? (was.since || now) : now, detail: String(detail || '').slice(0, 600) };
-  const changed = !!was.ok !== !!nu.ok || (!ok && (was.detail !== nu.detail || String(was.sent || '') < addMin_(now, -60)));
-  if (!ok) nu.sent = changed ? now : was.sent; h[kind] = nu; p.setProperty('SB_HEALTH', JSON.stringify(h));
+  const changed = !!was.ok !== !!nu.ok || (!ok && was.detail !== nu.detail) || String(was.sent || '') < addMin_(now, -60);   // V134: also once an hour while fine (heartbeat)
+  nu.sent = changed ? now : was.sent; h[kind] = nu; p.setProperty('SB_HEALTH', JSON.stringify(h));
   if (!changed && was.at) return;
   const cf = sbConf_(); if (!cf) return; try { sbRpc_(cf, 'config', 'k', [{ k: 'health', v: JSON.stringify(h) }], Date.now()); } catch (e) {}
 }
@@ -3158,13 +3170,14 @@ function warmUp() {
   console.log('warm ' + (Date.now() - t) + ' ms ' + done.join(','));
 }
 /* V133 (18 Dec): T261217-01 had all 29 cartons scanned in at PowerPro but was never closed, so it stayed "on the way" and its received report never went.
-   A sent transfer with nothing left in transit and at least one carton scanned in closes by itself 30 minutes after it was sent. */
+   A sent transfer with nothing left in transit and at least one carton scanned in closes by itself 30 minutes after the last carton was scanned in. */
 function xferAutoClose_() {
   const T = rows_('Transfers').filter(t => t.status === 'sent' && tsS_(t.sentAt) && tsS_(t.sentAt) < addMin_(stamp_(), -30)); if (!T.length) return 0;
   const cs = rows_('Cartons'), L = rows_('Log'); let n = 0;
   T.forEach(t => {
     if (cs.some(c => c.delivery === t.id && c.status === 'transit')) return;
     const rec = L.filter(l => l.action === 'transfer receive' && l.ref === t.id); if (!rec.length) return;
+    if (!(tsS_(rec[rec.length - 1].at) < addMin_(stamp_(), -30))) return;   // V134: 30 minutes after the last scan, so the receiver can still add the signed list and a note
     const lock = wlock_(); if (!lock.tryLock(10000)) return;
     try {
       delete MEMO_.Transfers; const x = rows_('Transfers').find(y => y.id === t.id); if (!x || x.status !== 'sent') return;
