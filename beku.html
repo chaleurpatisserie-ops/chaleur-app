@@ -2623,8 +2623,9 @@ window.addEventListener('hashchange', () => route());
    managers get Menu > Activity with everything. ---------------- */
 function byW(n) { const s = String(n || '').trim(); if (!s) return ''; if (/^powerpro$/i.test(s)) return 'Claude'; if (/claude|^(system|backcheck|recheck|bot)$/i.test(s)) return 'Claude'; return title(s); }
 const ACT_T = { 'photo 1': 'carton photo', 'photo 2': 'carton photo (2nd)', 'transfer receive': 'scanned in', 'pick': 'scanned to send', 'new batch': 'new batch', 'close batch': 'packing done', 'cancel batch': 'cancelled batch', 'confirm order': 'confirmed order', 'delivery from order': 'order added from invoice', 'delivery updated from order': 'order updated from invoice', 'transfer new': 'started transfer', 'transfer send': 'sent transfer', 'transfer close': 'closed transfer', 'transfer close (all received)': 'transfer closed (all in)', 'transfer cancel': 'cancelled transfer', 'transfer photo': 'transfer photo', 'transfer stock photo': 'stock photo', 'release to PowerPro': 'released to PowerPro', 'send delivery': 'sent', 'delivered (photo)': 'delivered (PowerPro photo)', 'ready queued': 'marked ready', 'paid queued': 'marked paid', 'draft edit queued': 'edited bot draft', 'photo flag': 'photo check flagged', 'photo check ok': 'photo check OK', 'printed': 'printed stickers', 'reprint': 'reprinted sticker', 'stock check start': 'started stock check', 'stock check done': 'finished stock check', 'void': 'voided labels', 'unpack': 'unpacked', 'lot add': 'added a lot', 'date set': 'set delivery date', 'delivery photo held': 'PowerPro photo held (lot due later)' };
+const ctnRoot = r => /^[A-Z0-9]+-\d{6}-[A-Z]-\d+$/i.test(String(r)) ? String(r).replace(/-\d+$/, '') : String(r);   // carton no. -> its batch (D261215-03 stays as it is)
 function actGroups(rows) {   // same person + same action on the same thing within 90 min = one line (a batch of 10 carton photos)
-  const G = []; rows.forEach(r => { const k = r.who + '|' + r.action + '|' + String(r.ref).replace(/-\d{2}$/, ''), g = G[G.length - 1];
+  const G = []; rows.forEach(r => { const k = r.who + '|' + r.action + '|' + ctnRoot(r.ref), g = G[G.length - 1];
     if (g && g.k === k && g.at.slice(0, 10) === r.at.slice(0, 10) && Math.abs(Date.parse(g.last.replace(' ', 'T')) - Date.parse(r.at.replace(' ', 'T'))) < 90 * 60000) { g.n++; g.last = r.at; if (g.d.length < 3 && r.detail && g.d.indexOf(r.detail) < 0) g.d.push(r.detail); if (g.refs.indexOf(r.ref) < 0) g.refs.push(r.ref); return; }
     G.push({ k: k, at: r.at, last: r.at, who: r.who, action: r.action, ref: r.ref, refs: [r.ref], n: 1, d: r.detail ? [r.detail] : [] }); });
   return G;
@@ -2632,7 +2633,7 @@ function actGroups(rows) {   // same person + same action on the same thing with
 function actHtml(rows, inItem) {
   return actGroups(rows).map(g => { const w = byW(g.who) || 'Unknown', cl = /^Claude/.test(w);
     const det = g.d.filter(x => !/^\s*[{[]/.test(x)).map(x => x.length > 120 ? x.slice(0, 120) + '…' : x).join(' · ');
-    const ref = g.n > 1 && g.refs.length > 1 ? String(g.ref).replace(/-\d{2}$/, '') : g.ref;
+    const ref = g.n > 1 && g.refs.length > 1 ? ctnRoot(g.ref) : g.ref;
     return '<div class="wrw"><span class="wpl' + (cl ? ' cl' : '') + '">' + esc(w) + '</span><div style="flex:1;min-width:0"><b>' + esc(ACT_T[g.action] || g.action) + (g.n > 1 ? ' ×' + g.n : '') + '</b>' +
       (ref && String(ref).toUpperCase() !== String(inItem || '').toUpperCase() ? ' · <span style="color:var(--muted)">' + esc(ref) + '</span>' : '') + '<div class="sub" style="font-size:12px">' + esc(dmyIso(g.at.slice(0, 10)).slice(0, 5) + ' ' + (g.n > 1 && g.last.slice(11, 16) !== g.at.slice(11, 16) ? g.last.slice(11, 16) + '–' : '') + g.at.slice(11, 16)) + (det ? ' · ' + esc(det) : '') + '</div></div></div>'; }).join('');
 }
