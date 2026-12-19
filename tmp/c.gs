@@ -3257,3 +3257,10 @@ function relVintage1219() {
   finally { user_name_ = 'system'; relMgr_ = false; lock.releaseLock(); }
   Logger.log('sync ' + JSON.stringify(sbSync()).slice(0, 300));
 }
+/* 19 Dec 7:19 PM (Alfred's card: "Switch to Paid first"): Vintage Coffee release rule Manual only -> Paid first, logged as ALFRED (via Claude) */
+function ruleVintage1219() {
+  const R = rules_(), k = 'VINTAGE COFFEE'; Logger.log('before ' + JSON.stringify(R));
+  delete R[k]; props_().setProperty('REL_RULES', JSON.stringify(R)); REL_CHG_ = true;
+  log_('ALFRED (via Claude)', 'release rule', k, 'paid'); CacheService.getScriptCache().remove('rel');
+  Logger.log('after ' + JSON.stringify(rules_()) + ' rule=' + custRule_(k)); Logger.log('sync ' + JSON.stringify(sbSync()).slice(0, 300));
+}
