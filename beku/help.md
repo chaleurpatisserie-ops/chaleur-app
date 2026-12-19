@@ -210,9 +210,6 @@ In this help chat, tap "Report a problem". A manager sees your question and the 
 
 # FAQ
 
-### Why is an invoice already paid when nobody tapped Mark paid?
-The bot recorded it. When a customer's receipt matches the invoice balance exactly, is paid to Chaleur Atelier F&B at HLB with a new bank ref, and the Hong Leong credit email has arrived, the bot records the payment in Bukku with the receipt attached and posts "✅ Auto-recorded" in the management group. Anything that doesn't match exactly still waits for you on the Pay page.
-
 - **A customer complained in their group, where do I see it?** Orders > Chats. It is on top under Needs a person until someone taps Done.
 The help chat shows these as tappable questions. "### Big topic" is a coloured card; "#### Smaller topic" and "##### Smaller again" open inside it; "- question" lines sit under the last heading. Everything below this heading is for the chat buttons only.
 
@@ -236,6 +233,7 @@ The help chat shows these as tappable questions. "### Big topic" is a coloured c
 ### Payments
 #### Marking paid
 - How do I mark an invoice paid?
+- Why is an invoice already paid when nobody tapped Mark paid?
 - Which reference number do I type?
 - What must the receipt show?
 - The customer sent the receipt in the group. What do I do?
