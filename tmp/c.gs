@@ -1382,9 +1382,12 @@ function relTry_(d, pl, live, force, all, orders, doIt) {
   if (!d.confirmedAt || !d.need) return 'The order is not confirmed yet.';
   const dd = isoOf_(d.deliveryDate);
   if (!force) {   // part 1 (Alfred 8 Dec): no separate date confirm. Automatic release from 6 PM the day before delivery (at once if the date is today or past).
-    if (!dd) return 'No delivery date yet. Set the date, or use Send from PowerPro.';
+    /* V136 (Alfred 19 Dec, Vintage Coffee INV-2612032: "order paid and confirm but not released" / "should be released to powerpro for delivery already"):
+       an order with no delivery date no longer waits. It is released as soon as it is paid and PowerPro holds it, for the next working day (Mon-Fri). */
+    if (dd) {
     const eve = addDays_(dd, -1), td = todayIso_(), hr = +Utilities.formatDate(new Date(), TZ, 'H');
     if (td < eve || (td === eve && hr < 18)) return 'Goes to PowerPro automatically ' + (td === eve ? 'today' : dmy_(eve)) + ' at 6 PM.';
+    }
   }
   const rule = custRule_(d.customer);
   if (rule === 'manual' && !force) return 'Rule for this customer: manual only (use the Send from PowerPro button).';
@@ -1395,9 +1398,10 @@ function relTry_(d, pl, live, force, all, orders, doIt) {
     const ready = x => { const q = pl.per[x.id]; return !!x.releasedAt || !!(q && ((q.source === 'wh' && q.whReady) || (q.source === 'hq' && q.hqReady))); };
     if (sibs.length < 2 || !sibs.every(ready)) return 'Waiting: the other part of this split order is not ready yet (nothing leaves early).';
   }
-  if (rule !== 'credit' && !(force && relMgr_)) { const pk = String(par ? par.invoice || '' : d.invoice || d.ref); const o = orders.find(x => x.invoice === pk || (x.web && x.web === pk)); if (!o || !/^(paid|bank credit seen)/i.test(String(o.paid || ''))) return 'Not paid yet (this customer pays first).'; /* 8 Dec: bot v52 "Bank credit seen" = Hong Leong credit matched to exactly one unpaid invoice */ }
+  if (rule !== 'credit' && !(force && relMgr_)) { const pk = String(par ? par.invoice || '' : d.invoice || d.ref); const o = orders.find(x => x.invoice === pk || (x.web && x.web === pk)); if (!o || !(/^(paid|bank credit seen)/i.test(String(o.paid || '')) || paidQ_(pk, o))) return 'Not paid yet (this customer pays first).'; /* 8 Dec: bot v52 "Bank credit seen" = Hong Leong credit matched to exactly one unpaid invoice */ }
   if (!doIt) return '';
   let need = []; try { need = JSON.parse(d.need).filter(i => !i.sample); } catch (e) {}
+  if (!isoOf_(d.deliveryDate)) { d.deliveryDate = nextWorkDay_(); d.dateOk = 'auto ' + stamp_() + ' (no date, released when paid)'; }   // V136
   const text = dispatchText_(d, need);
   d.releasedAt = stamp_(); d.source = 'wh'; setRow_('Deliveries', d._row, d);
   notify_(live ? 'dispatch' : 'dispatch draft', d.invoice || d.ref, d.customer, text, '', '', '', '', d.group || '');
@@ -1405,6 +1409,15 @@ function relTry_(d, pl, live, force, all, orders, doIt) {
   log_(force ? user_name_ : 'system', 'release to PowerPro' + (live ? '' : ' (draft)'), d.id, d.invoice || d.ref);
   return '';
 }
+/* V136 (Alfred 19 Dec "the paid still delay on the update. please make it fast and accurate"): Mark paid in the app (Log 'paid queued') counts as paid
+   right away for the PowerPro release, unless the bot refused that payment afterwards (tab BEKU packing 'FAILED'). The bot still records it in Bukku. */
+function paidQ_(inv, o) {
+  inv = String(inv || '').toUpperCase(); if (!/^INV-\d+/.test(inv)) return false;
+  const L = rows_('Log').filter(l => l.action === 'paid queued' && String(l.ref).toUpperCase() === inv); if (!L.length) return false;
+  const last = String(L[L.length - 1].at || '').slice(0, 16), bp = o && o.botPaid;
+  return !(bp && /^FAILED/i.test(String(bp.res || '')) && String(bp.at || '') >= last);
+}
+function nextWorkDay_() { let d = addDays_(todayIso_(), 1); while ([0, 6].indexOf(new Date(d + 'T00:00:00Z').getUTCDay()) >= 0) d = addDays_(d, 1); return d; }   // no Saturday / Sunday delivery
 /* V92 (11 Dec): release rules + the PowerPro messages switch, copied to Supabase config 'rel' so the Orders / order / PowerPro pages can be read from Supabase */
 let REL_CHG_ = false;
 function relJson_() { return JSON.stringify({ rules: rules_(), live: dispatchLive_() }); }
@@ -2230,6 +2243,8 @@ function sbPull_() {
     res = ids.length;
   } finally { SBQ_ = was; lock.releaseLock(); }
   jobs.forEach(j => { try { sbJob_(j); } catch (e) { try { log_('system', 'job failed', String(j.job), String(e && e.message || e)); } catch (x) {} } });
+  /* V136: a payment or Ready marked in the app releases a waiting order to PowerPro in the same minute, not at the next 5-minute run */
+  if (!SBREL_ && jobs.some(j => j.job === 'notify' && /^(paid|ready)$/.test(String((j.a || [])[0])))) { try { CacheService.getScriptCache().remove('rel'); SBREL_ = true; release_(); } catch (e) {} }
   return res;
 }
 /* V96 (11 Dec): WhatsApp reports and the transfer PDF for saves made in Supabase first (outbox 'job' rows) */
