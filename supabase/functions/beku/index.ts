@@ -372,9 +372,11 @@ function relTry(R: Rel, d: Row, pl: Plan, force: boolean, all: Row[], orders: Ro
   if (!d.confirmedAt || !d.need) return "The order is not confirmed yet.";
   const dd = isoOf(d.deliveryDate);
   if (!force) {
-    if (!dd) return "No delivery date yet. Set the date, or use Send from PowerPro.";
-    const eve = addDays(dd, -1), td = todayIso(), hr = mytHour();
-    if (td < eve || (td === eve && hr < 18)) return "Goes to PowerPro automatically " + (td === eve ? "today" : dmy(eve)) + " at 6 PM.";
+    /* 19 Dec (Apps Script V136, Alfred: "should be released to powerpro for delivery already"): no delivery date = released once paid, for the next working day */
+    if (dd) {
+      const eve = addDays(dd, -1), td = todayIso(), hr = mytHour();
+      if (td < eve || (td === eve && hr < 18)) return "Goes to PowerPro automatically " + (td === eve ? "today" : dmy(eve)) + " at 6 PM.";
+    }
   }
   const rule = custRule(R, d.customer);
   if (rule === "manual" && !force) return "Rule for this customer: manual only (use the Send from PowerPro button).";
@@ -419,6 +421,17 @@ async function logBy(refs: string[], actions: string[] | null): Promise<Row[]> {
 }
 const readyAtOf = (L: Row[], id: string) => { const l = L.filter((x) => String(x.ref) === id && x.action === "ready queued").pop(); return l ? String(l.at || "").slice(0, 16) : ""; };
 const relDraftOf = (L: Row[], id: string) => { const last = L.filter((x) => String(x.ref) === id && /^(release to PowerPro|resend release)/.test(String(x.action))).pop(); return !!last && /\(draft\)/.test(String(last.action)); };
+/* 19 Dec (Alfred: "the paid still delay on the update. please make it fast and accurate"): Mark paid in the app counts as paid on every order screen
+   at once, not only after the bot has recorded it in Bukku and the next 5-minute copy of its order list. If the bot refuses that payment, it shows unpaid again. */
+async function ordersOv(): Promise<Row[]> {
+  const [O, L] = await Promise.all([cfg("orders"), sql`select ref, max(at) at from log where action = 'paid queued' and at >= ${addDays(todayIso(), -21)} group by ref`]);
+  const PQ: Record<string, string> = {}; (L as unknown as Row[]).forEach((l) => { PQ[String(l.ref).toUpperCase()] = String(l.at).slice(0, 16); });
+  return ((O || []) as Row[]).map((o) => {
+    const at = PQ[String(o.invoice || "").toUpperCase()]; if (!at || payOf(o) !== "unpaid") return o;
+    const bp = o.botPaid as Row | null; if (bp && /^FAILED/i.test(String(bp.res || "")) && String(bp.at || "") >= at) return o;
+    return Object.assign({}, o, { paid: "Paid (marked in the app " + at.slice(11, 16) + ")" });
+  });
+}
 const payOf = (o: Row) => /^paid/i.test(String(o.paid || "")) ? "paid" : /^(cancel|refund)/i.test(String(o.paid || "")) ? "void" : "unpaid";
 /* 11 Dec (Alfred: "show too delivered . not paid, so we know what to do for each"): where an invoice's goods are, from the packing deliveries.
    k: none | new (order not confirmed) | packing | released (at PowerPro, released) | sent (on the way) | part (part delivered) | delivered */
@@ -459,12 +472,12 @@ function toPack(mgr: boolean, R: Rel, D: Row[], C: Row[], B: Row[], ORD: Row[]) 
 }
 async function ordersToPack(tok: unknown) {
   const mgr = isMgr(await user(tok));
-  const [D, C, B, ORD, R] = await Promise.all([rows("Deliveries"), rows("Cartons"), rows("Batches"), cfg("orders"), relCfg()]);
+  const [D, C, B, ORD, R] = await Promise.all([rows("Deliveries"), rows("Cartons"), rows("Batches"), ordersOv(), relCfg()]);
   return toPack(mgr, R, D, C, B, ORD || []);
 }
 async function ordersNew(tok: unknown) {
   const mgrN = isMgr(await user(tok));
-  const [D, C, B, ORD0, R] = await Promise.all([rows("Deliveries"), rows("Cartons"), rows("Batches"), cfg("orders"), relCfg()]);
+  const [D, C, B, ORD0, R] = await Promise.all([rows("Deliveries"), rows("Cartons"), rows("Batches"), ordersOv(), relCfg()]);
   const ORD: Row[] = ORD0 || [], os = toPack(mgrN, R, D, C, B, ORD).filter((o) => !o.confirmed), DR: Record<string, number> = {}; ORD.forEach((o) => { if (o.draft) DR[o.invoice] = 1; });
   const L = await logBy(os.filter((o) => DR[o.invoice]).map((o) => String(o.invoice)), ["ready queued"]);
   const free: Record<string, number> = Object.assign({}, planAll(D, C, bmapOf(B)).free);
@@ -476,12 +489,16 @@ async function ordersNew(tok: unknown) {
 function proofIds(s: unknown) { const out: string[] = []; String(s || "").split(/\s+/).forEach((u) => { const m = /\/d\/([\w-]{10,})/.exec(u) || /[?&]id=([\w-]{10,})/.exec(u); if (m && out.indexOf(m[1]) < 0) out.push(m[1]); }); return out; }
 async function deliveryGet(tok: unknown, id: unknown) {
   const uu = await user(tok), mgr = isMgr(uu);
-  const [D, cs, B, ORD0, R, L] = await Promise.all([rows("Deliveries"), rows("Cartons"), rows("Batches"), cfg("orders"), relCfg(), logBy([String(id)], null)]);
+  const [D, cs, B, ORD0, R, L] = await Promise.all([rows("Deliveries"), rows("Cartons"), rows("Batches"), ordersOv(), relCfg(), logBy([String(id)], null)]);
   const d = D.find((x) => x.id === id); if (!d) throw new Error("Delivery not found.");
   const ORD: Row[] = ORD0 || [], bs = bmapOf(B), info: Row = deliveryInfo(d, cs, bs);
   info.proof = proofIds(d.proof).length || (d.proof ? 1 : 0);
   if (mgr && d.status === "open" && d.need && d.confirmedAt && d.bulk !== "split") info.man = 1;
-  if (mgr && d.status === "open" && d.need && d.confirmedAt && !d.parent && !d.releasedAt && /^INV-\d+/i.test(String(d.invoice || d.ref || ""))) info.ready = { at: readyAtOf(await logBy([String(id)], ["ready queued"]), String(id)) };
+  if (mgr && d.status === "open" && d.need && d.confirmedAt && !d.parent && !d.releasedAt && /^INV-\d+/i.test(String(d.invoice || d.ref || ""))) {
+    /* 19 Dec (Alfred, INV-2612032: "the confirm order button still there even when inv is sent"): once Bukku has the invoice as Ready / sent, no Confirm button */
+    const po = ORD.find((x) => x.invoice === String(d.invoice || d.ref));
+    info.ready = po && !po.draft && !po.check ? { done: true } : { at: readyAtOf(await logBy([String(id)], ["ready queued"]), String(id)) };
+  }
   if (mgr && d.status === "open" && d.need && !d.parent && !d.releasedAt && d.bulk !== "split") info.bulkd = d.bulk ? bulkInfo(d, D) : { off: true };
   if (mgr) { const pk = String(d.parent ? ((D.find((p) => p.id === d.parent) || {}).invoice || "") : (d.invoice || d.ref || "")), po = ORD.find((x) => x.invoice === pk || (x.web && x.web === pk)); if (po) info.pay = payOf(po); }
   if (d.status === "open" && d.need) {
@@ -501,7 +518,7 @@ async function deliveryGet(tok: unknown, id: unknown) {
 }
 async function whOverview(tok: unknown) {
   await user(tok);
-  const [D, C, B, ORD0, R] = await Promise.all([rows("Deliveries"), rows("Cartons"), rows("Batches"), cfg("orders"), relCfg()]);
+  const [D, C, B, ORD0, R] = await Promise.all([rows("Deliveries"), rows("Cartons"), rows("Batches"), ordersOv(), relCfg()]);
   const ORD: Row[] = ORD0 || [], bs = bmapOf(B), lm: Record<string, Row> = {};
   C.forEach((c) => {
     if (c.status !== "packed" || locName(c.location).toUpperCase() !== WH.toUpperCase()) return;
