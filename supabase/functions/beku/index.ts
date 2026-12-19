@@ -1182,7 +1182,39 @@ async function health(tok: unknown) {
   held.forEach((l) => { const d = D.find((x) => x.id === l.ref); if (d && d.status === "open") add("orange", (d.ref || d.id) + " · " + tc(d.customer) + ": PowerPro sent a delivery photo naming this lot, but it is due " + (d.deliveryDate ? dmy(isoOf(d.deliveryDate)) : "later") + ". Nothing was taken. If it really went early, mark it delivered by hand.", "#send/" + encodeURIComponent(d.id)); });
   return { items: out.slice(0, 30) };
 }
-const READS: Record<string, (...a: any[]) => Promise<unknown>> = { health, stock, batches, batchGet, carton, deliveries, toMake, transfers, transferGet, checkStatus, checkGet, scanCheck, ordersToPack, ordersNew, deliveryGet, whOverview, monthReport, catalog, prints, deliveryHistory, stickerList, photoData, deliveryPhotoData, transferPhotoData, draftsToCheck, me };
+/* 19 Dec (Alfred: "let me see who did what action too in the app. if claude do it, then claude, if log in do it, then log in person name"):
+   the Log rows (plus sticker prints) for one order / batch / carton / transfer / stock check, for anyone signed in; with no ref, the latest rows
+   for everything (managers only, page Menu > Activity). The page turns the name into "Claude" for the bot, the sheet jobs and Claude's own fixes. */
+const ACT_HIDE = ["sign in", "sign in (from CA app)", "key set", "bot key queued", "paid queued"];
+async function activity(tok: unknown, refIn: unknown, beforeIn: unknown) {
+  const u = await user(tok), mgr = isMgr(u), ref = String(refIn ?? "").trim().toUpperCase().replace(/[^A-Z0-9 .\-]/g, "").slice(0, 40);
+  const hide = mgr ? ["sign in", "sign in (from CA app)"] : ACT_HIDE;
+  let L: Row[] = [];
+  if (ref) {
+    if (ref.length < 4) return { rows: [] };
+    const refs = [ref];
+    if (/^D\d{6}-\d+$/.test(ref)) {
+      const d = ((await sql`select invoice, ref from deliveries where id = ${ref}`) as unknown as Row[])[0];
+      if (d) [d.invoice, d.ref].forEach((x) => { const k = String(x || "").trim().toUpperCase(); if (k.length >= 4 && !refs.includes(k)) refs.push(k); });
+    }
+    const cm = /^([A-Z0-9]+-\d{6}-[A-Z])-(\d+)$/.exec(ref), bat = cm ? cm[1] : /^[A-Z0-9]+-\d{6}-[A-Z]$/.test(ref) ? ref : "";
+    const likes = refs.map((r) => "%" + r + "%");
+    L = (await sql`select at, who, action, ref, detail from log where (upper(ref) = any(${refs}) or upper(ref) like ${ref + "-%"} or upper(detail) like any(${likes})
+      or (${cm ? bat : "-"} <> '-' and upper(ref) = ${cm ? bat : "-"} and action in ('new batch', 'close batch', 'cancel batch', 'batch retake', 'batch fix', 'repack')))
+      and not (action = any(${hide})) order by at desc limit 400`) as unknown as Row[];
+    if (bat) {
+      const P = (await sql`select at, who, kind, count, cartons from prints where upper(batch) = ${bat} order by at desc limit 50`) as unknown as Row[];
+      P.filter((p) => !cm || /^all/i.test(String(p.cartons)) || +p.cartons === +cm[2]).forEach((p) => L.push({ at: p.at, who: p.who, action: p.kind === "reprint" ? "reprint" : "printed", ref: bat, detail: /^all/i.test(String(p.cartons)) ? "all cartons" : "carton " + p.cartons }));
+      L.sort((a, b) => String(b.at).localeCompare(String(a.at)));
+    }
+  } else {
+    if (!mgr) return { rows: [], mgr: false };
+    const before = /^\d{4}-\d\d-\d\d[ T]\d\d:\d\d(:\d\d)?$/.test(String(beforeIn || "")) ? String(beforeIn).replace("T", " ") : "9999";
+    L = (await sql`select at, who, action, ref, detail from log where at < ${before} and not (action = any(${hide})) order by at desc limit 300`) as unknown as Row[];
+  }
+  return { mgr, rows: L.map((l) => ({ at: String(l.at || "").slice(0, 16), who: String(l.who || ""), action: String(l.action || ""), ref: String(l.ref || ""), detail: String(l.detail || "").slice(0, 240) })) };
+}
+const READS: Record<string, (...a: any[]) => Promise<unknown>> = { health, activity, stock, batches, batchGet, carton, deliveries, toMake, transfers, transferGet, checkStatus, checkGet, scanCheck, ordersToPack, ordersNew, deliveryGet, whOverview, monthReport, catalog, prints, deliveryHistory, stickerList, photoData, deliveryPhotoData, transferPhotoData, draftsToCheck, me };
 /* shadow mode: the page sends whether the Supabase answer matched the Apps Script one */
 /* 11 Dec (Alfred: "move all to supabase ... everything within 0.2 s"): order / delivery buttons saved here first, same rules and messages as Apps Script.
    WhatsApp messages and the PowerPro release go to the outbox as jobs ('notify' = Apps Script notify_ with these arguments, 'release' = release_),
