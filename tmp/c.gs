@@ -3245,3 +3245,15 @@ function installWarm() {
   warmUp();
   return 'warm-up timer set';
 }
+/* 19 Dec (Alfred: "should be released to powerpro for delivery already", Vintage Coffee INV-2612032, customer rule Manual only): released once from the
+   editor, logged as ALFRED (via Claude). No date on the order, so V136 sets the next working day. */
+function relVintage1219() {
+  FRESH_ = true; const id = 'D261219-01', d = rows_('Deliveries').find(x => x.id === id);
+  if (!d || d.releasedAt || d.status !== 'open') { Logger.log('skip ' + (d ? d.status + ' ' + d.releasedAt : 'none')); return; }
+  const q = whPlan_().per[id]; if (!(q && q.whReady)) { Logger.log('PowerPro does not hold it all'); return; }
+  if (d.source !== 'wh') { d.source = 'wh'; setRow_('Deliveries', d._row, d); }
+  const lock = wlock_(); lock.waitLock(20000); let why = 'not run';
+  try { user_name_ = 'ALFRED (via Claude)'; relMgr_ = true; const all = rows_('Deliveries'), dd = all.find(x => x.id === id); why = relTry_(dd, whPlan_(), dispatchLive_(), true, all, orders_(), true); Logger.log('why=[' + why + '] live=' + dispatchLive_() + ' date=' + dd.deliveryDate + ' released=' + dd.releasedAt); }
+  finally { user_name_ = 'system'; relMgr_ = false; lock.releaseLock(); }
+  Logger.log('sync ' + JSON.stringify(sbSync()).slice(0, 300));
+}
