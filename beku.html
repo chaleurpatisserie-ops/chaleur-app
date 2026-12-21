@@ -2694,7 +2694,9 @@ function foldify() {
   let dn = app.querySelectorAll('.dhd.fh').length;
   app.querySelectorAll('.wrap').forEach(w => {
     /* titled tables: first row in bold is the title */
-    w.querySelectorAll('.line.tbl:not([data-fold-t])').forEach(t => { t.dataset.foldT = '1'; const h = t.firstElementChild; if (!h || !/font-weight:\s*700/.test(h.getAttribute('style') || '')) return;
+    w.querySelectorAll('.line.tbl:not([data-fold-t])').forEach(t => { t.dataset.foldT = '1'; let h = t.firstElementChild; if (!h) return;
+      if (!/font-weight:\s*700/.test(h.getAttribute('style') || '')) {   // a long list with no title gets one, so it can fold too
+        if (t.children.length < 9) return; t.insertAdjacentHTML('afterbegin', '<div style="font-weight:700"><span style="color:var(--ink)">List · ' + t.children.length + ' rows</span><b></b></div>'); h = t.firstElementChild; }
       const body = Array.from(t.children).slice(1); if (body.length < 3) return; foldMake(h, body, body.length + ' rows', open0(body, foldInter(body)), 'fz'); });
     /* titled cards: a bold title first, then the details */
     w.querySelectorAll('div.card:not([data-fold-t])').forEach(c => { c.dataset.foldT = '1'; const h = c.firstElementChild; if (!h || c.children.length < 2) return;
@@ -2704,6 +2706,12 @@ function foldify() {
       const body = Array.from(c.children).slice(1); if (foldH(body) < 70) return;
       let hd = h; if (h.matches('b,strong')) { hd = document.createElement('div'); h.replaceWith(hd); hd.appendChild(h); }
       foldMake(hd, body, '', open0(body, foldInter(body)), 'fz'); });
+    /* boxes that already open and close ("details"): a long one starts shut on a long page; a tap is remembered */
+    w.querySelectorAll('details:not([data-fold-d])').forEach(d => { d.dataset.foldD = '1'; const sm = d.querySelector('summary'); if (!sm) return;
+      const k = foldKey(sm), st = foldState();
+      if (k in st) d.open = !st[k]; else if (d.open && long && !first && !foldInter([d]) && d.offsetHeight > window.innerHeight * 0.6) d.open = false;
+      first = false;
+      d.addEventListener('toggle', () => { const s2 = foldState(); s2[k] = d.open ? 0 : 1; try { localStorage.setItem('beku_fold', JSON.stringify(s2)); } catch (x) {} }); });
     /* section labels (.eb) fold everything up to the next label; date headings (.dhd) inside them fold their own group */
     w.querySelectorAll('.eb:not([data-fold]),.dhd:not([data-fold])').forEach(h => {
       const isD = h.matches('.dhd'), body = []; let x = h.nextElementSibling;
