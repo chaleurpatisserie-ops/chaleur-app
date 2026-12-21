@@ -2342,6 +2342,8 @@ function sbPack_() {
     if (ch.get('sb_ord_h') !== oh) { t.push({ t: 'config', k: 'k', r: [{ k: 'orders', v: oj }] }); ch.put('sb_ord_h', oh, 21600); }
   } catch (e) {}
   if (REL_CHG_) try { t.push({ t: 'config', k: 'k', r: [{ k: 'rel', v: relJson_() }] }); } catch (e) {}   // V92
+  try { const pj = JSON.stringify(ppCost_()), ph = Utilities.base64Encode(Utilities.computeDigest(Utilities.DigestAlgorithm.MD5, pj, Utilities.Charset.UTF_8)), ch = CacheService.getScriptCache();   // V139
+    if (ch.get('sb_ppc_h') !== ph) { t.push({ t: 'config', k: 'k', r: [{ k: 'ppcost', v: pj }] }); ch.put('sb_ppc_h', ph, 21600); } } catch (e) {}
   if (!t.length) return null;
   const p = JSON.stringify({ v: v, t: t });
   return { p: p, s: sbSign_(p) };
@@ -2358,7 +2360,7 @@ function sbExtra_() {
   const have = {}; ses.forEach(x => { have[x.h] = 1; }); was.forEach(h => { if (!have[h]) ses.push({ h: h, name: '', role: '', exp: 0 }); });
   out.push({ t: 'sessions', k: 'h', r: ses, after: () => ch.put('sb_ses_keys', JSON.stringify(Object.keys(have)), 21600) });
   let ord = []; try { ord = orders_(); } catch (e) {}
-  out.push({ t: 'config', k: 'k', r: [{ k: 'hmac', v: sbHmacKey_() }, { k: 'catalog', v: JSON.stringify(CATALOG) }, { k: 'orders', v: JSON.stringify(ord) }, { k: 'rel', v: relJson_() }, { k: 'ppkey', v: JSON.stringify(ppKey_()) }] });  // 2b: the Supabase reads use the same catalog and bot order list
+  out.push({ t: 'config', k: 'k', r: [{ k: 'hmac', v: sbHmacKey_() }, { k: 'catalog', v: JSON.stringify(CATALOG) }, { k: 'orders', v: JSON.stringify(ord) }, { k: 'rel', v: relJson_() }, { k: 'ppkey', v: JSON.stringify(ppKey_()) }, { k: 'ppcost', v: JSON.stringify(ppCost_()) }] });  // 2b: the Supabase reads use the same catalog and bot order list
   return out;
 }
 function sbPost_(cf, table, key, rows) {
@@ -3293,5 +3295,37 @@ function vintageProof1221() {
     log_('ALFRED (via Claude)', 'delivery photos added', d.id, 'INV-2612032: ' + before + ' -> ' + ids.length + ' photos (PowerPro 10:01 drop, wrong carton 11:25, replacement 13:31)');
     Logger.log('photos ' + before + ' -> ' + ids.length);
   } finally { lock.releaseLock(); }
+  Logger.log('sync ' + JSON.stringify(sbSync()).slice(0, 300));
+}
+
+/* V139 (21 Dec, Alfred: "include the cost too everytime when powerpro sent in invoice, so u ned to also monitor powerpro group" / "add in the cost, anything off need to flag"):
+   PowerPro's transport invoices, one row per invoice line, in this data sheet's tab 'PowerPro charges'. The bot reads each invoice PowerPro posts in their group
+   and appends the lines (contract: /mnt/project-files/beku-packing/pp-charges-contract-2026-12-21.md). Copied to Supabase config 'ppcost' for the monthly report. */
+const PPC_TAB = 'PowerPro charges', PPC_HEAD = ['Received at', 'PowerPro invoice', 'Invoice date', 'Our invoice', 'Line', 'Qty', 'Unit', 'Rate', 'Amount', 'File', 'Status', 'Note', 'Sender'];
+function ppcSheet_() {
+  const ss = ss_(); let sh = ss.getSheetByName(PPC_TAB);
+  if (!sh) { sh = ss.insertSheet(PPC_TAB); sh.appendRow(PPC_HEAD); sh.setFrozenRows(1); sh.getRange(1, 1, 1, PPC_HEAD.length).setFontWeight('bold'); sh.getRange(1, 1, 1000, PPC_HEAD.length).setNumberFormat('@'); }
+  return sh;
+}
+function ppCost_() {
+  const ch = CacheService.getScriptCache(), hit = ch.get('ppc_v1'); if (hit) return JSON.parse(hit);
+  let out = [];
+  try { const ss = ss_(), sh = ss.getSheetByName(PPC_TAB); if (sh && sh.getLastRow() >= 2) {
+    const st = x => String(x == null ? '' : x).trim(), num = x => Number(st(x).replace(/[^\d.-]/g, '')) || 0, d = x => x instanceof Date ? Utilities.formatDate(x, TZ, 'yyyy-MM-dd') : st(x).slice(0, 20);
+    out = sh.getRange(2, 1, sh.getLastRow() - 1, PPC_HEAD.length).getValues().filter(r => st(r[1]) || st(r[4])).map(r => ({ at: r[0] instanceof Date ? Utilities.formatDate(r[0], TZ, 'yyyy-MM-dd HH:mm') : st(r[0]).slice(0, 16),
+      pp: st(r[1]).toUpperCase().slice(0, 30), date: d(r[2]), inv: (/INV-\d{6,}/i.exec(st(r[3])) || [''])[0].toUpperCase(), line: st(r[4]).slice(0, 300), qty: num(r[5]), unit: st(r[6]).toUpperCase().slice(0, 10),
+      rate: num(r[7]), amt: num(r[8]), file: st(r[9]).slice(0, 300), status: st(r[10]).slice(0, 40), note: st(r[11]).slice(0, 200) })); } } catch (e) { out = []; }
+  ch.put('ppc_v1', JSON.stringify(out), 60);
+  return out;
+}
+/* editor one-off (21 Dec): PowerPro INV-2612075 (11 Dec 2026, RM643), lines as printed on their PDF (Drive 1oMHRlHYVjulwUu8JtZyU4CuyLXEqiUQH) */
+function ppBackfill1221() {
+  const sh = ppcSheet_(), v = sh.getDataRange().getValues(); if (v.some(r => String(r[1]).toUpperCase() === 'INV-2612075')) { Logger.log('already there'); return; }
+  const at = stamp_(), f = 'https://drive.google.com/file/d/1oMHRlHYVjulwUu8JtZyU4CuyLXEqiUQH/view', who = 'Claude (backfill)';
+  const L = [['INV-2611034', 'TRANSPORT FEE - IMIAOU CATFE ENTERPRISE (NO.INV-2611034)', 2, 'CTNS', 16, 32], ['INV-2612005', 'TRANSPORT FEE - AURORE BAKES SDN BHD (NO.INV-2612005)', 6, 'CTNS', 16, 96],
+    ['INV-2612011', 'TRANSPORT FEE - IMIAOU CATFE ENTERPRISE (NO.INV-2612011)', 3, 'CTNS', 16, 48], ['INV-2612016', 'TRANSPORT FEE - NEIGHBOURHOOD CAFE (NO.INV-2612016)', 2, 'CTNS', 16, 32],
+    ['INV-2611028', 'TRANSPORT FEE - FOOD FRESH PTE LTD (NO.INV-2611028 - 11CTNS)', 1, 'LOT', 270, 270], ['', 'SG GST', 1, 'LOT', 165, 165]];
+  sh.getRange(sh.getLastRow() + 1, 1, L.length, PPC_HEAD.length).setValues(L.map(l => [at, 'INV-2612075', '2026-12-11', l[0], l[1], String(l[2]), l[3], String(l[4]), String(l[5]), f, 'NEW', '', who]));
+  CacheService.getScriptCache().remove('ppc_v1'); log_('Claude (backfill)', 'powerpro charges', 'INV-2612075', L.length + ' lines, RM643');
   Logger.log('sync ' + JSON.stringify(sbSync()).slice(0, 300));
 }
