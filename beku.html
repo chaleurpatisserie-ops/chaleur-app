@@ -2672,7 +2672,7 @@ function foldSet(h, body, closed, n, cls) {
 function foldMake(h, body, n, open, cls) {
   if (!body.length || h.dataset.fold || !h.innerText.trim()) return; h.dataset.fold = '1'; h.classList.add('fh');
   if (n && /\d\s*\)?\s*$/.test(h.innerText.trim())) n = '';   // the heading already has its count
-  const host = h.matches('.eb,.dhd') ? h : (h.querySelector('b,strong') || h);
+  const host = h.matches('.eb,.dhd') ? h : (h.querySelector('span,b,strong') || h);
   host.insertAdjacentHTML('beforeend', '<span class="fcn"></span><span class="fch">▾</span>');
   const k = foldKey(h), st = foldState(), closed = k in st ? !!st[k] : !open;
   foldSet(h, body, closed, n, cls);
@@ -2690,7 +2690,7 @@ function foldify() {
   /* closed at first when the page is long (over 1.6 screens) or the part is long, it has nothing to fill in, and it is not the first part of the page */
   const long = document.documentElement.scrollHeight > window.innerHeight * 1.6, tall = h => h > Math.max(260, window.innerHeight * 0.45);
   let first = !app.querySelector('.fh');
-  const open0 = (body, inter) => { const hh = foldH(body), o = first || inter || hh < 150 || !(long || tall(hh)); first = false; return o; };
+  const open0 = (body, inter) => { const hh = foldH(body), o = inter || hh < 150 || !(long || tall(hh)) || (first && hh < window.innerHeight * 0.6); first = false; return o; };
   let dn = app.querySelectorAll('.dhd.fh').length;
   app.querySelectorAll('.wrap').forEach(w => {
     /* titled tables: first row in bold is the title */
@@ -2709,7 +2709,7 @@ function foldify() {
     /* boxes that already open and close ("details"): a long one starts shut on a long page; a tap is remembered */
     w.querySelectorAll('details:not([data-fold-d])').forEach(d => { d.dataset.foldD = '1'; const sm = d.querySelector('summary'); if (!sm) return;
       const k = foldKey(sm), st = foldState();
-      if (k in st) d.open = !st[k]; else if (d.open && long && !first && !foldInter([d]) && d.offsetHeight > window.innerHeight * 0.6) d.open = false;
+      if (k in st) d.open = !st[k]; else if (d.open && long && !foldInter([d]) && d.offsetHeight > window.innerHeight * 0.6) d.open = false;
       first = false;
       d.addEventListener('toggle', () => { const s2 = foldState(); s2[k] = d.open ? 0 : 1; try { localStorage.setItem('beku_fold', JSON.stringify(s2)); } catch (x) {} }); });
     /* section labels (.eb) fold everything up to the next label; date headings (.dhd) inside them fold their own group */
