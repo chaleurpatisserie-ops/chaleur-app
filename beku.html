@@ -2610,6 +2610,7 @@ async function route(force) {
     if (v === 'consign') return consignView(a ? decodeURIComponent(a) : '');
     if (v === 'customers') return customersView();
     if (v === 'chats') return a ? chatView(decodeURIComponent(a)) : chatsView();
+    if (v === 'learn') return learnView(a ? decodeURIComponent(a) : '');
     if (v === 'menu') return menuView();
     if (v === 'act') return activityView();
     if (v === 'value') return stockValueView();
@@ -2803,7 +2804,7 @@ function menuView() {
   const mgr = S.role === 'manager', row = (href, icon, col, t, sub) => '<a href="' + href + '"><span class="mi" style="background:var(--' + col + '-l);color:var(--' + col + '-d)">' + ic(icon, null, 20) + '</span><span class="mt"><b>' + t + '</b><small>' + sub + '</small></span><span class="ch">›</span></a>';
   const grp = (t, rows) => rows.filter(Boolean).length ? '<div class="eb">' + t + '</div><div class="mg">' + rows.filter(Boolean).join('') + '</div>' : '';
   app.innerHTML = hdr('menu', '#') + '<div class="wrap">' +
-    grp('Orders', [row('#orders', 'truck', 'bubblegum', 'Orders', 'Pick &amp; send, confirm, release to PowerPro'), row('#history', 'check', 'bubblegum', 'Sent history', 'Orders already sent and delivered'), mgr ? row('#drafts', 'box', 'bubblegum', 'Invoices &amp; payments', 'Bot drafts to check, waiting for payment') : '', mgr ? row('#chats', 'home', 'bubblegum', 'Chats', 'Every client group and chat, what needs a reply') : '']) +
+    grp('Orders', [row('#orders', 'truck', 'bubblegum', 'Orders', 'Pick &amp; send, confirm, release to PowerPro'), row('#history', 'check', 'bubblegum', 'Sent history', 'Orders already sent and delivered'), mgr ? row('#drafts', 'box', 'bubblegum', 'Invoices &amp; payments', 'Bot drafts to check, waiting for payment') : '', mgr ? row('#chats', 'home', 'bubblegum', 'Chats', 'Every client group and chat, what needs a reply') : '', mgr ? row('#learn', 'refresh', 'bubblegum', 'Bot learning', 'Where the bot is weakest, new reply rules to approve') : '']) +
     grp('Kitchen &amp; packing', [row('#make', 'box', 'lemon', 'To make', 'What the kitchen makes this week'), row('#new', 'print', 'pistachio', 'New batch', 'Print carton stickers, batch history'), row('#prints', 'print', 'pistachio', 'Print history', 'Stickers printed before, print again')]) +
     grp('Stock', [row('#stock', 'stack', 'cocoa', 'Stock', 'HQ + PowerPro, stock check'), row('#move', 'swap', 'lilac', 'Move stock', 'Transfers HQ ⇄ PowerPro'), row('#wh', 'truck', 'lilac', 'PowerPro', 'Warehouse stock, orange stickers'), row('#consign', 'swap', 'cocoa', 'Consignment', 'Stock at partner outlets'), mgr ? row('#value', 'stack', 'cocoa', 'Stock value', 'Cost, sell value, delivery, est. profit (managers)') : '']) +
     grp('Reports &amp; customers', [row('#report', 'check', 'baby', 'Monthly report', 'Packed, sent and stock by month'), CUST_OK() ? row('#customers', 'home', 'baby', 'Customers', 'BEKU customers and leads') : '', mgr ? row('#act', 'refresh', 'baby', 'Activity', 'Who did what: Claude or the person signed in') : '']) +
@@ -4399,6 +4400,66 @@ async function chatView(cid) {
   $('#chs').onclick = async () => { const t = $('#chr').value.trim(); if (!t) return toast('Type a message first.'); if (!confirm('Send this from the BEKU WhatsApp number?')) return; $('#chs').disabled = true; try { await chCall('reply', { chat_id: cid, text: t }); toast('Sending… it goes out within a minute'); $('#chr').value = ''; } catch (e) { toast(e.message, 4000); } $('#chs').disabled = false; };
   $('#chd').onclick = async () => { try { await chCall('done', { chat_id: cid }); toast('Marked done'); location.hash = '#chats'; } catch (e) { toast(e.message, 4000); } };
 }
+/* ---------------- Bot learning (21 Dec 2026, Alfred: a learning loop for the bot's chat replies, plus "a bot confident level to reply on some question,
+   so we can keep track on where we can improve first too each week"). Edge fn bot-learn builds a case log from chat_inbox every 5 min: each customer turn,
+   what BEKU replied (a person, not the bot), the bot's suggestion with its confidence, and whether the reply matched it. Monday 10 AM Claude drafts new rules
+   and sample replies for the weakest types; only Alfred (owner) approves, edits or rejects them here. Approved rules go into the bot's prompt. ---------------- */
+const LN_FN = 'https://wjmxczrwkmgvyjapwkqc.supabase.co/functions/v1/bot-learn';
+async function lnCall(fn, body) {
+  const r = await fetch(LN_FN, { method: 'POST', credentials: 'omit', headers: { 'Content-Type': 'text/plain' }, body: JSON.stringify(Object.assign({ fn: fn, tok: S.tok }, body || {})) });
+  const j = await r.json().catch(() => ({ ok: false, error: 'No answer from the server' }));
+  if (!j.ok) throw new Error(j.error || 'Failed');
+  return j;
+}
+const LN_OUT = { accepted: ['Sent as suggested', '#2E7D4F'], edited: ['Changed by team', '#B26A00'], no_suggestion: ['No suggestion', '#999'], auto_sent: ['Bot replied', '#2D5D8A'], bot_answered: ['Bot template', '#2D5D8A'],
+  unanswered: ['Unanswered', '#C0392B'], pending: ['Waiting', '#999'], no_reply_needed: ['No reply needed', '#999'], closed: ['Done in app', '#999'] };
+const lnConfCol = c => c === null || c === undefined ? '#999' : c < 50 ? '#C0392B' : c < 75 ? '#B26A00' : '#2E7D4F';
+const lnPill = (t, col) => '<span style="font:600 11px DM Sans;color:' + col + ';border:1px solid ' + col + ';border-radius:10px;padding:1px 7px;white-space:nowrap">' + t + '</span>';
+function lnWeek(w, d) { const x = new Date(w + 'T00:00:00Z'); x.setUTCDate(x.getUTCDate() + d); return x.toISOString().slice(0, 10); }
+async function learnView(week) {
+  app.innerHTML = drTop('Bot learning', '#menu') + '<div class="wrap" id="lnp"><div class="card" style="color:var(--muted)">Loading…</div></div>';
+  let d; try { d = await lnCall('overview', week ? { week: week } : {}); } catch (e) { $('#lnp').innerHTML = '<div class="card">' + esc(e.message) + '</div>'; return; }
+  const lab = k => (d.ctypes.find(t => t.k === k) || {}).label || k;
+  const wkLbl = new Date(d.week + 'T00:00:00Z').toLocaleDateString('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' });
+  const types = d.types.map(t => { const rep = t.accepted + t.edited, pct = rep ? Math.round(100 * t.accepted / rep) : null;
+    return '<div class="card" style="display:block;border-left:5px solid ' + lnConfCol(t.avg_conf) + '"><div style="display:flex;justify-content:space-between;gap:8px"><b>' + esc(t.label) + '</b><span style="font:700 15px DM Sans;color:' + lnConfCol(t.avg_conf) + '">' + (t.avg_conf === null ? '–' : t.avg_conf + '%') + '</span></div>' +
+      '<div class="sub" style="font-size:12.5px">' + t.n + ' case' + (t.n === 1 ? '' : 's') + ' · bot confidence ' + (t.avg_conf === null ? 'not scored yet' : t.avg_conf + '%') + ' · sent as suggested ' + (pct === null ? '–' : pct + '% (' + t.accepted + '/' + rep + ')') +
+      (t.auto_sent ? ' · bot replied ' + t.auto_sent : '') + (t.unanswered ? ' · <b style="color:#C0392B">' + t.unanswered + ' unanswered</b>' : '') + '</div></div>'; }).join('');
+  const draft = r => '<div class="card" style="display:block" data-id="' + r.id + '"><div style="display:flex;justify-content:space-between;gap:8px"><b>' + esc(lab(r.case_type)) + '</b><small class="sub">' + (r.cases_seen ? r.cases_seen + ' cases' : '') + '</small></div>' +
+    (r.why ? '<div class="sub" style="font-size:12.5px;margin:2px 0 6px">' + esc(r.why) + '</div>' : '') +
+    '<div class="sub" style="font-size:12px">Rule</div><textarea class="lnr" rows="3" style="width:100%;box-sizing:border-box;font:14px DM Sans;border:1px solid var(--line);border-radius:10px;padding:7px"' + (d.can_decide ? '' : ' readonly') + '>' + esc(r.rule) + '</textarea>' +
+    '<div class="sub" style="font-size:12px;margin-top:4px">Sample reply</div><textarea class="lne" rows="2" style="width:100%;box-sizing:border-box;font:14px DM Sans;border:1px solid var(--line);border-radius:10px;padding:7px"' + (d.can_decide ? '' : ' readonly') + '>' + esc(r.sample_reply || '') + '</textarea>' +
+    (d.can_decide ? '<div style="display:flex;gap:8px;margin-top:8px"><button class="btn" style="flex:2" onclick="lnDecide(this,\'approve\')">Approve ✓</button><button class="btn s" style="flex:1" onclick="lnDecide(this,\'save\')">Save</button><button class="btn s" style="flex:1;' + drGhost + '" onclick="lnDecide(this,\'reject\')">Reject</button></div>' : '<div class="sub" style="font-size:12px;margin-top:6px">Only Alfred can approve.</div>') + '</div>';
+  const rule = r => '<div class="card" style="display:block" data-id="' + r.id + '"><div style="display:flex;justify-content:space-between;gap:8px"><b>' + esc(lab(r.case_type)) + '</b><small class="sub">' + esc(title(r.decided_by || '')) + '</small></div><div style="margin:3px 0">' + esc(r.rule) + '</div>' +
+    (r.sample_reply ? '<div class="sub" style="font-size:12.5px">e.g. “' + esc(r.sample_reply) + '”</div>' : '') + (d.can_decide ? '<button class="btn s" style="margin-top:6px;' + drGhost + '" onclick="lnDecide(this,\'retire\')">Retire</button>' : '') + '</div>';
+  const opts = k => d.ctypes.map(t => '<option value="' + t.k + '"' + (t.k === k ? ' selected' : '') + '>' + esc(t.label) + '</option>').join('');
+  const cas = c => { const o = LN_OUT[c.outcome] || [c.outcome, '#999'];
+    return '<div class="card" style="display:block"><div style="display:flex;justify-content:space-between;gap:8px;align-items:center"><b>' + esc(c.chat_name || '') + (c.is_group ? '' : ' <small class="sub">private</small>') + '</b>' + lnPill(o[0], o[1]) + '</div>' +
+      '<div class="sub" style="font-size:12px;display:flex;gap:6px;align-items:center;margin:3px 0"><select onchange="lnRelabel(' + c.id + ',this)" style="font:12px DM Sans;border:1px solid var(--line);border-radius:8px;padding:2px 4px">' + opts(c.case_type) + '</select>' +
+      '<span style="color:' + lnConfCol(c.confidence) + ';font-weight:700">' + (c.confidence === null ? 'conf –' : 'conf ' + c.confidence + '%') + '</span><span>' + chTime(c.first_at) + '</span></div>' +
+      '<div style="white-space:pre-wrap;font-size:14px">' + esc(String(c.customer_text || '').slice(0, 400)) + '</div>' +
+      (c.bot_suggestion ? '<div style="font-size:13px;margin-top:5px;border-left:3px solid #2D5D8A;padding-left:7px"><span class="sub" style="font-size:11px">Bot suggested</span><br>' + esc(c.bot_suggestion) + '</div>' : '') +
+      (c.team_reply ? '<div style="font-size:13px;margin-top:5px;border-left:3px solid #2E7D4F;padding-left:7px"><span class="sub" style="font-size:11px">' + esc(c.team_reply_by === 'BEKU' ? 'Team replied' : title(c.team_reply_by || 'Team') + ' replied') + (c.similarity !== null ? ' · ' + Math.round(c.similarity * 100) + '% same' : '') + '</span><br>' + esc(String(c.team_reply).slice(0, 400)) + '</div>' : '') + '</div>'; };
+  const real = d.cases.filter(c => c.case_type !== 'chitchat');
+  $('#lnp').innerHTML = '<div class="card" style="display:flex;justify-content:space-between;align-items:center"><button class="btn s" style="' + drGhost + '" onclick="learnView(\'' + lnWeek(d.week, -7) + '\')">‹</button><b>Week of ' + wkLbl + '</b><button class="btn s" style="' + drGhost + '" onclick="learnView(\'' + lnWeek(d.week, 7) + '\')">›</button></div>' +
+    (d.drafts.length ? '<div class="dhd" style="color:#B26A00"><span>New rules to approve</span><span>' + d.drafts.length + '</span></div>' + d.drafts.map(draft).join('') : '') +
+    '<div class="dhd"><span>Where to improve first (lowest confidence on top)</span><span>' + d.types.length + '</span></div>' + (types || '<div class="card" style="color:var(--muted)">No cases this week yet.</div>') +
+    (d.unanswered.length ? '<div class="dhd" style="color:#C0392B"><span>Still unanswered</span><span>' + d.unanswered.length + '</span></div>' + d.unanswered.map(u => '<a class="card" style="display:block;text-decoration:none;color:var(--ink)" href="#chats"><b>' + esc(u.chat_name || '') + '</b> <small class="sub">' + chTime(u.last_at) + '</small><div class="sub" style="font-size:13px">' + esc(u.customer_text || '') + '</div></a>').join('') : '') +
+    '<div class="dhd"><span>Playbook: rules the bot follows</span><span>' + d.rules.length + '</span></div>' + (d.rules.length ? d.rules.map(rule).join('') : '<div class="card" style="color:var(--muted)">No approved rules yet. Claude drafts the first ones on Monday 28 Dec.</div>') +
+    '<div class="dhd"><span>Cases this week</span><span>' + real.length + '</span></div>' + real.map(cas).join('') +
+    (d.reports.length ? '<div class="dhd"><span>Reports</span><span></span></div>' + d.reports.map(r => '<div class="card" style="display:block;white-space:pre-wrap;font-size:13px">' + esc(r.body || '') + '</div>').join('') : '');
+}
+async function lnDecide(b, action) {
+  const c = b.closest('.card'), id = +c.dataset.id, body = { id: id, action: action };
+  const r = c.querySelector('.lnr'), e = c.querySelector('.lne');
+  if (r) body.rule = r.value; if (e) body.sample_reply = e.value;
+  if (action === 'reject' && !confirm('Reject this rule?')) return;
+  if (action === 'retire' && !confirm('Stop the bot using this rule?')) return;
+  b.disabled = true;
+  try { await lnCall('decide', body); toast({ approve: 'Approved, the bot uses it from now', save: 'Saved', reject: 'Rejected', retire: 'Retired' }[action]); if (action !== 'save') c.remove(); }
+  catch (er) { toast(er.message, 4000); } b.disabled = false;
+}
+async function lnRelabel(id, sel) { try { await lnCall('relabel', { id: id, case_type: sel.value }); toast('Type changed'); } catch (e) { toast(e.message, 4000); } }
 function drTop(title, back) { const chk = S.role === 'checker'; return '<div class="top" style="justify-content:space-between">' + (back ? '<a class="ib" href="' + back + '" aria-label="Back">' + ic('back') + '</a>' : chk ? LOGO : '<a class="ib" href="#orders" aria-label="Back">' + ic('back') + '</a>') + '<b style="font-size:17px">' + title + '</b>' + (chk && !back ? '<button class="ib" style="width:auto;padding:0 12px;font:500 13px DM Sans" onclick="if(confirm(\'Sign out?\'))signOut()">Sign out</button>' : '<button class="ib" type="button" aria-label="Refresh" onclick="route(true)">' + ic('refresh') + '</button>') + '</div>'; }
 async function drLoad(fresh) { if (Date.now() < (S.freshUntil || 0)) fresh = true; if (!fresh && S.dr && Date.now() - S.drT < 20000) return S.dr; S.dr = await sbOnly('draftsToCheck', S.tok); S.drT = Date.now(); return S.dr; }
 /* Alfred 11 Dec: show the registered company AND the shop name (often different) and the delivery details.
