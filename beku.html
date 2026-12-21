@@ -2670,7 +2670,8 @@ function foldSet(h, body, closed, n, cls) {
   const c = h.querySelector('.fcn'); if (c) c.textContent = closed && n ? n : '';
 }
 function foldMake(h, body, n, open, cls) {
-  if (!body.length || h.dataset.fold) return; h.dataset.fold = '1'; h.classList.add('fh');
+  if (!body.length || h.dataset.fold || !h.innerText.trim()) return; h.dataset.fold = '1'; h.classList.add('fh');
+  if (n && /\d\s*\)?\s*$/.test(h.innerText.trim())) n = '';   // the heading already has its count
   const host = h.matches('.eb,.dhd') ? h : (h.querySelector('b,strong') || h);
   host.insertAdjacentHTML('beforeend', '<span class="fcn"></span><span class="fch">▾</span>');
   const k = foldKey(h), st = foldState(), closed = k in st ? !!st[k] : !open;
@@ -2678,7 +2679,7 @@ function foldMake(h, body, n, open, cls) {
   h.addEventListener('click', e => { if (e.target.closest('a,button,input,select,textarea,label')) return; const now = !h.classList.contains('fc'); foldSet(h, body, now, n, cls); const s2 = foldState(); s2[k] = now ? 1 : 0; try { localStorage.setItem('beku_fold', JSON.stringify(s2)); } catch (x) {} });
 }
 /* a section with something to fill in or a main button stays open (a form already inside its own "details" box does not count) */
-const foldInter = els => els.some(e => (e.matches('input,select,textarea,.btn') && !e.closest('details')) || Array.from(e.querySelectorAll('input:not([type=radio]):not([type=checkbox]),select,textarea,.btn')).some(x => !x.closest('details')));
+const foldInter = els => els.some(e => (e.matches('input,select,textarea,.btn,button:not(.card)') && !e.closest('details')) || Array.from(e.querySelectorAll('input:not([type=radio]):not([type=checkbox]),select,textarea,.btn,button:not(.card)')).some(x => !x.closest('details')));
 const foldH = els => els.reduce((a, e) => a + (e.offsetHeight || 0), 0);
 const foldN = (h, body) => { if (/\d\s*\)?\s*$/.test(h.innerText.trim())) return '';   // the heading already has its count
   const c = body.filter(e => e.matches('.card,a.card,button.card')).length; if (c > 1) return c + ' items';
