@@ -367,9 +367,14 @@ function whPlan(D: Row[], C: Row[], bs: Record<string, Row>) {
 }
 type Plan = ReturnType<typeof whPlan>;
 /* why can this delivery not go to PowerPro yet ('' = it can). Read-only copy of Apps Script relTry_ (doIt false, not a manager's button press). */
+/* 21 Dec (bot v82): a customer can put a group order on hold; the bot writes Orders "Bukku result" = "HELD by customer <time> – <text> (was: …)".
+   Apps Script V137 copies it as custHold. A held order is never released to PowerPro (not even by the button) and never sent from HQ, until the bot takes the hold off. */
+const HOLD_WHY = "On hold: the customer asked to wait. It does not go to PowerPro or out of HQ until the hold is taken off in the bot.";
+const custHoldOf = (orders: Row[], pk: string) => { const o = (orders || []).find((x) => x.invoice === pk || (x.web && x.web === pk)); return !!(o && o.custHold); };
 function relTry(R: Rel, d: Row, pl: Plan, force: boolean, all: Row[], orders: Row[]) {
   if (d.releasedAt) return "Already released to PowerPro.";
   if (!d.confirmedAt || !d.need) return "The order is not confirmed yet.";
+  { const par0 = d.parent ? all.find((x) => x.id === d.parent) : null; if (custHoldOf(orders, String(par0 ? par0.invoice || "" : d.invoice || d.ref))) return HOLD_WHY; }
   const dd = isoOf(d.deliveryDate);
   if (!force) {
     /* 19 Dec (Apps Script V136, Alfred: "should be released to powerpro for delivery already"): no delivery date = released once paid, for the next working day */
@@ -458,7 +463,8 @@ function toPack(mgr: boolean, R: Rel, D: Row[], C: Row[], B: Row[], ORD: Row[]) 
     const got = d ? cs.filter((c) => c.delivery === d.id && (c.status === "picked" || c.status === "sent")).length : 0, items: Row[] = over && over.items || o.items;
     return Object.assign({ invoice: o.invoice, web: o.web, isWeb: o.isWeb, customer: o.customer, deliveryDate: o.deliveryDate, ddDmy: o.deliveryDate ? dmy(o.deliveryDate) : "", items: items,
       need: items.filter((i) => !i.sample).reduce((a, i) => a + i.n, 0), samples: items.filter((i) => i.sample).length, confirmed: !!(d && d.confirmedAt), packed: !!(d && d.packedAt), got: got, delivery: d ? d.id : "", status: d ? d.status : "new", pay: mgr ? payOf(o) : "",
-      ship: d && d.confirmedAt && d.status === "open" ? (() => { const p = PL.per[d.id] || {}; return { src: p.source || "", whReady: !!p.whReady, hqReady: !!p.hqReady, released: !!d.releasedAt, at: d.releasedAt ? String(d.releasedAt).slice(0, 16) : "" }; })() : null, why: why(d) }, over && over.f || {});
+      ship: d && d.confirmedAt && d.status === "open" ? (() => { const p = PL.per[d.id] || {}; return { src: p.source || "", whReady: !!p.whReady, hqReady: !!p.hqReady, released: !!d.releasedAt, at: d.releasedAt ? String(d.releasedAt).slice(0, 16) : "" }; })() : null,
+      held: !!(o.custHold && (!d || d.status === "open")), why: o.custHold && (!d || (d.status === "open" && !d.releasedAt)) ? "⏸ On hold · the customer asked to wait" : why(d) }, over && over.f || {});
   };
   ORD.filter((o) => !o.deliveryDate || o.deliveryDate >= cut || OPEN[o.invoice] || (o.web && OPEN[o.web])).forEach((o) => {
     const d = ds.find((x) => { if (x.parent) return false; const k = String(x.invoice || x.ref); return k === o.invoice || (o.web && k === o.web); });
@@ -493,6 +499,7 @@ async function deliveryGet(tok: unknown, id: unknown) {
   const d = D.find((x) => x.id === id); if (!d) throw new Error("Delivery not found.");
   const ORD: Row[] = ORD0 || [], bs = bmapOf(B), info: Row = deliveryInfo(d, cs, bs);
   info.proof = proofIds(d.proof).length || (d.proof ? 1 : 0);
+  if (d.status === "open") { const pk = String(d.parent ? ((D.find((p) => p.id === d.parent) || {}).invoice || "") : (d.invoice || d.ref || "")), ho = ORD.find((x) => x.invoice === pk || (x.web && x.web === pk)); if (ho && ho.custHold) info.custHold = noMoney(ho.res).slice(0, 220) || "On hold"; }
   if (mgr && d.status === "open" && d.need && d.confirmedAt && d.bulk !== "split") info.man = 1;
   if (mgr && d.status === "open" && d.need && d.confirmedAt && !d.parent && !d.releasedAt && /^INV-\d+/i.test(String(d.invoice || d.ref || ""))) {
     /* 19 Dec (Alfred, INV-2612032: "the confirm order button still there even when inv is sent"): once Bukku has the invoice as Ready / sent, no Confirm button */
@@ -1251,6 +1258,7 @@ async function deliverySend(tok: unknown, idIn: unknown, force: unknown) {
     if (!cs.length && !hasSample) throw new UserErr("No cartons scanned yet.");
     if (!d.photo) throw new UserErr("Take the dispatch photo first.");
     if (d.need && !d.confirmedAt) throw new UserErr("Confirm the order first.");
+    { const par0 = d.parent ? (await rows("Deliveries")).find((x) => x.id === d.parent) : null; if (custHoldOf((await cfg("orders")) || [], String(par0 ? par0.invoice || "" : d.invoice || d.ref || ""))) throw new UserErr(HOLD_WHY); }
     const pre = deliveryInfo(d, C, bs);
     if (!pre.complete && !force) return { short: pre.need.filter((i: Row) => i.got !== i.n).map((i: Row) => tc(i.name) + ": " + i.got + " of " + i.n).concat(pre.extra.length ? [pre.extra.length + " carton(s) not in the order"] : []) } as Row;
     const at = stamp(), ch: Row = { status: "sent", cartons: cs.length, sentBy: u.name, sentAt: at }; if (!d.packedAt) ch.packedAt = at;
@@ -1395,7 +1403,7 @@ async function draftsToCheck(tok: unknown) {
     const ch = /(^|[^A-Z])(CHANGED[^\n]{0,200})/.exec(note); if (ch && !warn.some((w) => /CHANGED/.test(w))) warn.push(ch[2].trim());
     return { invoice: o.invoice, customer: o.customer, src: o.check ? (o.isWeb ? "web" : "group") : "bukku", hand: !o.check, date: o.date, deliveryDate: o.deliveryDate, ddDmy: o.deliveryDate ? dmy(String(o.deliveryDate)) : "",
       items: (o.items || []).map((i: Row) => ({ name: i.name, sku: skuOf(i), n: +i.n || 0, sample: !!i.sample, detail: i.detail || "", known: !!skuOf(i) || !!i.sample })),
-      warn, note, res, held: /^held/i.test(String(o.res || "")), readyAt: readyAtOf(L, String(o.invoice)), editAt: lastAt(String(o.invoice), "draft edit queued"), link: o.link || "", bot: o.botEdit || null, address: String(o.address || "").slice(0, 400), gname: clean(o.gname, 80), dl: delState(String(o.invoice), D) };
+      warn, note, res, held: /^held/i.test(String(o.res || "")), custHold: !!o.custHold, readyAt: readyAtOf(L, String(o.invoice)), editAt: lastAt(String(o.invoice), "draft edit queued"), link: o.link || "", bot: o.botEdit || null, address: String(o.address || "").slice(0, 400), gname: clean(o.gname, 80), dl: delState(String(o.invoice), D) };
   }).sort((a, b) => String(a.deliveryDate || "9").localeCompare(String(b.deliveryDate || "9")) || String(a.invoice).localeCompare(String(b.invoice)));
   const pay = PAY.map((o) => ({ invoice: o.invoice, customer: o.customer, ddDmy: o.deliveryDate ? dmy(String(o.deliveryDate)) : "", deliveryDate: o.deliveryDate || "", amt: +o.amt || 0, status: clean(o.paid, 80), hold: !!o.hold, link: o.link || "", paidAt: lastAt(String(o.invoice), "paid queued"), bot: o.botPaid || null, pre: o.pre || null, cur: String(o.cur || ""), address: String(o.address || "").slice(0, 400), gname: clean(o.gname, 80), items: (o.items || []).filter((i: Row) => !i.sample).map((i: Row) => ({ name: i.name, n: +i.n || 0 })), dl: delState(String(o.invoice), D) }))
     .sort((a, b) => (["delivered", "part", "sent"].includes(a.dl.k) ? 0 : 1) - (["delivered", "part", "sent"].includes(b.dl.k) ? 0 : 1) || String(a.deliveryDate || "9").localeCompare(String(b.deliveryDate || "9")) || String(a.invoice).localeCompare(String(b.invoice)));   // delivered and not paid first: chase those
