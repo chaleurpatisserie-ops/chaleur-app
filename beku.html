@@ -26,6 +26,7 @@ a{color:var(--ink)}
 .ib svg{width:22px;height:22px}
 .wrap{padding:0 20px;display:flex;flex-direction:column;gap:14px}
 .eb{font-size:12px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--muted)}
+.fh{cursor:pointer;-webkit-user-select:none;user-select:none}.fch{display:inline-block;margin-left:6px;font-size:11px;color:var(--muted);transition:transform .15s;vertical-align:middle}.fh.fc .fch{transform:rotate(-90deg)}.fz{display:none!important}.fcn{margin-left:6px;font-size:11px;font-weight:600;color:var(--muted);letter-spacing:0;text-transform:none}
 .spec{font-size:12px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;font-variant-numeric:tabular-nums}
 .btn{display:flex;align-items:center;justify-content:center;gap:8px;min-height:56px;border-radius:999px;border:0;background:var(--ink);color:var(--milk);font:700 16px 'DM Sans',sans-serif;text-decoration:none;width:100%;cursor:pointer;padding:0 18px}
 .btn.s{background:var(--sugar);color:var(--ink)}
@@ -2657,6 +2658,52 @@ function histBox() {
   w.appendChild(d); if (S.histOpen === ref) d.open = true;
 }
 new MutationObserver(() => { if (S.histQ) return; S.histQ = 1; requestAnimationFrame(() => { S.histQ = 0; histBox(); }); }).observe(app, { childList: true, subtree: true });
+/* ---------------- 21 Dec (Alfred: "in all the beku app page, make them into a card expandable" / "is too long to read if they are too many info. to find
+   somthing need to scroll all the way to the btm"): every section label (.eb) and every titled card or table folds open / shut with a tap on its title.
+   Long read-only sections start folded with a count; sections with buttons or fields to fill start open. A tap is remembered per page and title
+   on this phone (localStorage beku_fold), so a redraw keeps it. ---------------- */
+const FOLD_SKIP = { scan: 1, '': 0 };
+function foldState() { try { return JSON.parse(localStorage.getItem('beku_fold') || '{}'); } catch (e) { return {}; } }
+const foldKey = (h) => (location.hash.replace(/^#\/?/, '').split('/')[0] || 'home') + '|' + String(h.innerText || '').replace(/[\d.,:·()×✓⚠▾]+/g, ' ').replace(/\s+/g, ' ').trim().toLowerCase().slice(0, 60);
+function foldSet(h, body, closed, n) {
+  h.classList.toggle('fc', closed); body.forEach(b => b.classList.toggle('fz', closed));
+  const c = h.querySelector('.fcn'); if (c) c.textContent = closed && n ? n : '';
+}
+function foldMake(h, body, n, interactive, tall) {
+  if (!body.length || h.dataset.fold) return; h.dataset.fold = '1'; h.classList.add('fh');
+  const host = h.matches('.eb') ? h : (h.querySelector('b,strong,span') || h);
+  host.insertAdjacentHTML('beforeend', '<span class="fcn"></span><span class="fch">▾</span>');
+  const k = foldKey(h), st = foldState(), closed = k in st ? !!st[k] : (!interactive && tall);
+  foldSet(h, body, closed, n);
+  h.addEventListener('click', e => { if (e.target.closest('a,button,input,select,textarea,label')) return; const now = !h.classList.contains('fc'); foldSet(h, body, now, n); const s2 = foldState(); s2[k] = now ? 1 : 0; try { localStorage.setItem('beku_fold', JSON.stringify(s2)); } catch (x) {} });
+}
+const foldInter = els => els.some(e => e.querySelector && (e.matches('input,select,textarea,.btn') || e.querySelector('input:not([type=radio]):not([type=checkbox]),select,textarea,.btn,input[type=file]')));
+const foldTall = els => els.reduce((a, e) => a + (e.offsetHeight || 0), 0) > Math.max(260, window.innerHeight * 0.45);
+function foldify() {
+  const v = location.hash.replace(/^#\/?/, '').split('/')[0] || '';
+  if (FOLD_SKIP[v] || !S.tok) return;
+  const W = app.querySelectorAll('.wrap'); W.forEach(w => {
+    /* 2) titled tables: first row in bold is the title */
+    w.querySelectorAll('.line.tbl:not([data-fold-t])').forEach(t => { t.dataset.foldT = '1'; const h = t.firstElementChild; if (!h || !/font-weight:\s*700/.test(h.getAttribute('style') || '')) return;
+      const body = Array.from(t.children).slice(1); if (body.length < 3) return; foldMake(h, body, body.length + ' rows', foldInter(body), foldTall(body)); });
+    /* 3) titled cards: a bold title first, then the details */
+    w.querySelectorAll('div.card:not([data-fold-t])').forEach(c => { c.dataset.foldT = '1'; const h = c.firstElementChild; if (!h || c.children.length < 3) return;
+      const isT = h.matches('b,strong') || (h.matches('div') && h.firstElementChild && h.firstElementChild.matches('b,strong') && h.innerText.length < 90);
+      if (!isT || h.matches('.eb')) return;
+      Array.from(c.childNodes).forEach(n => { if (n.nodeType === 3 && n.nodeValue.trim()) { const sp = document.createElement('span'); n.replaceWith(sp); sp.appendChild(n); } });
+      const body = Array.from(c.children).slice(1); if (body.reduce((a, e) => a + (e.offsetHeight || 0), 0) < 70) return;
+      if (h.matches('b,strong')) { const d = document.createElement('div'); h.replaceWith(d); d.appendChild(h); foldMake(d, body, '', foldInter(body), foldTall(body)); }
+      else foldMake(h, body, '', foldInter(body), foldTall(body)); });
+    /* 1) section labels: the label folds everything after it up to the next label */
+    w.querySelectorAll('.eb:not([data-fold])').forEach(h => {
+      const body = []; let x = h.nextElementSibling; while (x && !x.matches('.eb')) { body.push(x); x = x.nextElementSibling; }
+      if (!body.length) return;
+      const items = body.length === 1 ? body[0].children.length : body.length;
+      foldMake(h, body, items > 1 ? items + (items > 1 ? ' items' : '') : '', foldInter(body), foldTall(body));
+    });
+  });
+}
+new MutationObserver(() => { if (S.foldQ) return; S.foldQ = 1; requestAnimationFrame(() => { S.foldQ = 0; try { foldify(); } catch (e) {} }); }).observe(app, { childList: true, subtree: true });
 async function activityView() {
   app.innerHTML = hdr('activity', '#menu') + '<div class="wrap"><form id="acf" style="display:flex;gap:8px"><input id="acq" placeholder="Order, invoice, batch, carton, transfer or check no." autocapitalize="characters" style="flex:1"><button class="btn s" style="width:auto;padding:0 16px">Find</button></form>' +
     '<div id="acc" class="hchips" style="display:flex;flex-wrap:wrap;gap:6px"></div><div id="acl"><div class="card" style="color:var(--muted)">Loading…</div></div></div>';
