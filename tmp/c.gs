@@ -3264,3 +3264,21 @@ function ruleVintage1219() {
   log_('ALFRED (via Claude)', 'release rule', k, 'paid'); CacheService.getScriptCache().remove('rel');
   Logger.log('after ' + JSON.stringify(rules_()) + ' rule=' + custRule_(k)); Logger.log('sync ' + JSON.stringify(sbSync()).slice(0, 300));
 }
+/* 21 Dec (Alfred: "vintage coffee marked as delivered, but the img is incomplete" + "add remark in the delivery too. powerpro took wrong and replace and collected back by alfred").
+   PowerPro's 10:01 drop was not matched (two releases open, the invoice no. only on Alfred's 13:31 photos), so only 2 photos were filed. Add all of the day's Vintage photos + the remark. */
+function vintageProof1221() {
+  FRESH_ = true; const lock = wlock_(); lock.waitLock(20000);
+  try {
+    delete MEMO_.Deliveries; const d = rows_('Deliveries').find(x => x.id === 'D261219-01'); if (!d || d.status !== 'sent') { Logger.log('skip ' + (d ? d.status : 'none')); return; }
+    const ids = ['1KzMYLR7PHCmI2dHn4vqCfOekTwk1R75j', '1w6INeb-RXKplhpe0KOYzZsfDwsCDjVZ3', '11XnKgLtDpZ5YDJESunOcJ3dWKO597X5s', '1QiwjcPKQEt_fLJFD0aoVWW36fvVogmNk', '1hD1IQWMTvU_8CmZLfZldlzcMLetInBvg', '1uOh9mO2fmclxlETky_rOBjCXYcv4Utph', '1JsTDbxOVcfUNnp_SFBnP7eAi1Y69kqfd', '1YclMHmvZS0saLEiJIURKZmmFKeZO8wGi', '1s-3AHrsW3UQUaX_DyRO1nWmGgPAf9q0V', '1iIwb5pUi0txO1V6_7iqSgRcFoUI3WuvT'];
+    const before = String(d.proof || '').split(/\s+/).filter(Boolean).length;
+    d.proof = ids.map(i => 'https://drive.google.com/file/d/' + i + '/view').join(' ');
+    const rm = 'Remark 21 Dec: PowerPro first took a wrong carton (BK-PG-109 Gingerbread Man Black Forest, carton of 12) instead of BK-PG-125 (individual) and replaced it with the right one. The wrong carton was collected back by Alfred.';
+    if (String(d.deliveredNote || '').indexOf('Remark 21 Dec') < 0) d.deliveredNote = String(d.deliveredNote || '') + ' · ' + rm;
+    setRow_('Deliveries', d._row, d);
+    log_('ALFRED (via Claude)', 'delivery remark', d.id, rm);
+    log_('ALFRED (via Claude)', 'delivery photos added', d.id, 'INV-2612032: ' + before + ' -> ' + ids.length + ' photos (PowerPro 10:01 drop, wrong carton 11:25, replacement 13:31)');
+    Logger.log('photos ' + before + ' -> ' + ids.length);
+  } finally { lock.releaseLock(); }
+  Logger.log('sync ' + JSON.stringify(sbSync()).slice(0, 300));
+}
