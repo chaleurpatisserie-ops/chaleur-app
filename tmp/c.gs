@@ -1148,7 +1148,8 @@ function orders_() {
       if (!inv && !web) return null;
       const hold = /production only after payment/i.test(cell(r, cNote)) && !/^paid/i.test(pay), draft = /^(draft in bukku|draft created)/i.test(cell(r, cRes));
       const res = cell(r, cRes), check = /^(draft created|held)/i.test(res) && /group|web/i.test(cell(r, cSrc));   // V99 (Alfred 11 Dec): bot-made drafts a checker looks at
-      return { hold: hold, draft: draft, check: check, note: check ? cell(r, cNote).slice(0, 1500) : '', res: check ? res.slice(0, 200) : '', amt: Math.round((num(r, cSub) + num(r, cFee)) * 100) / 100, link: GL[cell(r, cTo)] || '', gname: GN[cell(r, cTo)] || '', botPaid: inv ? BR['paid|' + inv] || null : null, botEdit: inv ? BR['draftEdit|' + inv] || null : null, cur: cell(r, cCur).toUpperCase().slice(0, 3), pre: inv && !/^paid/i.test(pay) ? PF[inv.toUpperCase()] || null : null, invoice: inv || web, web: web, isWeb: isWeb, customer: cell(r, cName), date: isoOf_(r[cDate]), deliveryDate: isoOf_(r[cDel]),
+      const custHold = /^held by customer/i.test(res);   // V137 (21 Dec, bot v82): the customer asked to hold the order; never released / sent until the bot takes it off
+      return { hold: hold, draft: draft, check: check, custHold: custHold, note: check ? cell(r, cNote).slice(0, 1500) : '', res: check ? res.slice(0, 200) : '', amt: Math.round((num(r, cSub) + num(r, cFee)) * 100) / 100, link: GL[cell(r, cTo)] || '', gname: GN[cell(r, cTo)] || '', botPaid: inv ? BR['paid|' + inv] || null : null, botEdit: inv ? BR['draftEdit|' + inv] || null : null, cur: cell(r, cCur).toUpperCase().slice(0, 3), pre: inv && !/^paid/i.test(pay) ? PF[inv.toUpperCase()] || null : null, invoice: inv || web, web: web, isWeb: isWeb, customer: cell(r, cName), date: isoOf_(r[cDate]), deliveryDate: isoOf_(r[cDel]),
         address: cell(r, cAddr), group: cell(r, cTo), paid: pay, items: parseItems_(cell(r, cItems)) };
     }).filter(Boolean);
   } catch (e) { out = []; }
@@ -1380,6 +1381,8 @@ function ruleSet(tok, customer, rule) {
 function relTry_(d, pl, live, force, all, orders, doIt) {
   if (d.releasedAt) return 'Already released to PowerPro.';
   if (!d.confirmedAt || !d.need) return 'The order is not confirmed yet.';
+  { const p0 = d.parent ? all.find(x => x.id === d.parent) : null, k0 = String(p0 ? p0.invoice || '' : d.invoice || d.ref), o0 = (orders || []).find(x => x.invoice === k0 || (x.web && x.web === k0));
+    if (o0 && o0.custHold) return 'On hold: the customer asked to wait. It does not go to PowerPro or out of HQ until the hold is taken off in the bot.'; }   // V137 (21 Dec, bot v82 "HELD by customer")
   const dd = isoOf_(d.deliveryDate);
   if (!force) {   // part 1 (Alfred 8 Dec): no separate date confirm. Automatic release from 6 PM the day before delivery (at once if the date is today or past).
     /* V136 (Alfred 19 Dec, Vintage Coffee INV-2612032: "order paid and confirm but not released" / "should be released to powerpro for delivery already"):
@@ -1602,9 +1605,15 @@ function proofBurst_(proof, d, all) {
   try {
     const t0 = DriveApp.getFileById(ids[0]).getDateCreated().getTime();
     let fo; try { fo = DriveApp.getFolderById(PP_FOLDER_); } catch (e) { const it = DriveApp.getFoldersByName('BEKU PowerPro delivery photos'); fo = it.hasNext() ? it.next() : null; }
+    /* V137 (21 Dec, Vintage Coffee INV-2612032: "marked as delivered, but the img is incomplete"): PowerPro's 10:01 drop had no invoice no. and two releases were
+       open (the other due 23 Dec), so only the 13:31 photos naming the invoice were filed. When every other open release is due after today, unused photos taken
+       today since this order was released are this order's too (max 12 photos in all). */
+    const td = todayIso_(), day = String(Utilities.formatDate(new Date(t0), TZ, 'yyyy-MM-dd')), rel = d.releasedAt ? new Date(String(d.releasedAt).replace(' ', 'T') + '+08:00').getTime() : 0;
+    const alone = day === td && rel && !(all || rows_('Deliveries')).some(x => x.id !== d.id && x.status === 'open' && x.releasedAt && !(isoOf_(x.deliveryDate) > td));
     if (fo) { const fs = fo.getFiles(), near = [];
-      while (fs.hasNext()) { const f = fs.next(); if (!/^image\//.test(f.getMimeType())) continue; const t = f.getDateCreated().getTime(); if (Math.abs(t - t0) <= 10 * 60000 && !used[f.getId()]) near.push([t, f.getId()]); }
-      near.sort((a, b) => a[0] - b[0]).forEach(x => { if (keep.indexOf(x[1]) < 0) keep.push(x[1]); }); }
+      while (fs.hasNext()) { const f = fs.next(); if (!/^image\//.test(f.getMimeType())) continue; const t = f.getDateCreated().getTime(); if (used[f.getId()]) continue;
+        if (Math.abs(t - t0) <= 10 * 60000 || (alone && t >= rel && t <= t0 + 10 * 60000 && Utilities.formatDate(new Date(t), TZ, 'yyyy-MM-dd') === td)) near.push([t, f.getId()]); }
+      near.sort((a, b) => a[0] - b[0]).forEach(x => { if (keep.indexOf(x[1]) < 0 && keep.length < 12) keep.push(x[1]); }); }
   } catch (e) {}
   return keep.map(i => 'https://drive.google.com/file/d/' + i + '/view').join(' ');
 }
@@ -2139,6 +2148,7 @@ function deliverySend(tok, id, force) {
   try {
     const d = rows_('Deliveries').find(x => x.id === id); if (!d) throw new Error('Delivery not found.');
     if (d.status !== 'open') throw new Error('This delivery is already ' + d.status + '.');
+    { const p0 = d.parent ? rows_('Deliveries').find(x => x.id === d.parent) : null, k0 = String(p0 ? p0.invoice || '' : d.invoice || d.ref), o0 = orders_().find(x => x.invoice === k0 || (x.web && x.web === k0)); if (o0 && o0.custHold) throw new Error('On hold: the customer asked to wait. It does not go out until the hold is taken off in the bot.'); }   // V137
     const cs = rows_('Cartons').filter(c => c.delivery === id && c.status === 'picked');
     const hasSample = String(d.need || '').indexOf('"sample":true') >= 0;
     if (!cs.length && !hasSample) throw new Error('No cartons scanned yet.');
