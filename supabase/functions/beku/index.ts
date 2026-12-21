@@ -963,8 +963,59 @@ function ppCost(D: Row[], C: Row[], charges: Row[], orders: Row[]) {
   });
   const known: Record<string, number> = {}; rows.forEach((r) => { known[r.inv] = 1; });
   const extras: Row[] = L.filter((l) => !l.inv || !known[l.inv]).map((l) => ({ pp: l.pp || "", date: l.dateIso, line: String(l.line || "").slice(0, 200), inv: l.inv, qty: l.qty, unit: l.unit, rate: l.rate, amt: l.amt, file: l.file || "",
-    flag: !l.inv ? "Extra charge, not for one order" : "No PowerPro delivery in the app for " + l.inv }));
+    gst: !l.inv && /\bGST\b/i.test(String(l.line || "")), flag: !l.inv ? (/\bGST\b/i.test(String(l.line || "")) ? "Singapore GST (check against the rule: 14% of the value over the first 500 per box)" : "Extra charge, not for one order") : "No PowerPro delivery in the app for " + l.inv }));
   return { rows, extras, usual };
+}
+/* 21 Dec (Alfred: "a number in the app showing me the current stock value. cost. ... how much i can get from my current stock. profit cost value delivery
+   and etc. if i sell all of them my est profit is how much"). Managers only. Prices and loaded costs come ONLY from the master sheet 'BEKU Prices'
+   (Malaysia rows, copied read-only by Apps Script V140 to config 'prices'). App products match the sheet by name, and the carton by its pieces:
+   12 = spec A, 6 individual = B, others by the sheet's pieces per carton. Anything that does not match, or has no price or cost, is listed as not counted.
+   Cost per piece = cake_RM_pc (ingredients + 15% misc + 5% handling) + packaging_RM_pc. Delivery = our rule (JB RM20 per 2 cartons = RM10 a carton)
+   or PowerPro's real average per carton from their invoices. The page picks the tier and the delivery basis and adds up. */
+const TIER_NAMES: Record<string, string> = { dist: "Distributor", food: "F&B", event: "Wholesale & events" };
+const pvKey = (n: unknown) => String(n || "").toLowerCase().replace(/gingerbread\s*man/g, "gingerbreadman").replace(/\((individual|fruit series|retail)\)/g, " ").replace(/\bfruit series\b/g, " ").replace(/\bcake\b/g, " ")
+  .replace(/[^a-z]+/g, " ").trim().split(/\s+/).filter(Boolean).sort().join(" ");
+async function stockValue(tok: unknown) {
+  const u = await user(tok); if (!isMgr(u)) throw new UserErr("Managers only.");
+  const [B, C, D, CAT, PR, PC, OR] = await Promise.all([rows("Batches"), rows("Cartons"), rows("Deliveries"), cfg("catalog"), cfg("prices"), cfg("ppcost"), cfg("orders")]);
+  const bs = bmapOf(B), today = todayIso(), P: Row[] = PR || [], catalog: Row[] = CAT || [];
+  const pl = planAll(D, C, bs), res: Record<string, number> = {};
+  Object.keys(pl.per).forEach((id) => (pl.per[id] || []).forEach((l: Row) => { if (l.sku) res[l.sku] = (res[l.sku] || 0) + (+l.fromStock || 0); }));
+  const st: Record<string, Row> = {};
+  C.forEach((c) => {
+    const b = bs[c.batch]; if (!b || b.status === "cancelled" || !b.sku) return;
+    if (c.status !== "packed" && c.status !== "picked" && c.status !== "transit") return;
+    const e = st[b.sku] = st[b.sku] || { sku: b.sku, bname: b.name || "", ctype: b.ctype || "", packed: 0, picked: 0, transit: 0, expired: 0, hq: 0, wh: 0 };
+    if (c.status === "picked") { e.picked++; return; }
+    if (c.status === "transit") { e.transit++; return; }
+    if (String(b.bestBefore) < today) { e.expired++; return; }
+    e.packed++; if (isWh(locName(c.location))) e.wh++; else e.hq++;
+  });
+  const out = Object.keys(st).map((sku) => {
+    const e = st[sku], ci = catalog.find((x) => x.sku === sku) || {}, name = String(ci.name || e.bname || sku), ct = (ci.ct || []).find((x: Row) => x.t === e.ctype) || (ci.ct || [])[0] || {}, pcs = +ct.pcs || 0;
+    const reserved = Math.min(e.packed, res[sku] || 0) + e.picked, free = e.packed - Math.min(e.packed, res[sku] || 0) + e.transit;
+    const r: Row = { sku, name, pcs, free, reserved, expired: e.expired, hq: e.hq, wh: e.wh, transit: e.transit, picked: e.picked, pid: "", spec: "", cost: null, price: {}, why: "" };
+    if (/^CA-/i.test(sku)) { r.why = "Chaleur retail item, not in the BEKU price sheet"; return r; }
+    if (/-RT$/i.test(sku)) { r.why = "Retail pack: no retail price in the BEKU price sheet"; return r; }
+    const k = pvKey(name), mine = P.filter((x) => pvKey(x.name) === k);
+    if (!mine.length) { r.why = "Not in the BEKU price sheet (no product named like this)"; return r; }
+    r.pid = mine[0].id;
+    const spec = pcs === 12 ? "A" : pcs === 6 ? "B" : "", rowsS = mine.filter((x) => spec ? x.spec === spec : +x.pcs === pcs);
+    if (!rowsS.length) { r.why = "No price for a carton of " + (pcs || "?") + " in the sheet"; return r; }
+    r.spec = rowsS[0].spec;
+    const c0 = rowsS[0]; if (rowsS.some((x) => x.inc)) { r.why = "Cost marked incomplete in the sheet"; return r; }
+    if (c0.cake == null || c0.pkg == null) { r.why = "No cost in the sheet"; return r; }
+    const sp = +c0.pcs || pcs; if (sp !== pcs) { r.why = "The sheet has " + sp + " pcs per carton, the app " + pcs; return r; }
+    r.cost = Math.round(((+c0.cake || 0) + (+c0.pkg || 0)) * pcs * 100) / 100;
+    rowsS.forEach((x) => { if (TIER_NAMES[x.tier] && x.ppc) r.price[x.tier] = Math.round(+x.ppc * pcs * 100) / 100; });
+    if (!Object.keys(r.price).length) { r.why = "No price in the sheet"; r.cost = null; }
+    r.at = c0.at || "";
+    return r;
+  }).sort((a, b) => (a.why ? 1 : 0) - (b.why ? 1 : 0) || String(a.name).localeCompare(String(b.name)));
+  let actual: Row | null = null;
+  try { if (PC && PC.length) { const r = ppCost(D, C, PC, OR || []), my = r.rows.filter((x: Row) => x.billed && x.cur === "MYR" && x.ours), c = my.reduce((a: number, x: Row) => a + (+x.cost || 0), 0), n = my.reduce((a: number, x: Row) => a + x.ours, 0);
+    if (n) actual = { perCtn: Math.round(c / n * 100) / 100, orders: my.length, ctns: n }; } } catch { actual = null; }
+  return { rows: out, tiers: TIER_NAMES, defTier: "event", rule: { perCtn: 10, text: "our rule: JB RM20 per 2 cartons" }, actual, prices: P.length, pricesAt: P.reduce((a: string, x: Row) => String(x.at || "") > a ? String(x.at) : a, "") };
 }
 async function monthReport(tok: unknown, ymIn: unknown) {
   const uM = await user(tok);
@@ -1017,7 +1068,7 @@ async function monthReport(tok: unknown, ymIn: unknown) {
     const my = rows.filter((x: Row) => x.billed && x.cur === "MYR"), sum = (a: Row[], k: string) => Math.round(a.reduce((t, x) => t + (+x[k] || 0), 0) * 100) / 100;
     const tc0 = sum(my, "cost"), to = sum(my, "ours"), ts = sum(my.filter((x: Row) => x.sale), "sale");
     const ex = r.extras.filter((x: Row) => String(x.date).slice(0, 7) === ym);
-    pp = { rows, extras: ex, usual: r.usual, total: { cost: tc0, ours: to, budget: sum(my, "budget"), budgetPerCtn: to ? Math.round(sum(my, "budget") / to * 100) / 100 : null, over: rows.filter((x: Row) => x.over).length, perCtn: to ? Math.round(tc0 / to * 100) / 100 : null, sale: ts, pct: ts ? Math.round(tc0 / ts * 1000) / 10 : null, extra: sum(ex, "amt"),
+    pp = { rows, extras: ex, usual: r.usual, total: { cost: tc0, ours: to, budget: sum(my, "budget"), budgetPerCtn: to ? Math.round(sum(my, "budget") / to * 100) / 100 : null, over: rows.filter((x: Row) => x.over).length, perCtn: to ? Math.round(tc0 / to * 100) / 100 : null, sale: ts, pct: ts ? Math.round(sum(my.filter((x: Row) => x.sale), "cost") / ts * 1000) / 10 : null, extra: sum(ex, "amt"),
       other: sum(rows.filter((x: Row) => x.billed && x.cur !== "MYR"), "cost") } };
   } catch { pp = null; }
   return { ym: ym, label: label, pp: pp, packed: arr(packed), sent: arr(sent), customers: Object.keys(cust).sort((a, b) => cust[b] - cust[a]).map((k) => ({ name: k, n: cust[k] })), loss: loss, stock: arr(st), expired: exp, deliveries: sentDs.length,
@@ -1266,7 +1317,7 @@ async function health(tok: unknown) {
   held.forEach((l) => { const d = D.find((x) => x.id === l.ref); if (d && d.status === "open") add("orange", (d.ref || d.id) + " · " + tc(d.customer) + ": PowerPro sent a delivery photo naming this lot, but it is due " + (d.deliveryDate ? dmy(isoOf(d.deliveryDate)) : "later") + ". Nothing was taken. If it really went early, mark it delivered by hand.", "#send/" + encodeURIComponent(d.id)); });
   try { const [PC, OR, C2] = await Promise.all([cfg("ppcost"), cfg("orders"), rows("Cartons")]); if (PC && PC.length) { const r = ppCost(D, C2, PC, OR || []), from = ago(45);
     r.rows.filter((x: Row) => x.flags.length && String(x.date) >= from).forEach((x: Row) => add("orange", "PowerPro transport " + x.inv + " · " + tc(x.customer) + ": " + x.flags.join("; ") + ".", "#report/" + String(x.date).slice(0, 7)));
-    r.extras.filter((x: Row) => String(x.date) >= from).forEach((x: Row) => add("orange", "PowerPro " + x.pp + ": " + x.flag + " (" + x.line.slice(0, 60) + ", RM" + x.amt + ").", "#report/" + String(x.date).slice(0, 7))); } } catch { /* */ }
+    r.extras.filter((x: Row) => String(x.date) >= from && !x.gst).forEach((x: Row) => add("orange", "PowerPro " + x.pp + ": " + x.flag + " (" + x.line.slice(0, 60) + ", RM" + x.amt + ").", "#report/" + String(x.date).slice(0, 7))); } } catch { /* */ }
   return { items: out.slice(0, 30) };
 }
 /* 19 Dec (Alfred: "let me see who did what action too in the app. if claude do it, then claude, if log in do it, then log in person name"):
@@ -1301,7 +1352,7 @@ async function activity(tok: unknown, refIn: unknown, beforeIn: unknown) {
   }
   return { mgr, rows: L.map((l) => ({ at: String(l.at || "").slice(0, 16), who: String(l.who || ""), action: String(l.action || ""), ref: String(l.ref || ""), detail: String(l.detail || "").slice(0, 240) })) };
 }
-const READS: Record<string, (...a: any[]) => Promise<unknown>> = { health, activity, stock, batches, batchGet, carton, deliveries, toMake, transfers, transferGet, checkStatus, checkGet, scanCheck, ordersToPack, ordersNew, deliveryGet, whOverview, monthReport, catalog, prints, deliveryHistory, stickerList, photoData, deliveryPhotoData, transferPhotoData, draftsToCheck, me };
+const READS: Record<string, (...a: any[]) => Promise<unknown>> = { health, activity, stock, stockValue, batches, batchGet, carton, deliveries, toMake, transfers, transferGet, checkStatus, checkGet, scanCheck, ordersToPack, ordersNew, deliveryGet, whOverview, monthReport, catalog, prints, deliveryHistory, stickerList, photoData, deliveryPhotoData, transferPhotoData, draftsToCheck, me };
 /* shadow mode: the page sends whether the Supabase answer matched the Apps Script one */
 /* 11 Dec (Alfred: "move all to supabase ... everything within 0.2 s"): order / delivery buttons saved here first, same rules and messages as Apps Script.
    WhatsApp messages and the PowerPro release go to the outbox as jobs ('notify' = Apps Script notify_ with these arguments, 'release' = release_),

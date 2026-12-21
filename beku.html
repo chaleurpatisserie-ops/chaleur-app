@@ -2612,6 +2612,7 @@ async function route(force) {
     if (v === 'chats') return a ? chatView(decodeURIComponent(a)) : chatsView();
     if (v === 'menu') return menuView();
     if (v === 'act') return activityView();
+    if (v === 'value') return stockValueView();
     return home();
   } catch (e) { fail(e); }
 }
@@ -2804,7 +2805,7 @@ function menuView() {
   app.innerHTML = hdr('menu', '#') + '<div class="wrap">' +
     grp('Orders', [row('#orders', 'truck', 'bubblegum', 'Orders', 'Pick &amp; send, confirm, release to PowerPro'), row('#history', 'check', 'bubblegum', 'Sent history', 'Orders already sent and delivered'), mgr ? row('#drafts', 'box', 'bubblegum', 'Invoices &amp; payments', 'Bot drafts to check, waiting for payment') : '', mgr ? row('#chats', 'home', 'bubblegum', 'Chats', 'Every client group and chat, what needs a reply') : '']) +
     grp('Kitchen &amp; packing', [row('#make', 'box', 'lemon', 'To make', 'What the kitchen makes this week'), row('#new', 'print', 'pistachio', 'New batch', 'Print carton stickers, batch history'), row('#prints', 'print', 'pistachio', 'Print history', 'Stickers printed before, print again')]) +
-    grp('Stock', [row('#stock', 'stack', 'cocoa', 'Stock', 'HQ + PowerPro, stock check'), row('#move', 'swap', 'lilac', 'Move stock', 'Transfers HQ ⇄ PowerPro'), row('#wh', 'truck', 'lilac', 'PowerPro', 'Warehouse stock, orange stickers'), row('#consign', 'swap', 'cocoa', 'Consignment', 'Stock at partner outlets')]) +
+    grp('Stock', [row('#stock', 'stack', 'cocoa', 'Stock', 'HQ + PowerPro, stock check'), row('#move', 'swap', 'lilac', 'Move stock', 'Transfers HQ ⇄ PowerPro'), row('#wh', 'truck', 'lilac', 'PowerPro', 'Warehouse stock, orange stickers'), row('#consign', 'swap', 'cocoa', 'Consignment', 'Stock at partner outlets'), mgr ? row('#value', 'stack', 'cocoa', 'Stock value', 'Cost, sell value, delivery, est. profit (managers)') : '']) +
     grp('Reports &amp; customers', [row('#report', 'check', 'baby', 'Monthly report', 'Packed, sent and stock by month'), CUST_OK() ? row('#customers', 'home', 'baby', 'Customers', 'BEKU customers and leads') : '', mgr ? row('#act', 'refresh', 'baby', 'Activity', 'Who did what: Claude or the person signed in') : '']) +
     '<div class="eb">App</div><div class="mg">' + (mgr ? row('#keys', 'refresh', 'lilac', 'Settings', 'Keys and connections (managers)') : '') +
       '<button type="button" id="mhelp"><span class="mi" style="background:var(--baby-l);color:var(--baby-d);font:700 17px DM Sans">?</span><span class="mt"><b>Help</b><small>Ask how to do anything in the app</small></span><span class="ch">›</span></button>' +
@@ -4193,8 +4194,45 @@ function ppSec(p) {
     '<div><span class="sub" style="font-size:12.5px">Malaysia orders: ' + (T.ours || 0) + ' of our cartons' + (T.perCtn != null ? ' · average <b>' + rm(T.perCtn) + ' per carton</b>' : '') + (T.budgetPerCtn != null ? ' vs rule <b>' + rm(T.budgetPerCtn) + '</b>' : '') + (T.budget ? ' · total ' + rm(T.cost) + ' vs budget ' + rm(T.budget) + (T.cost > T.budget + 0.01 ? ' <b style="color:#E5484D">(over)</b>' : ' (within)') : '') + (T.pct != null ? ' · ' + T.pct + '% of sales' : '') + (T.other ? ' · Singapore ' + rm(T.other) + ' not included' : '') + '</span><b></b></div>' +
     (T.over ? '<div style="background:#FDECEC"><span style="font-size:13px;color:#E5484D;font-weight:700">⚠ ' + T.over + ' order' + (T.over > 1 ? 's' : '') + ' above the delivery budget (listed first, in red)</span><b></b></div>' : '') +
     (p.rows.length ? p.rows.map(row).join('') : '<div><span class="sub">No PowerPro deliveries this month</span><b></b></div>') +
-    (p.extras.length ? '<div style="font-weight:700;background:var(--milk)"><span>Other PowerPro charges</span><b>' + rm(T.extra) + '</b></div>' + p.extras.map(x => '<div style="display:block"><div style="display:flex;justify-content:space-between;gap:8px"><span style="font-size:13px">' + esc(dmyIso(x.date)) + ' · <b>' + esc(x.pp) + '</b> · ' + esc(x.line) + (x.file ? ' · <a href="' + esc(x.file) + '" target="_blank" rel="noopener">invoice</a>' : '') + '</span><b>' + rm(x.amt) + '</b></div><div style="font-size:12.5px;color:#E5484D;font-weight:600;margin-top:3px">⚠ ' + esc(x.flag) + '</div></div>').join('') : '') +
-    '<div><span class="sub" style="font-size:12px">From PowerPro\'s invoices in their group (the bot reads each one). Our cartons = cartons PowerPro delivered for that invoice in the app. Budget = our delivery cost rule: every 2 cartons (rounded up) RM20 JB, RM30 Melaka, RM40 KL. Singapore GST is not checked here.</span><b></b></div></div>';
+    (p.extras.length ? '<div style="font-weight:700;background:var(--milk)"><span>Other PowerPro charges</span><b>' + rm(T.extra) + '</b></div>' + p.extras.map(x => '<div style="display:block"><div style="display:flex;justify-content:space-between;gap:8px"><span style="font-size:13px">' + esc(dmyIso(x.date)) + ' · <b>' + esc(x.pp) + '</b> · ' + esc(x.line) + (x.file ? ' · <a href="' + esc(x.file) + '" target="_blank" rel="noopener">invoice</a>' : '') + '</span><b>' + rm(x.amt) + '</b></div><div style="font-size:12.5px;margin-top:3px;' + (x.gst ? 'color:var(--muted)">' : 'color:#E5484D;font-weight:600">⚠ ') + esc(x.flag) + '</div></div>').join('') : '') +
+    '<div><span class="sub" style="font-size:12px">From PowerPro\'s invoices in their group (the bot reads each one). Our cartons = cartons PowerPro delivered for that invoice in the app. Budget = our delivery cost rule: every 2 cartons (rounded up) RM20 JB, RM30 Melaka, RM40 KL. Singapore GST is shown for checking, not flagged.</span><b></b></div></div>';
+}
+/* 21 Dec (Alfred: "a number in the app showing me the current stock value. cost. ... if i sell all of them my est profit is how much"). Managers.
+   Prices and costs come only from the master sheet 'BEKU Prices' (copied by Apps Script). The tier and the delivery basis are picked here. */
+async function stockValueView() {
+  app.innerHTML = hdr('stock value', '#menu') + '<div class="wrap"><div id="svb"><div class="card" style="color:var(--muted)">Loading…</div></div></div>';
+  if (S.role !== 'manager') { $('#svb').innerHTML = '<div class="card">Only managers see stock value.</div>'; return; }
+  let r; try { r = await sbOnly('stockValue', S.tok); } catch (e) { $('#svb').innerHTML = '<div class="card">Could not load: ' + esc(e.message) + '</div>'; return; }
+  let tier = localStorage.getItem('beku_svt') || r.defTier; if (!r.tiers[tier]) tier = r.defTier;
+  let del = localStorage.getItem('beku_svd') === 'actual' && r.actual ? 'actual' : 'rule';
+  const rm = v => 'RM' + (Math.round(v * 100) / 100).toLocaleString('en-MY', { minimumFractionDigits: 2, maximumFractionDigits: 2 }), pct = (a, b) => b ? Math.round(a / b * 1000) / 10 + '%' : '—';
+  const draw = () => {
+    const dC = del === 'actual' ? r.actual.perCtn : r.rule.perCtn, ok = r.rows.filter(x => !x.why && x.price[tier] != null), bad = r.rows.filter(x => x.why || x.price[tier] == null);
+    const calc = (x, n) => { const c = n * x.cost, s = n * x.price[tier], d = n * dC; return { n, c, s, d, p: s - c - d }; };
+    const add = (a, b) => ({ n: a.n + b.n, c: a.c + b.c, s: a.s + b.s, d: a.d + b.d, p: a.p + b.p }), Z = { n: 0, c: 0, s: 0, d: 0, p: 0 };
+    const F = ok.map(x => calc(x, x.free)).reduce(add, Z), R = ok.map(x => calc(x, x.reserved)).reduce(add, Z), T = add(F, R);
+    const expC = ok.reduce((a, x) => a + x.expired * x.cost, 0), expN = r.rows.reduce((a, x) => a + x.expired, 0), badN = bad.reduce((a, x) => a + x.free + x.reserved, 0);
+    const chip = (k, t, on, attr) => '<button type="button" ' + attr + '="' + k + '" style="border:1px solid var(--hair);border-radius:999px;padding:6px 12px;font:inherit;font-size:13px;background:' + (on ? 'var(--ink);color:#fff' : '#fff') + '">' + t + '</button>';
+    const big = (t, v, col) => '<div style="flex:1;min-width:130px"><div class="sub" style="font-size:12px">' + t + '</div><div style="font:700 20px DM Sans' + (col ? ';color:' + col : '') + '">' + v + '</div></div>';
+    const line = (t, o, note) => '<div style="display:block"><div style="display:flex;justify-content:space-between;gap:8px"><span style="font-size:14px;color:var(--ink)"><b>' + t + '</b> · ' + o.n + ' ctn</span><b>' + rm(o.p) + '</b></div><div class="sub" style="font-size:12.5px">cost ' + rm(o.c) + ' · sells for ' + rm(o.s) + ' · delivery ' + rm(o.d) + ' · margin ' + pct(o.p, o.s) + (note ? ' · ' + note : '') + '</div></div>';
+    const prod = x => { const a = calc(x, x.free + x.reserved); return '<div style="display:block"><div style="display:flex;justify-content:space-between;gap:8px"><span style="font-size:13.5px;color:var(--ink)"><b>' + esc(title(x.name)) + '</b> <span class="sub">' + esc(x.sku) + '</span><br><span class="sub" style="font-size:12.5px">' + a.n + ' ctn of ' + x.pcs + (x.reserved ? ' (' + x.reserved + ' for orders)' : '') + ' · HQ ' + x.hq + ' · PowerPro ' + x.wh + (x.transit ? ' · moving ' + x.transit : '') + ' · cost ' + rm(x.cost) + ' / sells ' + rm(x.price[tier]) + ' a ctn</span></span><span style="text-align:right;white-space:nowrap"><b>' + rm(a.p) + '</b><br><span class="sub" style="font-size:12px">' + pct(a.p, a.s) + '</span></span></div>' +
+      '<div class="sub" style="font-size:12px">cost ' + rm(a.c) + ' · sells ' + rm(a.s) + ' · delivery ' + rm(a.d) + (x.expired ? ' · <span style="color:#E5484D">' + x.expired + ' ctn past best before, not counted</span>' : '') + '</div></div>'; };
+    $('#svb').innerHTML =
+      '<div class="card"><div class="sub" style="font-size:12.5px;margin-bottom:6px">If you sell all the stock you have now, at ' + esc(r.tiers[tier]) + ' prices</div>' +
+      '<div style="display:flex;flex-wrap:wrap;gap:12px">' + big('Stock at cost', rm(T.c)) + big('Sells for', rm(T.s)) + big('Delivery', rm(T.d)) + big('Est. profit', rm(T.p), T.p >= 0 ? 'var(--pistachio-d)' : '#E5484D') + '</div>' +
+      '<div class="sub" style="font-size:12.5px;margin-top:6px">' + T.n + ' cartons · margin ' + pct(T.p, T.s) + ' of the sale</div></div>' +
+      '<div class="eb">Price tier</div><div style="display:flex;flex-wrap:wrap;gap:6px">' + Object.keys(r.tiers).map(k => chip(k, esc(r.tiers[k]), k === tier, 'data-t')).join('') + '</div>' +
+      '<div class="eb">Delivery cost</div><div style="display:flex;flex-wrap:wrap;gap:6px">' + chip('rule', 'Our rule ' + rm(r.rule.perCtn) + ' a ctn', del === 'rule', 'data-d') + (r.actual ? chip('actual', 'PowerPro actual ' + rm(r.actual.perCtn) + ' a ctn', del === 'actual', 'data-d') : '') + '</div>' +
+      '<div class="line tbl" style="padding:0;margin-top:10px">' + line('Free stock', F, 'not promised to any order') + line('Already promised to confirmed orders', R, 'at the same tier, the invoice may differ') +
+      (expN ? '<div style="display:block"><span style="font-size:13px;color:#E5484D">' + expN + ' ctn past best before: cost ' + rm(expC) + ', no sale counted</span></div>' : '') +
+      (bad.length && badN ? '<div style="display:block"><span style="font-size:13px;color:#B7791F;font-weight:600">' + badN + ' ctn not counted (price or cost missing):</span>' + bad.filter(x => x.free + x.reserved).map(x => '<div class="sub" style="font-size:12.5px">' + esc(title(x.name)) + ' · ' + (x.free + x.reserved) + ' ctn · ' + esc(x.why || 'no ' + r.tiers[tier] + ' price in the sheet') + '</div>').join('') + '</div>' : '') + '</div>' +
+      '<div class="eb">By product</div><div class="line tbl" style="padding:0">' + (ok.filter(x => x.free + x.reserved).sort((a, b) => calc(b, b.free + b.reserved).p - calc(a, a.free + a.reserved).p).map(prod).join('') || '<div><span class="sub">No stock</span><b></b></div>') + '</div>' +
+      '<div class="sub" style="font-size:12px;margin-top:8px">Cost = the master sheet\'s loaded cake cost (ingredients + 15% misc + 5% handling) + packaging, per piece × pieces in the carton. Sell value = the sheet\'s price per piece for the tier. Delivery: our rule is JB RM20 for every 2 cartons; PowerPro actual = their invoices ÷ our cartons delivered' + (r.actual ? ' (' + r.actual.ctns + ' ctn on ' + r.actual.orders + ' orders)' : '') + '. Stock = cartons at HQ and PowerPro (and moving between them), not yet sent. Prices last saved in the sheet ' + esc(r.pricesAt || '—') + '.</div>';
+    $('#svb').querySelectorAll('[data-t]').forEach(b => b.onclick = () => { tier = b.dataset.t; localStorage.setItem('beku_svt', tier); draw(); });
+    $('#svb').querySelectorAll('[data-d]').forEach(b => b.onclick = () => { del = b.dataset.d; localStorage.setItem('beku_svd', del); draw(); });
+  };
+  if (!r.prices) { $('#svb').innerHTML = '<div class="card">The price list from the master sheet has not reached the app yet. Try again in a few minutes.</div>'; return; }
+  draw();
 }
 async function reportView(ym) {
   app.innerHTML = hdr('monthly report', '#stock') + '<div class="wrap"><div class="card">Loading…</div></div>';
