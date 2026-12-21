@@ -1205,9 +1205,12 @@ function syncDeliveries_() {
   const was = FRESH_; FRESH_ = true;
   try {
     const ds = rows_('Deliveries').filter(d => d.status === 'open' && (d.invoice || d.ref)); if (!ds.length) return;
-    const canc = cancelledKeys_(), os = orders_(), cs = rows_('Cartons');
+    const canc = cancelledKeys_(), os = orders_(), cs = rows_('Cartons'), allD = rows_('Deliveries');
     ds.forEach(d => {
       const key = String(d.invoice || d.ref), picked = cs.some(c => c.delivery === d.id && (c.status === 'picked' || c.status === 'sent'));
+      /* V138 (21 Dec, Otto Space INV-2612033 split by the bot into one invoice per date): a lot ("INV-… L1") goes with its parent's invoice. Lots already at PowerPro stay (PowerPro must be told). */
+      const par = d.parent ? allD.find(x => x.id === d.parent) : null, pkey = par ? String(par.invoice || par.ref) : '';
+      if (par && pkey && canc[pkey] && !d.releasedAt) { if (!picked) { d.status = 'cancelled'; d.sentBy = 'system'; d.sentAt = stamp_(); setRow_('Deliveries', d._row, d); log_('system', 'delivery cancelled (order cancelled/void)', d.id, key + ' (invoice ' + pkey + ')'); } return; }
       if (canc[key]) { if (!picked) { d.status = 'cancelled'; d.sentBy = 'system'; d.sentAt = stamp_(); setRow_('Deliveries', d._row, d); log_('system', 'delivery cancelled (order cancelled/void)', d.id, key); } return; }
       const o = os.find(x => x.invoice === key || (x.web && x.web === key)); if (!o) return;
       const nu = JSON.stringify(o.items);
