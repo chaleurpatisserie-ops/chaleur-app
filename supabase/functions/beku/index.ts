@@ -367,9 +367,14 @@ function whPlan(D: Row[], C: Row[], bs: Record<string, Row>) {
 }
 type Plan = ReturnType<typeof whPlan>;
 /* why can this delivery not go to PowerPro yet ('' = it can). Read-only copy of Apps Script relTry_ (doIt false, not a manager's button press). */
+/* 21 Dec (bot v82): a customer can put a group order on hold; the bot writes Orders "Bukku result" = "HELD by customer <time> – <text> (was: …)".
+   Apps Script V137 copies it as custHold. A held order is never released to PowerPro (not even by the button) and never sent from HQ, until the bot takes the hold off. */
+const HOLD_WHY = "On hold: the customer asked to wait. It does not go to PowerPro or out of HQ until the hold is taken off in the bot.";
+const custHoldOf = (orders: Row[], pk: string) => { const o = (orders || []).find((x) => x.invoice === pk || (x.web && x.web === pk)); return !!(o && o.custHold); };
 function relTry(R: Rel, d: Row, pl: Plan, force: boolean, all: Row[], orders: Row[]) {
   if (d.releasedAt) return "Already released to PowerPro.";
   if (!d.confirmedAt || !d.need) return "The order is not confirmed yet.";
+  { const par0 = d.parent ? all.find((x) => x.id === d.parent) : null; if (custHoldOf(orders, String(par0 ? par0.invoice || "" : d.invoice || d.ref))) return HOLD_WHY; }
   const dd = isoOf(d.deliveryDate);
   if (!force) {
     /* 19 Dec (Apps Script V136, Alfred: "should be released to powerpro for delivery already"): no delivery date = released once paid, for the next working day */
@@ -458,7 +463,8 @@ function toPack(mgr: boolean, R: Rel, D: Row[], C: Row[], B: Row[], ORD: Row[]) 
     const got = d ? cs.filter((c) => c.delivery === d.id && (c.status === "picked" || c.status === "sent")).length : 0, items: Row[] = over && over.items || o.items;
     return Object.assign({ invoice: o.invoice, web: o.web, isWeb: o.isWeb, customer: o.customer, deliveryDate: o.deliveryDate, ddDmy: o.deliveryDate ? dmy(o.deliveryDate) : "", items: items,
       need: items.filter((i) => !i.sample).reduce((a, i) => a + i.n, 0), samples: items.filter((i) => i.sample).length, confirmed: !!(d && d.confirmedAt), packed: !!(d && d.packedAt), got: got, delivery: d ? d.id : "", status: d ? d.status : "new", pay: mgr ? payOf(o) : "",
-      ship: d && d.confirmedAt && d.status === "open" ? (() => { const p = PL.per[d.id] || {}; return { src: p.source || "", whReady: !!p.whReady, hqReady: !!p.hqReady, released: !!d.releasedAt, at: d.releasedAt ? String(d.releasedAt).slice(0, 16) : "" }; })() : null, why: why(d) }, over && over.f || {});
+      ship: d && d.confirmedAt && d.status === "open" ? (() => { const p = PL.per[d.id] || {}; return { src: p.source || "", whReady: !!p.whReady, hqReady: !!p.hqReady, released: !!d.releasedAt, at: d.releasedAt ? String(d.releasedAt).slice(0, 16) : "" }; })() : null,
+      held: !!(o.custHold && (!d || d.status === "open")), why: o.custHold && (!d || (d.status === "open" && !d.releasedAt)) ? "⏸ On hold · the customer asked to wait" : why(d) }, over && over.f || {});
   };
   ORD.filter((o) => !o.deliveryDate || o.deliveryDate >= cut || OPEN[o.invoice] || (o.web && OPEN[o.web])).forEach((o) => {
     const d = ds.find((x) => { if (x.parent) return false; const k = String(x.invoice || x.ref); return k === o.invoice || (o.web && k === o.web); });
@@ -493,6 +499,7 @@ async function deliveryGet(tok: unknown, id: unknown) {
   const d = D.find((x) => x.id === id); if (!d) throw new Error("Delivery not found.");
   const ORD: Row[] = ORD0 || [], bs = bmapOf(B), info: Row = deliveryInfo(d, cs, bs);
   info.proof = proofIds(d.proof).length || (d.proof ? 1 : 0);
+  if (d.status === "open") { const pk = String(d.parent ? ((D.find((p) => p.id === d.parent) || {}).invoice || "") : (d.invoice || d.ref || "")), ho = ORD.find((x) => x.invoice === pk || (x.web && x.web === pk)); if (ho && ho.custHold) info.custHold = noMoney(ho.res).slice(0, 220) || "On hold"; }
   if (mgr && d.status === "open" && d.need && d.confirmedAt && d.bulk !== "split") info.man = 1;
   if (mgr && d.status === "open" && d.need && d.confirmedAt && !d.parent && !d.releasedAt && /^INV-\d+/i.test(String(d.invoice || d.ref || ""))) {
     /* 19 Dec (Alfred, INV-2612032: "the confirm order button still there even when inv is sent"): once Bukku has the invoice as Ready / sent, no Confirm button */
@@ -910,8 +917,108 @@ async function unpick(tok: unknown, idIn: unknown, cidIn: unknown) {
 }
 /* 11 Dec (Alfred 9 Dec: monthly report with unpacked/void + reasons, stock check results + corrections, transfers, stock by location,
    deliveries with invoice no.). Same packed / sent / customers / loss / stock / expired counts as Apps Script monthReport, plus those sections. */
+/* 21 Dec (Alfred: "include the cost too everytime when powerpro sent in invoice" / "add in the cost, anything off need to flag"):
+   PowerPro's transport invoices, one line per row in the data sheet tab 'PowerPro charges' (filled by the bot from the PowerPro group, Apps Script V139
+   copies it to config 'ppcost'). Each line is matched to our invoice; cost per our carton (cartons PowerPro delivered for that invoice) and % of the sale.
+   Flags: billed more cartons than we sent, billed twice, odd rate, qty x rate not the amount, a line with no order, a delivered order not billed after 21 days. */
+const PP_RATE_DEFAULT = 16;
+/* Control Sheet Rules "Delivery cost (ours)" (Alfred 26 Nov): per 2 of our cartons, rounded up: JB RM20, Melaka RM30, KL RM40 per lot. Zone from the address; unknown = no budget. */
+function ppLotRate(addr: unknown) {
+  const a = String(addr || "").toUpperCase();
+  if (/SINGAPORE/.test(a)) return 0;
+  if (/KUALA LUMPUR|\bKL\b|SELANGOR|PUTRAJAYA|NEGERI SEMBILAN|SEREMBAN|PETALING|SHAH ALAM|SUBANG|CYBERJAYA/.test(a)) return 40;
+  if (/MELAKA|MALACCA|MUAR|TANGKAK|SEGAMAT|BATU PAHAT/.test(a)) return 30;
+  if (/JOHOR|\bJB\b|SKUDAI|ISKANDAR|PASIR GUDANG|KULAI|\b(79|8[0-6])\d{3}\b/.test(a)) return 20;
+  return 0;
+}
+function ppKeyOf(d: Row, D: Row[]) { const par = d.parent ? D.find((x) => x.id === d.parent) : null; return String(par ? par.invoice || par.ref || "" : d.invoice || d.ref || "").toUpperCase(); }
+function ppDateIso(v: unknown) { const s = String(v || "").trim(), m = /^(\d{1,2})\/(\d{1,2})\/(\d{4})/.exec(s); return m ? m[3] + "-" + m[2].padStart(2, "0") + "-" + m[1].padStart(2, "0") : /^\d{4}-\d{2}-\d{2}/.test(s) ? s.slice(0, 10) : ""; }
+function ppCost(D: Row[], C: Row[], charges: Row[], orders: Row[]) {
+  const L = (charges || []).filter((c) => !/^ignore/i.test(String(c.status || ""))).map((c) => {
+    const qty = +c.qty || 0, rate = +c.rate || 0, amt = +c.amt || 0, unit = String(c.unit || "").toUpperCase(), m = /(\d+)\s*CTNS?\b/i.exec(String(c.line || ""));
+    return Object.assign({}, c, { qty, rate, amt, unit, inv: String(c.inv || "").toUpperCase().trim(), ctns: /^CTN/.test(unit) ? qty : m ? +m[1] : 0, dateIso: ppDateIso(c.date) || String(c.at || "").slice(0, 10) });
+  });
+  const rates: Record<string, number> = {}; L.forEach((l) => { if (/^CTN/.test(l.unit) && l.rate) rates[l.rate] = (rates[l.rate] || 0) + 1; });
+  const usual = +(Object.keys(rates).sort((a, b) => rates[b] - rates[a])[0] || PP_RATE_DEFAULT);
+  const byInv: Record<string, Row> = {};
+  D.filter((d) => d.status === "sent" && (d.source === "wh" || /powerpro/i.test(String(d.sentBy || "")) || /powerpro/i.test(String(d.deliveredBy || "")))).forEach((d) => {
+    const k = ppKeyOf(d, D); if (!k) return;
+    const n = C.filter((c) => c.delivery === d.id && c.status === "sent").length, e = byInv[k] = byInv[k] || { inv: k, customer: d.customer, date: "", ours: 0, ids: [], addr: d.address || "" };
+    e.ours += n; e.ids.push(d.id); const dt = String(d.deliveredAt || d.sentAt || "").slice(0, 10); if (dt > e.date) e.date = dt;
+  });
+  const rows: Row[] = Object.keys(byInv).map((k) => {
+    const e = byInv[k], ls = L.filter((l) => l.inv === k), o = (orders || []).find((x) => String(x.invoice || "").toUpperCase() === k) || {};
+    const cost = Math.round(ls.reduce((a, l) => a + l.amt, 0) * 100) / 100, pp = ls.reduce((a, l) => a + l.ctns, 0), cur = String(o.cur || "MYR") || "MYR", sale = +o.amt || 0;
+    const flags: string[] = [], ppInv = ls.map((l) => String(l.pp || "")).filter((x, i, a) => x && a.indexOf(x) === i);
+    if (ls.length && pp > e.ours) flags.push("PowerPro billed " + pp + " ctn, we sent " + e.ours);
+    if (ppInv.length > 1) flags.push("Billed on " + ppInv.length + " PowerPro invoices (" + ppInv.join(", ") + ")");
+    ls.forEach((l) => { if (/^CTN/.test(l.unit) && l.rate && l.rate !== usual) flags.push("Rate RM" + l.rate + " per ctn (usual RM" + usual + ")");
+      if (l.qty && l.rate && Math.abs(l.qty * l.rate - l.amt) > 0.01) flags.push(l.qty + " x RM" + l.rate + " is not RM" + l.amt + " (" + (l.pp || "") + ")"); });
+    const lr0 = cur === "MYR" ? ppLotRate(e.addr || o.address) : 0, assumed = cur === "MYR" && !lr0 && !/SINGAPORE/i.test(String(e.addr || o.address || "")), lr = lr0 || (assumed ? 20 : 0);   // no address on the order: JB rate (PowerPro's local deliveries are JB)
+    const budget = lr && e.ours ? Math.ceil(e.ours / 2) * lr : null, over = !!(ls.length && budget != null && cost > budget + 0.01);
+    if (over) flags.push("Above our delivery budget: RM" + cost + " vs RM" + budget + " (" + Math.ceil(e.ours / 2) + " lot x RM" + lr + ")");
+    if (!ls.length && e.date && e.date < new Date(Date.now() + 8 * 3600e3 - 21 * 864e5).toISOString().slice(0, 10)) flags.push("Delivered " + dmy(e.date) + ", not on any PowerPro invoice yet");
+    return { inv: k, customer: e.customer, date: e.date, ours: e.ours, pp: ls.length ? pp : null, cost: ls.length ? cost : null, perCtn: ls.length && e.ours ? Math.round(cost / e.ours * 100) / 100 : null,
+      cur, sale, budget, over, assumed, budgetPerCtn: budget != null && e.ours ? Math.round(budget / e.ours * 100) / 100 : null, pct: ls.length && sale && cur === "MYR" ? Math.round(cost / sale * 1000) / 10 : null, ppInv, flags, billed: !!ls.length };
+  });
+  const known: Record<string, number> = {}; rows.forEach((r) => { known[r.inv] = 1; });
+  const extras: Row[] = L.filter((l) => !l.inv || !known[l.inv]).map((l) => ({ pp: l.pp || "", date: l.dateIso, line: String(l.line || "").slice(0, 200), inv: l.inv, qty: l.qty, unit: l.unit, rate: l.rate, amt: l.amt, file: l.file || "",
+    gst: !l.inv && /\bGST\b/i.test(String(l.line || "")), flag: !l.inv ? (/\bGST\b/i.test(String(l.line || "")) ? "Singapore GST (check against the rule: 14% of the value over the first 500 per box)" : "Extra charge, not for one order") : "No PowerPro delivery in the app for " + l.inv }));
+  return { rows, extras, usual };
+}
+/* 21 Dec (Alfred: "a number in the app showing me the current stock value. cost. ... how much i can get from my current stock. profit cost value delivery
+   and etc. if i sell all of them my est profit is how much"). Managers only. Prices and loaded costs come ONLY from the master sheet 'BEKU Prices'
+   (Malaysia rows, copied read-only by Apps Script V140 to config 'prices'). App products match the sheet by name, and the carton by its pieces:
+   12 = spec A, 6 individual = B, others by the sheet's pieces per carton. Anything that does not match, or has no price or cost, is listed as not counted.
+   Cost per piece = cake_RM_pc (ingredients + 15% misc + 5% handling) + packaging_RM_pc. Delivery = our rule (JB RM20 per 2 cartons = RM10 a carton)
+   or PowerPro's real average per carton from their invoices. The page picks the tier and the delivery basis and adds up. */
+const TIER_NAMES: Record<string, string> = { dist: "Distributor", food: "F&B", event: "Wholesale & events" };
+const pvKey = (n: unknown) => String(n || "").toLowerCase().replace(/gingerbread\s*man/g, "gingerbreadman").replace(/\((individual|fruit series|retail)\)/g, " ").replace(/\bfruit series\b/g, " ").replace(/\bcake\b/g, " ")
+  .replace(/[^a-z]+/g, " ").trim().split(/\s+/).filter(Boolean).sort().join(" ");
+async function stockValue(tok: unknown) {
+  const u = await user(tok); if (!isMgr(u)) throw new UserErr("Managers only.");
+  const [B, C, D, CAT, PR, PC, OR] = await Promise.all([rows("Batches"), rows("Cartons"), rows("Deliveries"), cfg("catalog"), cfg("prices"), cfg("ppcost"), cfg("orders")]);
+  const bs = bmapOf(B), today = todayIso(), P: Row[] = PR || [], catalog: Row[] = CAT || [];
+  const pl = planAll(D, C, bs), res: Record<string, number> = {};
+  Object.keys(pl.per).forEach((id) => (pl.per[id] || []).forEach((l: Row) => { if (l.sku) res[l.sku] = (res[l.sku] || 0) + (+l.fromStock || 0); }));
+  const st: Record<string, Row> = {};
+  C.forEach((c) => {
+    const b = bs[c.batch]; if (!b || b.status === "cancelled" || !b.sku) return;
+    if (c.status !== "packed" && c.status !== "picked" && c.status !== "transit") return;
+    const e = st[b.sku] = st[b.sku] || { sku: b.sku, bname: b.name || "", ctype: b.ctype || "", packed: 0, picked: 0, transit: 0, expired: 0, hq: 0, wh: 0 };
+    if (c.status === "picked") { e.picked++; return; }
+    if (c.status === "transit") { e.transit++; return; }
+    if (String(b.bestBefore) < today) { e.expired++; return; }
+    e.packed++; if (isWh(locName(c.location))) e.wh++; else e.hq++;
+  });
+  const out = Object.keys(st).map((sku) => {
+    const e = st[sku], ci = catalog.find((x) => x.sku === sku) || {}, name = String(ci.name || e.bname || sku), ct = (ci.ct || []).find((x: Row) => x.t === e.ctype) || (ci.ct || [])[0] || {}, pcs = +ct.pcs || 0;
+    const reserved = Math.min(e.packed, res[sku] || 0) + e.picked, free = e.packed - Math.min(e.packed, res[sku] || 0) + e.transit;
+    const r: Row = { sku, name, pcs, free, reserved, expired: e.expired, hq: e.hq, wh: e.wh, transit: e.transit, picked: e.picked, pid: "", spec: "", cost: null, price: {}, why: "" };
+    if (/^CA-/i.test(sku)) { r.why = "Chaleur retail item, not in the BEKU price sheet"; return r; }
+    if (/-RT$/i.test(sku)) { r.why = "Retail pack: no retail price in the BEKU price sheet"; return r; }
+    const k = pvKey(name), mine = P.filter((x) => pvKey(x.name) === k);
+    if (!mine.length) { r.why = "Not in the BEKU price sheet (no product named like this)"; return r; }
+    r.pid = mine[0].id;
+    const spec = pcs === 12 ? "A" : pcs === 6 ? "B" : "", rowsS = mine.filter((x) => spec ? x.spec === spec : +x.pcs === pcs);
+    if (!rowsS.length) { r.why = "No price for a carton of " + (pcs || "?") + " in the sheet"; return r; }
+    r.spec = rowsS[0].spec;
+    const c0 = rowsS[0]; if (rowsS.some((x) => x.inc)) { r.why = "Cost marked incomplete in the sheet"; return r; }
+    if (c0.cake == null || c0.pkg == null) { r.why = "No cost in the sheet"; return r; }
+    const sp = +c0.pcs || pcs; if (sp !== pcs) { r.why = "The sheet has " + sp + " pcs per carton, the app " + pcs; return r; }
+    r.cost = Math.round(((+c0.cake || 0) + (+c0.pkg || 0)) * pcs * 100) / 100;
+    rowsS.forEach((x) => { if (TIER_NAMES[x.tier] && x.ppc) r.price[x.tier] = Math.round(+x.ppc * pcs * 100) / 100; });
+    if (!Object.keys(r.price).length) { r.why = "No price in the sheet"; r.cost = null; }
+    r.at = c0.at || "";
+    return r;
+  }).sort((a, b) => (a.why ? 1 : 0) - (b.why ? 1 : 0) || String(a.name).localeCompare(String(b.name)));
+  let actual: Row | null = null;
+  try { if (PC && PC.length) { const r = ppCost(D, C, PC, OR || []), my = r.rows.filter((x: Row) => x.billed && x.cur === "MYR" && x.ours), c = my.reduce((a: number, x: Row) => a + (+x.cost || 0), 0), n = my.reduce((a: number, x: Row) => a + x.ours, 0);
+    if (n) actual = { perCtn: Math.round(c / n * 100) / 100, orders: my.length, ctns: n }; } } catch { actual = null; }
+  return { rows: out, tiers: TIER_NAMES, defTier: "event", rule: { perCtn: 10, text: "our rule: JB RM20 per 2 cartons" }, actual, prices: P.length, pricesAt: P.reduce((a: string, x: Row) => String(x.at || "") > a ? String(x.at) : a, "") };
+}
 async function monthReport(tok: unknown, ymIn: unknown) {
-  await user(tok);
+  const uM = await user(tok);
   const ym = /^\d{4}-\d{2}$/.test(String(ymIn || "")) ? String(ymIn) : todayIso().slice(0, 7), today = todayIso();
   const [B, cs, ds, T, K, CAT, L] = await Promise.all([rows("Batches"), rows("Cartons"), rows("Deliveries"), rows("Transfers"), rows("Checks"), cfg("catalog"),
     sql`select at, who, action, ref, detail from log where left(at, 7) = ${ym} order by (sheet_row < 0), abs(sheet_row)` as unknown as Promise<Row[]>]);
@@ -953,7 +1060,18 @@ async function monthReport(tok: unknown, ymIn: unknown) {
     const transit = cs.filter((c) => c.delivery === t.id && c.status === "transit").length, miss = String(t.missing || "").split(" ").filter(Boolean).length;
     return { id: t.id, from: t.from, to: t.to, status: t.status, at: String(t.sentAt || t.createdAt).slice(0, 10), n: (recv[t.id] || 0) + transit, received: recv[t.id] || 0, missing: miss };
   });
-  return { ym: ym, label: label, packed: arr(packed), sent: arr(sent), customers: Object.keys(cust).sort((a, b) => cust[b] - cust[a]).map((k) => ({ name: k, n: cust[k] })), loss: loss, stock: arr(st), expired: exp, deliveries: sentDs.length,
+  /* 21 Dec: PowerPro transport cost (managers only: money) */
+  let pp: Row | null = null;
+  if (isMgr(uM)) try {
+    const [PC, OR] = await Promise.all([cfg("ppcost"), cfg("orders")]), r = ppCost(ds, cs, PC || [], OR || []);
+    const rows = r.rows.filter((x: Row) => String(x.date).slice(0, 7) === ym).sort((a: Row, b: Row) => (b.over ? 1 : 0) - (a.over ? 1 : 0) || String(a.date).localeCompare(String(b.date)));   // over budget first (Alfred: "when it went over we need to know which order")
+    const my = rows.filter((x: Row) => x.billed && x.cur === "MYR"), sum = (a: Row[], k: string) => Math.round(a.reduce((t, x) => t + (+x[k] || 0), 0) * 100) / 100;
+    const tc0 = sum(my, "cost"), to = sum(my, "ours"), ts = sum(my.filter((x: Row) => x.sale), "sale");
+    const ex = r.extras.filter((x: Row) => String(x.date).slice(0, 7) === ym);
+    pp = { rows, extras: ex, usual: r.usual, total: { cost: tc0, ours: to, budget: sum(my, "budget"), budgetPerCtn: to ? Math.round(sum(my, "budget") / to * 100) / 100 : null, over: rows.filter((x: Row) => x.over).length, perCtn: to ? Math.round(tc0 / to * 100) / 100 : null, sale: ts, pct: ts ? Math.round(sum(my.filter((x: Row) => x.sale), "cost") / ts * 1000) / 10 : null, extra: sum(ex, "amt"),
+      other: sum(rows.filter((x: Row) => x.billed && x.cur !== "MYR"), "cost") } };
+  } catch { pp = null; }
+  return { ym: ym, label: label, pp: pp, packed: arr(packed), sent: arr(sent), customers: Object.keys(cust).sort((a, b) => cust[b] - cust[a]).map((k) => ({ name: k, n: cust[k] })), loss: loss, stock: arr(st), expired: exp, deliveries: sentDs.length,
     deliveryList: dl, unpacked: unpacked, voids: voids, checks: checks, transfers: trs,
     byLoc: Object.keys(loc).sort().map((l) => ({ loc: l, n: Object.keys(loc[l]).reduce((a, k) => a + loc[l][k], 0), items: arr(loc[l]) })) };
 }
@@ -1197,6 +1315,9 @@ async function health(tok: unknown) {
   /* 18 Dec (Fascination L1): a PowerPro photo for a lot due later is held by Apps Script (V135), not closed. Show it until the lot is sent or cancelled. */
   const held = (await sql`select ref, max(detail) detail from log where action = 'delivery photo held' group by ref`) as unknown as Row[];
   held.forEach((l) => { const d = D.find((x) => x.id === l.ref); if (d && d.status === "open") add("orange", (d.ref || d.id) + " · " + tc(d.customer) + ": PowerPro sent a delivery photo naming this lot, but it is due " + (d.deliveryDate ? dmy(isoOf(d.deliveryDate)) : "later") + ". Nothing was taken. If it really went early, mark it delivered by hand.", "#send/" + encodeURIComponent(d.id)); });
+  try { const [PC, OR, C2] = await Promise.all([cfg("ppcost"), cfg("orders"), rows("Cartons")]); if (PC && PC.length) { const r = ppCost(D, C2, PC, OR || []), from = ago(45);
+    r.rows.filter((x: Row) => x.flags.length && String(x.date) >= from).forEach((x: Row) => add("orange", "PowerPro transport " + x.inv + " · " + tc(x.customer) + ": " + x.flags.join("; ") + ".", "#report/" + String(x.date).slice(0, 7)));
+    r.extras.filter((x: Row) => String(x.date) >= from && !x.gst).forEach((x: Row) => add("orange", "PowerPro " + x.pp + ": " + x.flag + " (" + x.line.slice(0, 60) + ", RM" + x.amt + ").", "#report/" + String(x.date).slice(0, 7))); } } catch { /* */ }
   return { items: out.slice(0, 30) };
 }
 /* 19 Dec (Alfred: "let me see who did what action too in the app. if claude do it, then claude, if log in do it, then log in person name"):
@@ -1231,7 +1352,7 @@ async function activity(tok: unknown, refIn: unknown, beforeIn: unknown) {
   }
   return { mgr, rows: L.map((l) => ({ at: String(l.at || "").slice(0, 16), who: String(l.who || ""), action: String(l.action || ""), ref: String(l.ref || ""), detail: String(l.detail || "").slice(0, 240) })) };
 }
-const READS: Record<string, (...a: any[]) => Promise<unknown>> = { health, activity, stock, batches, batchGet, carton, deliveries, toMake, transfers, transferGet, checkStatus, checkGet, scanCheck, ordersToPack, ordersNew, deliveryGet, whOverview, monthReport, catalog, prints, deliveryHistory, stickerList, photoData, deliveryPhotoData, transferPhotoData, draftsToCheck, me };
+const READS: Record<string, (...a: any[]) => Promise<unknown>> = { health, activity, stock, stockValue, batches, batchGet, carton, deliveries, toMake, transfers, transferGet, checkStatus, checkGet, scanCheck, ordersToPack, ordersNew, deliveryGet, whOverview, monthReport, catalog, prints, deliveryHistory, stickerList, photoData, deliveryPhotoData, transferPhotoData, draftsToCheck, me };
 /* shadow mode: the page sends whether the Supabase answer matched the Apps Script one */
 /* 11 Dec (Alfred: "move all to supabase ... everything within 0.2 s"): order / delivery buttons saved here first, same rules and messages as Apps Script.
    WhatsApp messages and the PowerPro release go to the outbox as jobs ('notify' = Apps Script notify_ with these arguments, 'release' = release_),
@@ -1251,6 +1372,7 @@ async function deliverySend(tok: unknown, idIn: unknown, force: unknown) {
     if (!cs.length && !hasSample) throw new UserErr("No cartons scanned yet.");
     if (!d.photo) throw new UserErr("Take the dispatch photo first.");
     if (d.need && !d.confirmedAt) throw new UserErr("Confirm the order first.");
+    { const par0 = d.parent ? (await rows("Deliveries")).find((x) => x.id === d.parent) : null; if (custHoldOf((await cfg("orders")) || [], String(par0 ? par0.invoice || "" : d.invoice || d.ref || ""))) throw new UserErr(HOLD_WHY); }
     const pre = deliveryInfo(d, C, bs);
     if (!pre.complete && !force) return { short: pre.need.filter((i: Row) => i.got !== i.n).map((i: Row) => tc(i.name) + ": " + i.got + " of " + i.n).concat(pre.extra.length ? [pre.extra.length + " carton(s) not in the order"] : []) } as Row;
     const at = stamp(), ch: Row = { status: "sent", cartons: cs.length, sentBy: u.name, sentAt: at }; if (!d.packedAt) ch.packedAt = at;
@@ -1395,7 +1517,7 @@ async function draftsToCheck(tok: unknown) {
     const ch = /(^|[^A-Z])(CHANGED[^\n]{0,200})/.exec(note); if (ch && !warn.some((w) => /CHANGED/.test(w))) warn.push(ch[2].trim());
     return { invoice: o.invoice, customer: o.customer, src: o.check ? (o.isWeb ? "web" : "group") : "bukku", hand: !o.check, date: o.date, deliveryDate: o.deliveryDate, ddDmy: o.deliveryDate ? dmy(String(o.deliveryDate)) : "",
       items: (o.items || []).map((i: Row) => ({ name: i.name, sku: skuOf(i), n: +i.n || 0, sample: !!i.sample, detail: i.detail || "", known: !!skuOf(i) || !!i.sample })),
-      warn, note, res, held: /^held/i.test(String(o.res || "")), readyAt: readyAtOf(L, String(o.invoice)), editAt: lastAt(String(o.invoice), "draft edit queued"), link: o.link || "", bot: o.botEdit || null, address: String(o.address || "").slice(0, 400), gname: clean(o.gname, 80), dl: delState(String(o.invoice), D) };
+      warn, note, res, held: /^held/i.test(String(o.res || "")), custHold: !!o.custHold, readyAt: readyAtOf(L, String(o.invoice)), editAt: lastAt(String(o.invoice), "draft edit queued"), link: o.link || "", bot: o.botEdit || null, address: String(o.address || "").slice(0, 400), gname: clean(o.gname, 80), dl: delState(String(o.invoice), D) };
   }).sort((a, b) => String(a.deliveryDate || "9").localeCompare(String(b.deliveryDate || "9")) || String(a.invoice).localeCompare(String(b.invoice)));
   const pay = PAY.map((o) => ({ invoice: o.invoice, customer: o.customer, ddDmy: o.deliveryDate ? dmy(String(o.deliveryDate)) : "", deliveryDate: o.deliveryDate || "", amt: +o.amt || 0, status: clean(o.paid, 80), hold: !!o.hold, link: o.link || "", paidAt: lastAt(String(o.invoice), "paid queued"), bot: o.botPaid || null, pre: o.pre || null, cur: String(o.cur || ""), address: String(o.address || "").slice(0, 400), gname: clean(o.gname, 80), items: (o.items || []).filter((i: Row) => !i.sample).map((i: Row) => ({ name: i.name, n: +i.n || 0 })), dl: delState(String(o.invoice), D) }))
     .sort((a, b) => (["delivered", "part", "sent"].includes(a.dl.k) ? 0 : 1) - (["delivered", "part", "sent"].includes(b.dl.k) ? 0 : 1) || String(a.deliveryDate || "9").localeCompare(String(b.deliveryDate || "9")) || String(a.invoice).localeCompare(String(b.invoice)));   // delivered and not paid first: chase those
