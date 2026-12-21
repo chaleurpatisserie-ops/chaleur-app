@@ -2478,7 +2478,7 @@ fetch('https://wjmxczrwkmgvyjapwkqc.supabase.co/functions/v1/beku', { method: 'P
   .then(r => r.json()).then(j => { if (!j.ok) return; const m = {}; (j.result || []).forEach(f => { if (SB_SHADOW[f] || SB_W[f]) m[f] = 1; }); SB_LIVE = m; try { localStorage.setItem('beku_sblive', JSON.stringify(m)); } catch (e) {} }).catch(() => {});
 /* step 3 (8 Dec): saves made in Supabase first (Apps Script copies them into the sheet within seconds). On when listed in config 'live';
    localStorage beku_sbw = '1' turns it on for one phone only, for testing. Any error: the save goes to Apps Script as before. */
-const SB_W = { scanSave: 1, checkResolve: 1, voidCartons: 1, cancelBatch: 1, pick: 1, unpick: 1, receiveSave: 1, checkSave: 1, newBatch: 1, cartonUnpack: 1, closeBatch: 1, transferNew: 1, transferCancel: 1, transferUnscan: 1, transferSend: 1, transferClose: 1, deliverySend: 1, deliveryConfirm: 1, orderConfirm: 1, dateSet: 1, dateConfirm: 1, readyQueue: 1, orderReady: 1, deliveryDelivered: 1, releaseUndo: 1, orderSource: 1, checkStart: 1, checkMove: 1, checkFinish: 1, checkCancel: 1, deliveryEdit: 1, deliveryCancel: 1, stickerDone: 1, photo: 1, deliveryPhoto: 1, transferPhoto: 1 };   // 11 Dec: receiveSave / checkSave are switches only (receiving and stock check scans through scanSave)
+const SB_W = { scanSave: 1, checkResolve: 1, voidCartons: 1, cancelBatch: 1, pick: 1, unpick: 1, receiveSave: 1, checkSave: 1, newBatch: 1, cartonUnpack: 1, closeBatch: 1, transferNew: 1, transferCancel: 1, transferUnscan: 1, transferSend: 1, transferClose: 1, deliverySend: 1, deliveryConfirm: 1, orderConfirm: 1, dateSet: 1, addressSet: 1, dateConfirm: 1, readyQueue: 1, orderReady: 1, deliveryDelivered: 1, releaseUndo: 1, orderSource: 1, checkStart: 1, checkMove: 1, checkFinish: 1, checkCancel: 1, deliveryEdit: 1, deliveryCancel: 1, stickerDone: 1, photo: 1, deliveryPhoto: 1, transferPhoto: 1 };   // 11 Dec: receiveSave / checkSave are switches only (receiving and stock check scans through scanSave)
 let SB_DIRTY = false;
 /* 9 Dec: a save that runs on Supabase when switched on (config 'live'), else on Apps Script. Same arguments, same answer. */
 function save(fn, ...args) { if (!sbW(fn)) return api(fn, ...args);   // 18 Dec: same double-tap guard as api()
@@ -2623,7 +2623,7 @@ window.addEventListener('hashchange', () => route());
    read = Claude; anyone signed in = their name. Every order, batch, carton, transfer and stock check page gets "History · who did what" at the bottom;
    managers get Menu > Activity with everything. ---------------- */
 function byW(n) { const s = String(n || '').trim(); if (!s) return ''; if (/^powerpro$/i.test(s)) return 'Claude'; if (/claude|^(system|backcheck|recheck|bot)$/i.test(s)) return 'Claude'; return title(s); }
-const ACT_T = { 'photo 1': 'carton photo', 'photo 2': 'carton photo (2nd)', 'transfer receive': 'scanned in', 'pick': 'scanned to send', 'new batch': 'new batch', 'close batch': 'packing done', 'cancel batch': 'cancelled batch', 'confirm order': 'confirmed order', 'delivery from order': 'order added from invoice', 'delivery updated from order': 'order updated from invoice', 'transfer new': 'started transfer', 'transfer send': 'sent transfer', 'transfer close': 'closed transfer', 'transfer close (all received)': 'transfer closed (all in)', 'transfer cancel': 'cancelled transfer', 'transfer photo': 'transfer photo', 'transfer stock photo': 'stock photo', 'release to PowerPro': 'released to PowerPro', 'send delivery': 'sent', 'delivered (photo)': 'delivered (PowerPro photo)', 'ready queued': 'marked ready', 'paid queued': 'marked paid', 'draft edit queued': 'edited bot draft', 'photo flag': 'photo check flagged', 'photo check ok': 'photo check OK', 'printed': 'printed stickers', 'reprint': 'reprinted sticker', 'stock check start': 'started stock check', 'stock check done': 'finished stock check', 'void': 'voided labels', 'unpack': 'unpacked', 'lot add': 'added a lot', 'date set': 'set delivery date', 'delivery photo held': 'PowerPro photo held (lot due later)' };
+const ACT_T = { 'address set': 'changed delivery address', 'address updated from order': 'delivery address from invoice', 'address changed after release': 'address changed after release', 'photo 1': 'carton photo', 'photo 2': 'carton photo (2nd)', 'transfer receive': 'scanned in', 'pick': 'scanned to send', 'new batch': 'new batch', 'close batch': 'packing done', 'cancel batch': 'cancelled batch', 'confirm order': 'confirmed order', 'delivery from order': 'order added from invoice', 'delivery updated from order': 'order updated from invoice', 'transfer new': 'started transfer', 'transfer send': 'sent transfer', 'transfer close': 'closed transfer', 'transfer close (all received)': 'transfer closed (all in)', 'transfer cancel': 'cancelled transfer', 'transfer photo': 'transfer photo', 'transfer stock photo': 'stock photo', 'release to PowerPro': 'released to PowerPro', 'send delivery': 'sent', 'delivered (photo)': 'delivered (PowerPro photo)', 'ready queued': 'marked ready', 'paid queued': 'marked paid', 'draft edit queued': 'edited bot draft', 'photo flag': 'photo check flagged', 'photo check ok': 'photo check OK', 'printed': 'printed stickers', 'reprint': 'reprinted sticker', 'stock check start': 'started stock check', 'stock check done': 'finished stock check', 'void': 'voided labels', 'unpack': 'unpacked', 'lot add': 'added a lot', 'date set': 'set delivery date', 'delivery photo held': 'PowerPro photo held (lot due later)' };
 const ctnRoot = r => /^[A-Z0-9]+-\d{6}-[A-Z]-\d+$/i.test(String(r)) ? String(r).replace(/-\d+$/, '') : String(r);   // carton no. -> its batch (D261215-03 stays as it is)
 function actGroups(rows) {   // same person + same action on the same thing within 90 min = one line (a batch of 10 carton photos)
   const G = []; rows.forEach(r => { const k = r.who + '|' + r.action + '|' + ctnRoot(r.ref), g = G[G.length - 1];
@@ -4199,6 +4199,40 @@ function ppSec(p) {
 }
 /* 21 Dec (Alfred: "a number in the app showing me the current stock value. cost. ... if i sell all of them my est profit is how much"). Managers.
    Prices and costs come only from the master sheet 'BEKU Prices' (copied by Apps Script). The tier and the delivery basis are picked here. */
+/* 21 Dec (Alfred: "when customer ask for deliver to dif location, should be able to do it. billing and delivery address"): the order page shows the
+   delivery address and, apart, the billing address; managers / invoice staff can pick another of the customer's places or type a new one.
+   The bot copies it to the Bukku invoice and its order list. */
+const adrK = a => String(a || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+function adrHtml(d) {
+  if (!d.isOrder && !d.address) return '';
+  return '<div class="card" id="adr" style="padding:10px 14px;display:flex;flex-direction:column;gap:4px"><div style="display:flex;justify-content:space-between;align-items:center;gap:8px"><b style="font-size:13px">Deliver to</b>' +
+    (d.addrEdit ? '<button type="button" id="adrC" style="border:1px solid var(--hair);border-radius:999px;padding:4px 12px;background:#fff;font:inherit;font-size:13px">Change</button>' : '') + '</div>' +
+    '<div style="font-size:13px;white-space:pre-line">' + (d.address ? esc(d.address) : '<span style="color:#B7791F;font-weight:600">No delivery address yet</span>') + '</div>' +
+    (d.billing ? '<div class="sub" style="font-size:12px;white-space:pre-line">Bill to: ' + (adrK(d.billing) === adrK(d.address) ? 'same as delivery' : esc(d.billing)) + '</div>' : '') +
+    (d.addrLog ? '<div class="sub" style="font-size:12px">' + (d.addrLog.action === 'address set' ? 'Changed by ' + esc(byW(d.addrLog.who)) : 'Changed from the invoice') + ' ' + esc(d.addrLog.at) + (d.wh && d.wh.released ? ' · <b style="color:#B7791F">already at PowerPro: tell them the new address</b>' : '') + '</div>' : '') +
+    '<div id="adrE" style="display:none;flex-direction:column;gap:8px;margin-top:6px"></div></div>';
+}
+function adrWire(d, id) {
+  const b = $('#adrC'), E = $('#adrE'); if (!b || !E) return;
+  b.onclick = () => {
+    if (E.style.display === 'flex') { E.style.display = 'none'; return; }
+    const pl = (d.places || []).filter(p => adrK(p.address) !== adrK(d.address));
+    E.innerHTML = (pl.length ? '<div class="sub" style="font-size:12.5px">This customer\'s other places</div>' + pl.map((p, i) => '<label style="display:flex;gap:8px;align-items:flex-start;font-size:13px"><input type="radio" name="adrP" value="' + i + '" style="margin-top:3px"><span style="white-space:pre-line">' + esc(p.address) + (p.customer && p.customer !== d.customer ? '<br><span class="sub">' + esc(p.customer) + '</span>' : '') + '</span></label>').join('') : '') +
+      '<label style="display:flex;gap:8px;align-items:flex-start;font-size:13px"><input type="radio" name="adrP" value="new"' + (pl.length ? '' : ' checked') + ' style="margin-top:3px"><span style="flex:1">Another address<textarea id="adrT" rows="3" placeholder="Shop name / street, postcode, city / contact" style="width:100%;margin-top:4px;font:inherit;font-size:13px"></textarea></span></label>' +
+      '<div class="sub" style="font-size:12px">The bot puts it on the Bukku invoice too.' + (d.wh && d.wh.released ? ' This order is already at PowerPro: tell PowerPro the new address.' : '') + '</div>' +
+      '<div style="display:flex;gap:8px"><button type="button" class="btn s" id="adrS" style="min-height:40px;font-size:14px">Save address</button><button type="button" class="btn s" id="adrX" style="min-height:40px;font-size:14px;background:#fff;color:var(--ink);border:1px solid var(--hair)">Cancel</button></div>';
+    E.style.display = 'flex';
+    const T = $('#adrT'); if (T) T.onfocus = () => { const r = E.querySelector('input[value="new"]'); if (r) r.checked = true; };
+    $('#adrX').onclick = () => { E.style.display = 'none'; };
+    $('#adrS').onclick = async () => {
+      const c = E.querySelector('input[name="adrP"]:checked'); if (!c) { toast('Pick a place or type an address'); return; }
+      const a = c.value === 'new' ? ($('#adrT').value || '').trim() : pl[+c.value].address;
+      if (a.length < 8) { toast('Type the full delivery address'); return; }
+      const sb = $('#adrS'); sb.disabled = true;
+      try { const r = await save('addressSet', S.tok, id, a); toast(r && r.released ? 'Address saved · tell PowerPro the new address' : 'Address saved'); deliveryView(id); } catch (e) { sb.disabled = false; fail(e); }
+    };
+  };
+}
 async function stockValueView() {
   app.innerHTML = hdr('stock value', '#menu') + '<div class="wrap"><div id="svb"><div class="card" style="color:var(--muted)">Loading…</div></div></div>';
   if (S.role !== 'manager') { $('#svb').innerHTML = '<div class="card">Only managers see stock value.</div>'; return; }
@@ -4747,7 +4781,7 @@ async function deliveryView(id) {
     '<div class="card" style="display:flex;flex-direction:column;gap:10px"><b style="font-size:15px">Arrived at the customer?</b><label class="lb">Note (optional)<input type="text" id="dvn" placeholder="e.g. received by Naz, put in freezer"></label><button class="btn w" id="dv">' + ic('check', '#fff') + 'Mark delivered</button></div>') : '';
   app.innerHTML = hdr(esc(d.customer.toLowerCase()), '#send') + '<div class="wrap">' +
     '<div class="spec" style="color:var(--muted)">' + esc(d.id) + (d.ref ? ' · INV/DO ' + esc(d.ref) : '') + ' · ' + (open ? 'OPEN' : d.status.toUpperCase() + ' ' + esc(String(d.sentAt).slice(0, 16))) + '</div>' +
-    (d.ddDmy || d.address ? '<div class="sub" style="font-size:13px">' + (d.ddDmy ? 'Deliver <b>' + esc(d.ddDmy) + '</b>' : '') + (d.address ? ' · ' + esc(d.address) : '') + '</div>' : '') +
+    (d.ddDmy ? '<div class="sub" style="font-size:13px">Deliver <b>' + esc(d.ddDmy) + '</b></div>' : '') + adrHtml(d) +
     (d.pay ? '<div class="sub" style="font-size:13px">Payment: ' + (d.pay === 'paid' ? '<b style="color:var(--pistachio-d)">PAID</b>' : d.pay === 'unpaid' ? '<b style="color:var(--bubblegum-d)">UNPAID</b> · ' + 'the customer pays first unless the release rule says credit' : '<b>' + d.pay.toUpperCase() + '</b>') + '</div>' : '') +
     (open && d.isOrder ? '<label class="row" style="font-size:13px;gap:8px"><span class="sub">Delivery date</span><input type="date" id="ddp" value="' + esc(d.deliveryDate || '') + '" style="flex:1"></label>' : '') +
     steps +
@@ -4778,6 +4812,7 @@ async function deliveryView(id) {
     toast('Uploading photo…', 8000);
     try { const data = await compress(f); await save('deliveryPhoto', S.tok, id, data); PV['D_' + id + '_up'] = data; toast('Dispatch photo saved'); deliveryView(id); } catch (e) { fail(e); }
   }; });
+  adrWire(d, id);
   const ddp = $('#ddp'); if (ddp) ddp.onchange = async () => { if (!ddp.value) return; try { await save('dateSet', S.tok, id, ddp.value); toast('Date saved · confirmed'); deliveryView(id); } catch (e) { fail(e); } };
   /* 10 Dec (Alfred: all the pictures): one box per photo, each loaded on its own so the first shows quickly */
   /* 11 Dec (Alfred): photos as a 4 × 2 grid of thumbnails in their own scroll box; tap one to see it full screen (tap again to close) */

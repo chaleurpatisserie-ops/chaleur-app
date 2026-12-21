@@ -508,6 +508,11 @@ async function deliveryGet(tok: unknown, id: unknown) {
   }
   if (mgr && d.status === "open" && d.need && !d.parent && !d.releasedAt && d.bulk !== "split") info.bulkd = d.bulk ? bulkInfo(d, D) : { off: true };
   if (mgr) { const pk = String(d.parent ? ((D.find((p) => p.id === d.parent) || {}).invoice || "") : (d.invoice || d.ref || "")), po = ORD.find((x) => x.invoice === pk || (x.web && x.web === pk)); if (po) info.pay = payOf(po); }
+  { const pk = String(d.parent ? ((D.find((p) => p.id === d.parent) || {}).invoice || "") : (d.invoice || d.ref || "")), po = ORD.find((x) => x.invoice === pk || (x.web && x.web === pk));   // 21 Dec: billing apart from delivery
+    info.billing = po && po.billing ? String(po.billing) : "";
+    if (d.status === "open" && canInv(uu)) { info.addrEdit = 1; info.places = placesOf(d, D, ORD); }
+    const al = (await sql`select at, who, action from log where ref = ${String(id)} and action in ('address set', 'address changed after release') order by (sheet_row < 0), abs(sheet_row)`) as unknown as Row[]; const la = al[al.length - 1];
+    if (la) info.addrLog = { at: String(la.at || "").slice(0, 16), who: String(la.who || ""), action: la.action }; }
   if (d.status === "open" && d.need) {
     if (d.confirmedAt) info.plan = planAll(D, cs, bs).per[String(id)] || [];
     else { const ds = D.map((x) => x.id === id ? Object.assign({}, x, { confirmedAt: "9999" }) : x); info.plan = planAll(ds, cs, bs).per[String(id)] || []; }
@@ -1076,7 +1081,7 @@ async function monthReport(tok: unknown, ymIn: unknown) {
     byLoc: Object.keys(loc).sort().map((l) => ({ loc: l, n: Object.keys(loc[l]).reduce((a, k) => a + loc[l][k], 0), items: arr(loc[l]) })) };
 }
 const WRITES: Record<string, (...a: any[]) => Promise<unknown>> = { scanSave, checkResolve, voidCartons, cancelBatch, pick, unpick, newBatch, cartonUnpack, closeBatch, transferNew, transferCancel, transferUnscan, transferSend, transferClose,
-  deliverySend, deliveryConfirm, orderConfirm, dateSet, dateConfirm, readyQueue, orderReady, deliveryDelivered, releaseUndo, orderSource,
+  deliverySend, deliveryConfirm, orderConfirm, dateSet, addressSet, dateConfirm, readyQueue, orderReady, deliveryDelivered, releaseUndo, orderSource,
   checkStart, checkMove, checkFinish, checkCancel, deliveryEdit, deliveryCancel, stickerDone, photo, deliveryPhoto, transferPhoto, draftEdit, invoicePaid, paidRetry };
 /* 11 Dec (Alfred: "move all to supabase ... everything within 0.2 s"): new batch and unpack saved here first, same rules and messages as Apps Script. */
 // deno-lint-ignore no-explicit-any
@@ -1315,6 +1320,9 @@ async function health(tok: unknown) {
   /* 18 Dec (Fascination L1): a PowerPro photo for a lot due later is held by Apps Script (V135), not closed. Show it until the lot is sent or cancelled. */
   const held = (await sql`select ref, max(detail) detail from log where action = 'delivery photo held' group by ref`) as unknown as Row[];
   held.forEach((l) => { const d = D.find((x) => x.id === l.ref); if (d && d.status === "open") add("orange", (d.ref || d.id) + " · " + tc(d.customer) + ": PowerPro sent a delivery photo naming this lot, but it is due " + (d.deliveryDate ? dmy(isoOf(d.deliveryDate)) : "later") + ". Nothing was taken. If it really went early, mark it delivered by hand.", "#send/" + encodeURIComponent(d.id)); });
+  /* 21 Dec: the delivery address changed after the order went to PowerPro: PowerPro has the old one in the release message */
+  const adr = (await sql`select ref, max(at) at from log where action in ('address set', 'address changed after release') group by ref`) as unknown as Row[];
+  adr.forEach((l) => { const d = D.find((x) => x.id === l.ref); if (d && d.status === "open" && d.releasedAt && String(l.at) > String(d.releasedAt)) add("orange", (d.ref || d.id) + " · " + tc(d.customer) + ": the delivery address changed after the release to PowerPro. Tell PowerPro the new address: " + String(d.address || "").slice(0, 120), "#send/" + encodeURIComponent(d.id)); });
   try { const [PC, OR, C2] = await Promise.all([cfg("ppcost"), cfg("orders"), rows("Cartons")]); if (PC && PC.length) { const r = ppCost(D, C2, PC, OR || []), from = ago(45);
     r.rows.filter((x: Row) => x.flags.length && String(x.date) >= from).forEach((x: Row) => add("orange", "PowerPro transport " + x.inv + " · " + tc(x.customer) + ": " + x.flags.join("; ") + ".", "#report/" + String(x.date).slice(0, 7)));
     r.extras.filter((x: Row) => String(x.date) >= from && !x.gst).forEach((x: Row) => add("orange", "PowerPro " + x.pp + ": " + x.flag + " (" + x.line.slice(0, 60) + ", RM" + x.amt + ").", "#report/" + String(x.date).slice(0, 7))); } } catch { /* */ }
@@ -1456,6 +1464,36 @@ async function dateSet(tok: unknown, idIn: unknown, dateIn: unknown) {
   });
   pullSoon();
   return { id: id, deliveryDate: date, dateOk: true };
+}
+/* 21 Dec (Alfred: "when customer ask for deliver to dif location, should be able to do it. billing and delivery address"): staff pick another delivery
+   address for an open order. The bot copies it to the Bukku invoice and Orders col F ('BEKU packing' job kind 'address'); Apps Script V141 keeps the
+   staff's address meanwhile (3 days) and otherwise follows col F. */
+async function addressSet(tok: unknown, idIn: unknown, addrIn: unknown) {
+  const u = await user(tok); if (!canInv(u)) throw new UserErr("Managers only.");
+  const id = String(idIn), a = String(addrIn || "").replace(/[ \t]+\n/g, "\n").trim().slice(0, 500);
+  if (a.length < 8) throw new UserErr("Type the full delivery address.");
+  const r = await sql.begin(async (tx) => {
+    const v = Date.now(), d = await delLock(tx, id);
+    if (d.status !== "open") throw new UserErr("Already sent.");
+    if (String(d.address || "") === a) return { released: !!d.releasedAt };
+    await setRow(tx, "deliveries", id, { address: a }, v);
+    await logRow(tx, u.name, "address set", id, refOf(d) + " → " + a.slice(0, 200), v);
+    if (!d.parent && /^INV-\d+/i.test(refOf(d))) await jobRow(tx, { job: "notify", a: ["address", refOf(d), d.customer, a] });
+    return { released: !!d.releasedAt };
+  });
+  pullSoon();
+  return { id: id, address: a, released: r.released };
+}
+/* the customer's known delivery places: same WhatsApp group or same name before " – ", from the bot's orders and our deliveries (newest first) */
+const custBase = (c: unknown) => String(c || "").split(/\s[–-]\s/)[0].trim().toLowerCase();
+function placesOf(d: Row, D: Row[], ORD: Row[]) {
+  const g = String(d.group || ""), b = custBase(d.customer), seen: Record<string, number> = {}, out: Row[] = [];
+  const same = (grp: unknown, cust: unknown) => (g && String(grp || "") === g) || (b && custBase(cust) === b);
+  const add = (a: unknown, who: unknown) => { const t = String(a || "").trim(), k = t.toLowerCase().replace(/[^a-z0-9]/g, ""); if (t.length < 8 || seen[k]) return; seen[k] = 1; out.push({ address: t, customer: String(who || "") }); };
+  add(d.address, d.customer);
+  ORD.slice().reverse().forEach((o) => { if (same(o.group, o.customer)) add(o.address, o.customer); });
+  D.slice().reverse().forEach((x) => { if (same(x.group, x.customer)) add(x.address, x.customer); });
+  return out.slice(0, 8);
 }
 async function dateConfirm(tok: unknown, idIn: unknown, on: unknown) {
   const u = await user(tok), id = String(idIn);
