@@ -2344,6 +2344,8 @@ function sbPack_() {
   if (REL_CHG_) try { t.push({ t: 'config', k: 'k', r: [{ k: 'rel', v: relJson_() }] }); } catch (e) {}   // V92
   try { const pj = JSON.stringify(ppCost_()), ph = Utilities.base64Encode(Utilities.computeDigest(Utilities.DigestAlgorithm.MD5, pj, Utilities.Charset.UTF_8)), ch = CacheService.getScriptCache();   // V139
     if (ch.get('sb_ppc_h') !== ph) { t.push({ t: 'config', k: 'k', r: [{ k: 'ppcost', v: pj }] }); ch.put('sb_ppc_h', ph, 21600); } } catch (e) {}
+  try { const xj = JSON.stringify(bekuPrices_()), xh = Utilities.base64Encode(Utilities.computeDigest(Utilities.DigestAlgorithm.MD5, xj, Utilities.Charset.UTF_8)), ch = CacheService.getScriptCache();   // V140
+    if (xj !== '[]' && ch.get('sb_prc_h') !== xh) { t.push({ t: 'config', k: 'k', r: [{ k: 'prices', v: xj }] }); ch.put('sb_prc_h', xh, 21600); } } catch (e) {}
   if (!t.length) return null;
   const p = JSON.stringify({ v: v, t: t });
   return { p: p, s: sbSign_(p) };
@@ -2360,7 +2362,7 @@ function sbExtra_() {
   const have = {}; ses.forEach(x => { have[x.h] = 1; }); was.forEach(h => { if (!have[h]) ses.push({ h: h, name: '', role: '', exp: 0 }); });
   out.push({ t: 'sessions', k: 'h', r: ses, after: () => ch.put('sb_ses_keys', JSON.stringify(Object.keys(have)), 21600) });
   let ord = []; try { ord = orders_(); } catch (e) {}
-  out.push({ t: 'config', k: 'k', r: [{ k: 'hmac', v: sbHmacKey_() }, { k: 'catalog', v: JSON.stringify(CATALOG) }, { k: 'orders', v: JSON.stringify(ord) }, { k: 'rel', v: relJson_() }, { k: 'ppkey', v: JSON.stringify(ppKey_()) }, { k: 'ppcost', v: JSON.stringify(ppCost_()) }] });  // 2b: the Supabase reads use the same catalog and bot order list
+  out.push({ t: 'config', k: 'k', r: [{ k: 'hmac', v: sbHmacKey_() }, { k: 'catalog', v: JSON.stringify(CATALOG) }, { k: 'orders', v: JSON.stringify(ord) }, { k: 'rel', v: relJson_() }, { k: 'ppkey', v: JSON.stringify(ppKey_()) }, { k: 'ppcost', v: JSON.stringify(ppCost_()) }, { k: 'prices', v: JSON.stringify(bekuPrices_()) }] });  // 2b: the Supabase reads use the same catalog and bot order list
   return out;
 }
 function sbPost_(cf, table, key, rows) {
@@ -3318,6 +3320,22 @@ function ppCost_() {
   ch.put('ppc_v1', JSON.stringify(out), 60);
   return out;
 }
+/* V140 (21 Dec, Alfred: "showing me the current stock value. cost... if i sell all of them my est profit is how much"):
+   read-only copy of the master costing sheet's tab 'BEKU Prices' (the ONLY price source, Alfred 8 Dec), Malaysia rows only, to Supabase config 'prices'
+   for the Stock value page. Read every 10 minutes at most; nothing is ever written to the master sheet. */
+const MASTER_ID = '19PG-fGVIqNJoTwydB7vrX1iNDFzi10VsQ3ZQgNNj-CY', MASTER_PRICES = 'BEKU Prices';
+function bekuPrices_() {
+  const ch = CacheService.getScriptCache(), hit = ch.get('prc_v1'); if (hit) return JSON.parse(hit);
+  let out = [];
+  try { const sh = SpreadsheetApp.openById(MASTER_ID).getSheetByName(MASTER_PRICES); if (sh && sh.getLastRow() >= 2) {
+    const v = sh.getDataRange().getValues(), h = v[0].map(x => String(x).trim()), ix = k => h.indexOf(k), st = x => String(x == null ? '' : x).trim(), num = x => { const t = st(x); return t === '' ? null : (Number(t.replace(/[^\d.-]/g, '')) || 0); };
+    const I = { id: ix('product_id'), name: ix('name'), market: ix('market'), spec: ix('spec'), tier: ix('tier'), ppc: ix('price_per_pc'), pcs: ix('pcs_per_carton'), cake: ix('cake_RM_pc'), pkg: ix('packaging_RM_pc'), inc: ix('cost_incomplete'), at: ix('saved_at') };
+    if (Object.keys(I).every(k => I[k] >= 0)) out = v.slice(1).filter(r => st(r[I.market]).toUpperCase() === 'MY' && st(r[I.id])).map(r => ({ id: st(r[I.id]), name: st(r[I.name]), spec: st(r[I.spec]).toUpperCase(), tier: st(r[I.tier]).toLowerCase(),
+      ppc: num(r[I.ppc]), pcs: num(r[I.pcs]), cake: num(r[I.cake]), pkg: num(r[I.pkg]), inc: st(r[I.inc]) !== '' && st(r[I.inc]) !== '0', at: r[I.at] instanceof Date ? Utilities.formatDate(r[I.at], TZ, 'yyyy-MM-dd HH:mm') : st(r[I.at]).slice(0, 16) })); } } catch (e) { out = []; }
+  ch.put('prc_v1', JSON.stringify(out), 600);
+  return out;
+}
+function pricesTry1221() { CacheService.getScriptCache().remove('prc_v1'); const p = bekuPrices_(); Logger.log(p.length + ' rows; first ' + JSON.stringify(p[0])); Logger.log('sync ' + JSON.stringify(sbSync()).slice(0, 300)); }
 /* editor one-off (21 Dec): PowerPro INV-2612075 (11 Dec 2026, RM643), lines as printed on their PDF (Drive 1oMHRlHYVjulwUu8JtZyU4CuyLXEqiUQH) */
 function ppBackfill1221() {
   const sh = ppcSheet_(), v = sh.getDataRange().getValues(); if (v.some(r => String(r[1]).toUpperCase() === 'INV-2612075')) { Logger.log('already there'); return; }
