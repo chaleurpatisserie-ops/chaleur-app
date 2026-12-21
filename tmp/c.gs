@@ -1221,7 +1221,7 @@ function syncDeliveries_() {
          address follows the bot's Orders col F (it was only copied when the order was made). A staff change in the app waits up to 3 days for the bot to copy it. */
       if (o.address && String(o.address) !== String(d.address || '') && d.status === 'open' && !addrWait_(d, o.address)) {
         const was0 = String(d.address || ''); d.address = o.address; setRow_('Deliveries', d._row, d);
-        log_('system', d.releasedAt ? 'address changed after release' : 'address updated from order', d.id, key + (was0 ? ' (was: ' + was0.slice(0, 120) + ')' : ''));
+        log_('system', d.releasedAt && was0 ? 'address changed after release' : 'address updated from order', d.id, key + (was0 ? ' (was: ' + was0.slice(0, 120) + ')' : ''));
       }
       if (sig(old) !== sig(o.items) || dateChg) {
         const oldDate = String(d.deliveryDate || '');
@@ -1233,7 +1233,7 @@ function syncDeliveries_() {
     /* V141: a lot ("INV-… L1") takes its parent's delivery address unless staff set one for the lot itself */
     rows_('Deliveries').filter(d => d.status === 'open' && d.parent).forEach(d => { const p = rows_('Deliveries').find(x => x.id === d.parent);
       if (p && p.address && String(p.address) !== String(d.address || '') && !addrWait_(d, p.address, true)) { const was0 = String(d.address || ''); d.address = p.address; setRow_('Deliveries', d._row, d);
-        log_('system', d.releasedAt ? 'address changed after release' : 'address updated from order', d.id, String(d.ref || '') + (was0 ? ' (was: ' + was0.slice(0, 120) + ')' : '')); } });
+        log_('system', d.releasedAt && was0 ? 'address changed after release' : 'address updated from order', d.id, String(d.ref || '') + (was0 ? ' (was: ' + was0.slice(0, 120) + ')' : '')); } });
   } catch (e) { try { log_('system', 'sync failed', '', String(e && e.message || e)); } catch (x) {} }
   finally { FRESH_ = was; }
 }
