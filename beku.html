@@ -2662,7 +2662,7 @@ new MutationObserver(() => { if (S.histQ) return; S.histQ = 1; requestAnimationF
    somthing need to scroll all the way to the btm"): every section label (.eb) and every titled card or table folds open / shut with a tap on its title.
    Long read-only sections start folded with a count; sections with buttons or fields to fill start open. A tap is remembered per page and title
    on this phone (localStorage beku_fold), so a redraw keeps it. ---------------- */
-const FOLD_SKIP = { scan: 1 };
+const FOLD_SKIP = { scan: 1, menu: 1 };
 function foldState() { try { return JSON.parse(localStorage.getItem('beku_fold') || '{}'); } catch (e) { return {}; } }
 const foldKey = (h) => (location.hash.replace(/^#\/?/, '').split('/')[0] || 'home') + '|' + String(h.innerText || '').replace(/[\d.,:·()×✓⚠▾\/]+/g, ' ').replace(/\s+/g, ' ').trim().toLowerCase().slice(0, 60);
 function foldSet(h, body, closed, n, cls) {
@@ -2680,14 +2680,17 @@ function foldMake(h, body, n, open, cls) {
 /* a section with something to fill in or a main button stays open (a form already inside its own "details" box does not count) */
 const foldInter = els => els.some(e => (e.matches('input,select,textarea,.btn') && !e.closest('details')) || Array.from(e.querySelectorAll('input:not([type=radio]):not([type=checkbox]),select,textarea,.btn')).some(x => !x.closest('details')));
 const foldH = els => els.reduce((a, e) => a + (e.offsetHeight || 0), 0);
-const foldN = body => { const c = body.filter(e => e.matches('.card,a.card,button.card')).length; if (c > 1) return c + ' items'; const m = Math.max(...body.map(e => e.children.length)); return m > 2 ? m + ' rows' : ''; };
+const foldN = (h, body) => { if (/\d\s*\)?\s*$/.test(h.innerText.trim())) return '';   // the heading already has its count
+  const c = body.filter(e => e.matches('.card,a.card,button.card')).length; if (c > 1) return c + ' items';
+  const t = body.find(e => e.matches('.tbl')); return t && t.children.length > 2 ? t.children.length - (t.firstElementChild && /font-weight:\s*700/.test(t.firstElementChild.getAttribute('style') || '') ? 1 : 0) + ' rows' : ''; };
 function foldify() {
   const v = location.hash.replace(/^#\/?/, '').split('/')[0] || '';
   if (FOLD_SKIP[v] || !S.tok) return;
   /* closed at first when the page is long (over 1.6 screens) or the part is long, it has nothing to fill in, and it is not the first part of the page */
   const long = document.documentElement.scrollHeight > window.innerHeight * 1.6, tall = h => h > Math.max(260, window.innerHeight * 0.45);
   let first = !app.querySelector('.fh');
-  const open0 = (body, inter) => { const o = first || inter || !(long || tall(foldH(body))); first = false; return o; };
+  const open0 = (body, inter) => { const hh = foldH(body), o = first || inter || hh < 150 || !(long || tall(hh)); first = false; return o; };
+  let dn = app.querySelectorAll('.dhd.fh').length;
   app.querySelectorAll('.wrap').forEach(w => {
     /* titled tables: first row in bold is the title */
     w.querySelectorAll('.line.tbl:not([data-fold-t])').forEach(t => { t.dataset.foldT = '1'; const h = t.firstElementChild; if (!h || !/font-weight:\s*700/.test(h.getAttribute('style') || '')) return;
@@ -2703,9 +2706,13 @@ function foldify() {
     /* section labels (.eb) fold everything up to the next label; date headings (.dhd) inside them fold their own group */
     w.querySelectorAll('.eb:not([data-fold]),.dhd:not([data-fold])').forEach(h => {
       const isD = h.matches('.dhd'), body = []; let x = h.nextElementSibling;
+      if (!h.innerText.trim()) return;
       while (x && !x.matches('.eb') && !(isD && x.matches('.dhd'))) { body.push(x); x = x.nextElementSibling; }
       if (!body.length) return;
-      foldMake(h, body, foldN(body), open0(body, foldInter(body)), isD ? 'fz2' : 'fz');
+      /* a section split by date headings stays open (the date groups fold instead); the first 2 date groups stay open */
+      const sub = !isD && body.some(e => e.matches('.dhd'));
+      const op = isD ? (dn++ < 2 || foldH(body) < 150) : (sub || open0(body, foldInter(body)));
+      foldMake(h, body, foldN(h, body), op, isD ? 'fz2' : 'fz');
     });
   });
 }
