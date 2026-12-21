@@ -1123,7 +1123,7 @@ function orders_() {
     const sh = SpreadsheetApp.openById(BOT_SS_ID).getSheetByName('Orders');
     const v = sh ? sh.getDataRange().getValues() : []; const h = (v[0] || []).map(x => String(x).trim().toLowerCase());
     const col = re => h.findIndex(x => re.test(x));
-    const cInv = col(/invoice/), cName = col(/business name/), cItems = col(/items/), cDel = col(/delivery date/), cAddr = col(/address/), cTo = col(/whatsapp/), cPay = col(/payment/), cDate = col(/^date$/),
+    const cInv = col(/invoice/), cName = col(/business name/), cItems = col(/items/), cDel = col(/delivery date/), cAddr = col(/delivery address/) >= 0 ? col(/delivery address/) : col(/address/), cBill = col(/billing/), cTo = col(/whatsapp/), cPay = col(/payment/), cDate = col(/^date$/),
       cNote = col(/^notes?$/), cSrc = col(/^source/), cSt = col(/^status$/), cRes = col(/bukku result/), cSub = col(/^subtotal/), cFee = col(/delivery fee/), cCur = col(/^currency/);   // V110 (12 Dec): invoice currency (MYR / SGD) written by the bot
     const cell = (r, c) => c >= 0 ? String(r[c] == null ? '' : r[c]).trim() : '';
     const num = (r, c) => c >= 0 ? (Number(String(r[c] == null ? '' : r[c]).replace(/[^\d.-]/g, '')) || 0) : 0;
@@ -1150,7 +1150,7 @@ function orders_() {
       const res = cell(r, cRes), check = /^(draft created|held)/i.test(res) && /group|web/i.test(cell(r, cSrc));   // V99 (Alfred 11 Dec): bot-made drafts a checker looks at
       const custHold = /^held by customer/i.test(res);   // V137 (21 Dec, bot v82): the customer asked to hold the order; never released / sent until the bot takes it off
       return { hold: hold, draft: draft, check: check, custHold: custHold, note: check ? cell(r, cNote).slice(0, 1500) : '', res: check ? res.slice(0, 200) : '', amt: Math.round((num(r, cSub) + num(r, cFee)) * 100) / 100, link: GL[cell(r, cTo)] || '', gname: GN[cell(r, cTo)] || '', botPaid: inv ? BR['paid|' + inv] || null : null, botEdit: inv ? BR['draftEdit|' + inv] || null : null, cur: cell(r, cCur).toUpperCase().slice(0, 3), pre: inv && !/^paid/i.test(pay) ? PF[inv.toUpperCase()] || null : null, invoice: inv || web, web: web, isWeb: isWeb, customer: cell(r, cName), date: isoOf_(r[cDate]), deliveryDate: isoOf_(r[cDel]),
-        address: cell(r, cAddr), group: cell(r, cTo), paid: pay, items: parseItems_(cell(r, cItems)) };
+        address: cell(r, cAddr), billing: cell(r, cBill).slice(0, 400), group: cell(r, cTo), paid: pay, items: parseItems_(cell(r, cItems)) };
     }).filter(Boolean);
   } catch (e) { out = []; }
   ch.put('orders_v1', JSON.stringify(out), 60);
@@ -1217,6 +1217,12 @@ function syncDeliveries_() {
       let old = []; try { old = d.need ? JSON.parse(d.need) : []; } catch (e) {}
       const sig = a => JSON.stringify((a || []).map(i => [String(i.name || ''), +i.n || 0, i.sku || '', !!i.sample, i.detail || '']));
       const manDate = /^manual/.test(String(d.dateOk || '')), dateChg = !!o.deliveryDate && !manDate && String(d.deliveryDate) !== o.deliveryDate;
+      /* V141 (21 Dec, Alfred: "when customer ask for deliver to dif location, should be able to do it. billing and delivery address"): an open order's delivery
+         address follows the bot's Orders col F (it was only copied when the order was made). A staff change in the app waits up to 3 days for the bot to copy it. */
+      if (o.address && String(o.address) !== String(d.address || '') && d.status === 'open' && !addrWait_(d, o.address)) {
+        const was0 = String(d.address || ''); d.address = o.address; setRow_('Deliveries', d._row, d);
+        log_('system', d.releasedAt ? 'address changed after release' : 'address updated from order', d.id, key + (was0 ? ' (was: ' + was0.slice(0, 120) + ')' : ''));
+      }
       if (sig(old) !== sig(o.items) || dateChg) {
         const oldDate = String(d.deliveryDate || '');
         d.need = nu; if (dateChg) { d.deliveryDate = o.deliveryDate; if (d.confirmedAt) d.dateOk = 'auto ' + stamp_(); } if (o.customer) d.customer = o.customer;
@@ -1224,6 +1230,10 @@ function syncDeliveries_() {
         setRow_('Deliveries', d._row, d); log_('system', 'delivery updated from order', d.id, key + (oldDate !== d.deliveryDate ? ' date ' + oldDate + ' → ' + d.deliveryDate : '') + ' items changed');
       }
     });
+    /* V141: a lot ("INV-… L1") takes its parent's delivery address unless staff set one for the lot itself */
+    rows_('Deliveries').filter(d => d.status === 'open' && d.parent).forEach(d => { const p = rows_('Deliveries').find(x => x.id === d.parent);
+      if (p && p.address && String(p.address) !== String(d.address || '') && !addrWait_(d, p.address, true)) { const was0 = String(d.address || ''); d.address = p.address; setRow_('Deliveries', d._row, d);
+        log_('system', d.releasedAt ? 'address changed after release' : 'address updated from order', d.id, String(d.ref || '') + (was0 ? ' (was: ' + was0.slice(0, 120) + ')' : '')); } });
   } catch (e) { try { log_('system', 'sync failed', '', String(e && e.message || e)); } catch (x) {} }
   finally { FRESH_ = was; }
 }
@@ -1455,6 +1465,22 @@ function dateSet(tok, id, date) {
   if (!d.parent && old !== date && /^(INV-\d+|BKW-)/i.test(String(d.invoice || d.ref || ''))) notify_('date', d.invoice || d.ref, d.customer, date);
   CacheService.getScriptCache().remove('rel'); release_();
   return { id: id, deliveryDate: date, dateOk: true };
+}
+/* V141: staff picked another delivery address for this order: keep it while the bot has not copied it to Orders col F (3 days; a lot keeps its own for good) */
+function addrWait_(d, botAddr, lot) {
+  try { const L = rows_('Log').filter(x => String(x.ref) === String(d.id) && x.action === 'address set'); const l = L[L.length - 1]; if (!l) return false;
+    if (lot) return true; const t = Date.parse(String(l.at).replace(' ', 'T') + '+08:00'); return String(d.address || '') !== String(botAddr || '') && Date.now() - t < 3 * 864e5; } catch (e) { return false; }
+}
+function addressSet(tok, id, addr) {
+  FRESH_ = true; const u = user_(tok); if (!isMgr_(u) && !/sales|customer|front|foh/.test(String(u.role || '')) && ['CHONG ZHENG TONG'].indexOf(String(u.name || '').trim().toUpperCase()) < 0) throw new Error('Managers only.');
+  const d = rows_('Deliveries').find(x => x.id === id); if (!d) throw new Error('Delivery not found.');
+  if (d.status !== 'open') throw new Error('Already sent.');
+  const a = String(addr || '').replace(/\s+\n/g, '\n').trim().slice(0, 500); if (a.length < 8) throw new Error('Type the full delivery address.');
+  const old = String(d.address || ''); if (a === old) return { id: id, address: a };
+  d.address = a; setRow_('Deliveries', d._row, d);
+  log_(u.name, 'address set', id, (d.invoice || d.ref || '') + ' → ' + a.slice(0, 200));
+  if (!d.parent && /^INV-\d+/i.test(String(d.invoice || d.ref || ''))) notify_('address', d.invoice || d.ref, d.customer, a);
+  return { id: id, address: a, released: !!d.releasedAt };
 }
 /* once: open, confirmed orders that already carry a delivery date count as date-confirmed (Alfred 2 Dec: an order with a date is released without an extra tap) */
 function dateBackfill_() {
