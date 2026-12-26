@@ -1110,7 +1110,10 @@ function parseItems_(txt) {
   return String(txt || '').split(/;|\n/).map(x => x.trim()).filter(Boolean).map(x => {
     const sb = /^sample\s*box\s*:?\s*(.*)$/i.exec(x);
     if (sb) return { name: 'Sample box', n: 1, sku: '', sample: true, detail: sb[1].trim() };
-    const m = /^(.*?)\s*[x×]\s*(\d+)\s*(ctns?|cartons?|b\s*ctn)?\.?\s*$/i.exec(x); const name = m ? m[1].trim() : x;
+    const m = /^(.*?)\s*[x×]\s*(\d+)\s*(ctns?|cartons?|b\s*ctn|pcs?|pieces?)?\.?\s*$/i.exec(x); const name = m ? m[1].trim() : x;
+    /* V142 (26 Dec, Cash Sales INV-2612034: 4 PCS of Santa + 4 PCS of Star were counted as 4 cartons each): a Bukku line in pieces ("x 4 pcs", bot v102+)
+       is loose cake from an unpacked carton. It needs no carton, reserves nothing and is never "to make". */
+    if (m && /^p/i.test(m[3] || '')) return { name: name, n: 0, pcs: +m[2], sku: skuFor_(name), loose: true };
     return { name: name, n: m ? +m[2] : 1, sku: skuFor_(name) };
   });
 }
@@ -1147,10 +1150,11 @@ function orders_() {
       if (isWeb && !/^paid/i.test(pay)) return null;   // website orders show only once paid (with or without a Bukku invoice no.)
       if (!inv && !web) return null;
       const hold = /production only after payment/i.test(cell(r, cNote)) && !/^paid/i.test(pay), draft = /^(draft in bukku|draft created)/i.test(cell(r, cRes));
+      const its = parseItems_(cell(r, cItems));   // V142: loose pieces kept apart from cartons
       const res = cell(r, cRes), check = /^(draft created|held)/i.test(res) && /group|web/i.test(cell(r, cSrc));   // V99 (Alfred 11 Dec): bot-made drafts a checker looks at
       const custHold = /^held by customer/i.test(res);   // V137 (21 Dec, bot v82): the customer asked to hold the order; never released / sent until the bot takes it off
       return { hold: hold, draft: draft, check: check, custHold: custHold, note: check ? cell(r, cNote).slice(0, 1500) : '', res: check ? res.slice(0, 200) : '', amt: Math.round((num(r, cSub) + num(r, cFee)) * 100) / 100, link: GL[cell(r, cTo)] || '', gname: GN[cell(r, cTo)] || '', botPaid: inv ? BR['paid|' + inv] || null : null, botEdit: inv ? BR['draftEdit|' + inv] || null : null, cur: cell(r, cCur).toUpperCase().slice(0, 3), pre: inv && !/^paid/i.test(pay) ? PF[inv.toUpperCase()] || null : null, invoice: inv || web, web: web, isWeb: isWeb, customer: cell(r, cName), date: isoOf_(r[cDate]), deliveryDate: isoOf_(r[cDel]),
-        address: cell(r, cAddr), billing: cell(r, cBill).slice(0, 400), group: cell(r, cTo), paid: pay, items: parseItems_(cell(r, cItems)) };
+        address: cell(r, cAddr), billing: cell(r, cBill).slice(0, 400), group: cell(r, cTo), paid: pay, items: its.filter(i => !i.loose), loose: its.filter(i => i.loose).map(i => ({ name: i.name, sku: i.sku, pcs: i.pcs })), looseOnly: !its.some(i => !i.loose) && its.some(i => i.loose) };
     }).filter(Boolean);
   } catch (e) { out = []; }
   ch.put('orders_v1', JSON.stringify(out), 60);
@@ -1213,6 +1217,13 @@ function syncDeliveries_() {
       if (par && pkey && canc[pkey] && !d.releasedAt) { if (!picked) { d.status = 'cancelled'; d.sentBy = 'system'; d.sentAt = stamp_(); setRow_('Deliveries', d._row, d); log_('system', 'delivery cancelled (order cancelled/void)', d.id, key + ' (invoice ' + pkey + ')'); } return; }
       if (canc[key]) { if (!picked) { d.status = 'cancelled'; d.sentBy = 'system'; d.sentAt = stamp_(); setRow_('Deliveries', d._row, d); log_('system', 'delivery cancelled (order cancelled/void)', d.id, key); } return; }
       const o = os.find(x => x.invoice === key || (x.web && x.web === key)); if (!o) return;
+      /* V142: an invoice billed in pieces only (loose cake from an unpacked carton) needs no carton: its open delivery closes as delivered, nothing taken from stock */
+      if (o.looseOnly && !picked && !d.parent && !d.bulk && !d.releasedAt) {
+        const at = stamp_(), what = o.loose.map(i => i.pcs + ' pcs ' + i.name).join(', ');
+        d.status = 'sent'; d.sentBy = 'system'; d.sentAt = at; d.deliveredBy = 'system'; d.deliveredAt = at; d.cartons = 0;
+        d.deliveredNote = clean_('Sold loose (pieces, not cartons): ' + what + '. No stock taken.', 300); setRow_('Deliveries', d._row, d);
+        log_('system', 'closed no stock', d.id, key + ' · billed in pieces: ' + what); return;
+      }
       const nu = JSON.stringify(o.items);
       let old = []; try { old = d.need ? JSON.parse(d.need) : []; } catch (e) {}
       const sig = a => JSON.stringify((a || []).map(i => [String(i.name || ''), +i.n || 0, i.sku || '', !!i.sample, i.detail || '']));
@@ -1265,7 +1276,7 @@ function ordersToPack(tok) {
     return Object.assign({ invoice: o.invoice, web: o.web, isWeb: o.isWeb, customer: o.customer, deliveryDate: o.deliveryDate, ddDmy: o.deliveryDate ? dmy_(o.deliveryDate) : '', items: items,
       need: items.filter(i => !i.sample).reduce((a, i) => a + i.n, 0), samples: items.filter(i => i.sample).length, confirmed: !!(d && d.confirmedAt), packed: !!(d && d.packedAt), got: got, delivery: d ? d.id : '', status: d ? d.status : 'new', pay: mgr ? (/^paid/i.test(String(o.paid || '')) ? 'paid' : /^(cancel|refund)/i.test(String(o.paid || '')) ? 'void' : 'unpaid') : '', ship: d && d.confirmedAt && d.status === 'open' ? (function () { const p = PL.per[d.id] || {}; return { src: p.source || '', whReady: !!p.whReady, hqReady: !!p.hqReady, released: !!d.releasedAt, at: d.releasedAt ? String(d.releasedAt).slice(0, 16) : '' }; })() : null, why: why(d) }, over && over.f || {});
   };
-  orders_().filter(o => !o.deliveryDate || o.deliveryDate >= cut || OPEN[o.invoice] || (o.web && OPEN[o.web])).forEach(o => {
+  orders_().filter(o => (!o.looseOnly || OPEN[o.invoice]) && (!o.deliveryDate || o.deliveryDate >= cut || OPEN[o.invoice] || (o.web && OPEN[o.web]))).forEach(o => {   // V142: pieces-only bills are not packed
     const d = ds.find(x => !x.parent && (() => { const k = String(x.invoice || x.ref); return k === o.invoice || (o.web && k === o.web); })());
     if (d && d.bulk) {   // bulk order: show each confirmed lot instead of the whole order
       ds.filter(l => l.parent === d.id).forEach(l => { const dd = isoOf_(l.deliveryDate); out.push(mk(o, l, { items: needOf_(l).map(i => ({ name: i.name, n: +i.n || 0, sku: i.sku })), f: { invoice: l.ref, web: '', deliveryDate: dd, ddDmy: dd ? dmy_(dd) : '' } })); });
@@ -1680,6 +1691,7 @@ function aside_(d) {
     String(k.expected || '').split(' ').filter(Boolean).forEach(c => { if (!seen[c] && !rs[c]) out[c] = 1; });
   } catch (e) {} return out;
 }
+const PROOF_STAFF_ = /^(alfred|joscelyn|haizul|chaleur|beku)\b/i;   // V142: senders that are our own team, not PowerPro
 function proofs_() {
   const ch = CacheService.getScriptCache(); if (ch.get('proofs')) return; ch.put('proofs', '1', 45);
   const was = FRESH_; FRESH_ = true;
@@ -1687,7 +1699,7 @@ function proofs_() {
     try { proofBackfill_(); } catch (e) {}
     const sh = SpreadsheetApp.openById(BOT_SS_ID).getSheetByName('PowerPro proofs'); if (!sh) return;
     const v = sh.getDataRange().getValues(), h = (v[0] || []).map(x => String(x).trim().toLowerCase()), col = re => h.findIndex(x => re.test(x));
-    const cInv = col(/invoice/), cPh = col(/photo|link/), cAt = col(/received|time|date/), cPr = col(/processed/); if (cInv < 0 || cPr < 0) return;
+    const cInv = col(/invoice/), cPh = col(/photo|link/), cAt = col(/received|time|date/), cPr = col(/processed/), cSd = col(/sender/); if (cInv < 0 || cPr < 0) return;
     const bs = bmap_();
     for (let r = 1; r < v.length; r++) {
       if (String(v[r][cPr] || '').trim()) continue;
@@ -1702,8 +1714,12 @@ function proofs_() {
       /* V135 (18 Dec, Fascination INV-2611021): the handwritten plan on the invoice ("18/12 Lychee 7ctn, 23/12 Lychee 6ctn Vanilla 4ctn") was read as
          two deliveries, and the 23 Dec lot was closed on 18 Dec. A photo for a lot whose delivery date is after today is held: nothing is taken,
          the managers' Home card shows it, and a manager marks it delivered by hand if it really went early. */
-      if (d.status !== 'sent' && d.parent && isoOf_(d.deliveryDate) && isoOf_(d.deliveryDate) > todayIso_()) {
-        if (!String(sh.getRange(r + 1, cPr + 1).getValue() || '').trim()) { mark('held: ' + (d.ref || d.id) + ' is due ' + dmy_(isoOf_(d.deliveryDate)) + ', not today'); log_('system', 'delivery photo held', d.id, (d.ref || '') + ' due ' + isoOf_(d.deliveryDate) + ' · photo ' + String(v[r][cAt] || '').slice(0, 16)); }
+      /* V142 (26 Dec, Fo Guang Shan INV-2612042 D261226-01, due Sun 27 Dec): a picture Alfred posted in the PowerPro group on the 26th ("I'll send this one myself")
+         closed the whole order with 42 cartons. Now ANY order due after today is held (not only lots), and so is a picture from our own team
+         (sender Alfred / Joscelyn / Haizul / Chaleur / BEKU): a manager marks it delivered by hand if it really went. */
+      const own = PROOF_STAFF_.test(String(cSd >= 0 ? v[r][cSd] : '').trim());
+      if (d.status !== 'sent' && (own || (isoOf_(d.deliveryDate) && isoOf_(d.deliveryDate) > todayIso_()))) {
+        if (!String(sh.getRange(r + 1, cPr + 1).getValue() || '').trim()) { mark('held: ' + (d.ref || d.id) + (own ? ' · picture from our own team (' + String(v[r][cSd]).slice(0, 30) + '), not PowerPro' : ' is due ' + dmy_(isoOf_(d.deliveryDate)) + ', not today')); log_('system', 'delivery photo held', d.id, (d.ref || '') + ' due ' + isoOf_(d.deliveryDate) + ' · photo ' + String(v[r][cAt] || '').slice(0, 16)); }
         continue;
       }
       if (d.status === 'sent') { const add = proofIds_(v[r][cPh]).filter(i => proofIds_(d.proof).indexOf(i) < 0); if (add.length && d.sentBy === 'PowerPro') { d.proof = (String(d.proof || '') + ' ' + add.map(i => 'https://drive.google.com/file/d/' + i + '/view').join(' ')).trim(); setRow_('Deliveries', d._row, d); mark('photo added'); } else mark('already delivered'); continue; }   // V91: a later photo for the same invoice is added
@@ -1984,6 +2000,29 @@ function fixAside1218() {
 }
 /* editor one-off (18 Dec): Cash Sales INV-2612027 */
 function noStock1218() { FRESH_ = true; const r = noStock_('D261217-01', 'ALFRED (via Claude)', 'sold from cartons opened earlier (Alfred 18 Dec)'); try { sbSync(); } catch (e) {} Logger.log('NOSTOCK ' + JSON.stringify(r)); return r; }
+/* editor one-off (26 Dec, V142): Fo Guang Shan INV-2612042 (D261226-01, due Sun 27 Dec) was closed at 8:27 PM from Alfred's own picture in the PowerPro group
+   ("这个 我自己送去"), not a PowerPro delivery photo. Back to open and still released, proof / sent / delivered cleared, its cartons back to packed at PowerPro.
+   No message to PowerPro (the revised list goes from the order thread). */
+function undoFgs1226() {
+  FRESH_ = true; const lock = wlock_(); lock.waitLock(20000); const out = [];
+  try {
+    delete MEMO_.Deliveries; delete MEMO_.Cartons;
+    const d = rows_('Deliveries').find(x => x.id === 'D261226-01'); if (!d || d.status !== 'sent' || d.sentBy !== 'PowerPro' || !d.releasedAt) { Logger.log('UNDO skipped ' + (d ? d.status + ' ' + d.sentBy : 'none')); return; }
+    const at = stamp_();
+    rows_('Cartons').filter(c => c.delivery === 'D261226-01' && c.status === 'sent').forEach(c => { c.status = 'packed'; c.delivery = ''; c.location = 'PowerPro Warehouse'; c.updatedAt = at; setRow_('Cartons', c._row, c); out.push(c.carton); });
+    d.status = 'open'; d.sentBy = ''; d.sentAt = ''; d.deliveredBy = ''; d.deliveredAt = ''; d.deliveredNote = ''; d.proof = ''; d.cartons = 0;
+    setRow_('Deliveries', d._row, d);
+    log_('Claude (fix)', 'delivery undone', d.id, 'INV-2612042 was closed from Alfred\'s own picture in the PowerPro group (he delivers the cake himself), due 27 Dec; ' + out.length + ' cartons back at PowerPro');
+    try { const sh = SpreadsheetApp.openById(BOT_SS_ID).getSheetByName('PowerPro proofs'), v = sh.getDataRange().getValues(), h = v[0].map(x => String(x).toLowerCase()), ci = h.findIndex(x => /invoice/.test(x)), cp = h.findIndex(x => /processed/.test(x));
+      for (let r = 1; r < v.length; r++) if (String(v[r][ci]).trim().toUpperCase() === 'INV-2612042' && /^done/.test(String(v[r][cp]))) sh.getRange(r + 1, cp + 1).setValue('undone 26 Dec: Alfred\'s own picture, not a PowerPro delivery (due 27 Dec)'); } catch (e) { out.push('proof row: ' + e.message); }
+  } finally { lock.releaseLock(); }
+  try { delete MEMO_.orders; CacheService.getScriptCache().remove('orders_v1'); CacheService.getScriptCache().remove('dsync'); syncDeliveries_(); } catch (e) {}
+  try { sbSync(); } catch (e) {}
+  Logger.log('UNDO ' + out.length + ' ' + JSON.stringify(out));
+}
+/* editor one-off (26 Dec, V142): Cash Sales INV-2612034 (CK) = 4 PCS Santa + 4 PCS Star, counted as 4 cartons each. CK already has them
+   (Alfred 26 Dec: "ck already get, and i already unpacked"); the pieces came from PG124-261217-A-02 and PG126-261217-A-06, unpacked as sold loose on 21 Dec 12:31. */
+function noStock1226() { FRESH_ = true; const r = noStock_('D261221-04', 'ALFRED (via Claude)', 'CK got 4 pcs Santa + 4 pcs Star, sold loose from PG124-261217-A-02 and PG126-261217-A-06 unpacked 21 Dec (Alfred 26 Dec)'); try { sbSync(); } catch (e) {} Logger.log('NOSTOCK ' + JSON.stringify(r)); return r; }
 /* ---------- in-app helper: answers how-to questions from the Help tab, read-only. Key is in Script properties OPENAI_KEY (never in the page). ---------- */
 const HELP_VER = 'V115', HELP_DAY_CAP = 300;
 /* V105 (Alfred 11 Dec 8:18 PM): the helper's knowledge is the repo file beku/help.md (updated in the same PR as every app change),
@@ -2818,7 +2857,7 @@ function custBuild_() {
       if (web && !/^paid/i.test(pay)) return;
       const w = cell(r, oW), name = cell(r, oN); if (!w && !name) return;
       let e = /@g\.us$/.test(w) ? byGrp[w] : null; if (!e) e = get(/@g\.us$/.test(w) ? '' : w, name, 'orders'); e.src.orders = 1;
-      const items = parseItems_(cell(r, oI)).filter(x => !x.sample), d = day(r, oD), inv = cell(r, oInv);
+      const items = parseItems_(cell(r, oI)).filter(x => !x.sample && !x.loose), d = day(r, oD), inv = cell(r, oInv);
       e.on++; e.octn += items.reduce((a, x) => a + (+x.n || 0), 0); e.oamt += num(r, oSub);
       if (d && d > e.olast) e.olast = d; if (d && (!e.ofirst || d < e.ofirst)) e.ofirst = d;
       if (inv && !/^paid/i.test(pay) && !/draft/i.test(res)) e.unpaid++;
