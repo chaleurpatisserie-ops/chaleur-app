@@ -462,11 +462,11 @@ function toPack(mgr: boolean, R: Rel, D: Row[], C: Row[], B: Row[], ORD: Row[]) 
   const mk = (o: Row, d: Row | undefined, over?: Row) => {
     const got = d ? cs.filter((c) => c.delivery === d.id && (c.status === "picked" || c.status === "sent")).length : 0, items: Row[] = over && over.items || o.items;
     return Object.assign({ invoice: o.invoice, web: o.web, isWeb: o.isWeb, customer: o.customer, deliveryDate: o.deliveryDate, ddDmy: o.deliveryDate ? dmy(o.deliveryDate) : "", items: items,
-      need: items.filter((i) => !i.sample).reduce((a, i) => a + i.n, 0), samples: items.filter((i) => i.sample).length, confirmed: !!(d && d.confirmedAt), packed: !!(d && d.packedAt), got: got, delivery: d ? d.id : "", status: d ? d.status : "new", pay: mgr ? payOf(o) : "",
+      need: items.filter((i) => !i.sample).reduce((a, i) => a + i.n, 0), samples: items.filter((i) => i.sample).length, loose: over ? [] : (o.loose || []), confirmed: !!(d && d.confirmedAt), packed: !!(d && d.packedAt), got: got, delivery: d ? d.id : "", status: d ? d.status : "new", pay: mgr ? payOf(o) : "",
       ship: d && d.confirmedAt && d.status === "open" ? (() => { const p = PL.per[d.id] || {}; return { src: p.source || "", whReady: !!p.whReady, hqReady: !!p.hqReady, released: !!d.releasedAt, at: d.releasedAt ? String(d.releasedAt).slice(0, 16) : "" }; })() : null,
       held: !!(o.custHold && (!d || d.status === "open")), why: o.custHold && (!d || (d.status === "open" && !d.releasedAt)) ? "⏸ On hold · the customer asked to wait" : why(d) }, over && over.f || {});
   };
-  ORD.filter((o) => !o.deliveryDate || o.deliveryDate >= cut || OPEN[o.invoice] || (o.web && OPEN[o.web])).forEach((o) => {
+  ORD.filter((o) => (!o.looseOnly || OPEN[o.invoice]) && (!o.deliveryDate || o.deliveryDate >= cut || OPEN[o.invoice] || (o.web && OPEN[o.web]))).forEach((o) => {   // 26 Dec: a bill in pieces only (loose cake) is not packed
     const d = ds.find((x) => { if (x.parent) return false; const k = String(x.invoice || x.ref); return k === o.invoice || (o.web && k === o.web); });
     if (d && d.bulk) {
       ds.filter((l) => l.parent === d.id).forEach((l) => { const dd = isoOf(l.deliveryDate); out.push(mk(o, l, { items: needOf(l).map((i: Row) => ({ name: i.name, n: +i.n || 0, sku: i.sku })), f: { invoice: l.ref, web: "", deliveryDate: dd, ddDmy: dd ? dmy(dd) : "" } })); });
@@ -489,7 +489,7 @@ async function ordersNew(tok: unknown) {
   const free: Record<string, number> = Object.assign({}, planAll(D, C, bmapOf(B)).free);
   return os.map((o) => {
     const lines = o.items.filter((i: Row) => !i.sample).map((i: Row) => { const n = +i.n || 0, fs = i.sku ? Math.max(0, Math.min(n, free[i.sku] || 0)) : 0; if (i.sku) free[i.sku] = (free[i.sku] || 0) - fs; return { name: i.name, sku: i.sku || "", n: n, fromStock: fs, toMake: n - fs }; });
-    return { invoice: o.invoice, web: o.web, isWeb: o.isWeb, customer: o.customer, deliveryDate: o.deliveryDate, ddDmy: o.ddDmy, draft: !!DR[o.invoice], mgr: mgrN, readyAt: DR[o.invoice] ? readyAtOf(L, String(o.invoice)) : "", lines: lines, samples: o.items.filter((i: Row) => i.sample).map((i: Row) => i.detail || ""), toMake: lines.reduce((a: number, l: Row) => a + l.toMake, 0) };
+    return { loose: o.loose || [], invoice: o.invoice, web: o.web, isWeb: o.isWeb, customer: o.customer, deliveryDate: o.deliveryDate, ddDmy: o.ddDmy, draft: !!DR[o.invoice], mgr: mgrN, readyAt: DR[o.invoice] ? readyAtOf(L, String(o.invoice)) : "", lines: lines, samples: o.items.filter((i: Row) => i.sample).map((i: Row) => i.detail || ""), toMake: lines.reduce((a: number, l: Row) => a + l.toMake, 0) };
   });
 }
 function proofIds(s: unknown) { const out: string[] = []; String(s || "").split(/\s+/).forEach((u) => { const m = /\/d\/([\w-]{10,})/.exec(u) || /[?&]id=([\w-]{10,})/.exec(u); if (m && out.indexOf(m[1]) < 0) out.push(m[1]); }); return out; }
