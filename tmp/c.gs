@@ -2000,6 +2000,22 @@ function fixAside1218() {
 }
 /* editor one-off (18 Dec): Cash Sales INV-2612027 */
 function noStock1218() { FRESH_ = true; const r = noStock_('D261217-01', 'ALFRED (via Claude)', 'sold from cartons opened earlier (Alfred 18 Dec)'); try { sbSync(); } catch (e) {} Logger.log('NOSTOCK ' + JSON.stringify(r)); return r; }
+/* editor one-off (29 Dec, V143): Otto INV-2612036 (D261221-07) and INV-2612037 (D261221-08) were sent from HQ by PUTRI NINA (22 Dec 11:48, 25 Dec 10:13,
+   dispatch photo + 1 carton each, cartons already 'sent'), but the photo copy put the delivery rows back to open. Mark them sent as they were. */
+function fixSent1229() {
+  FRESH_ = true; const lock = wlock_(); lock.waitLock(20000); const out = [];
+  try {
+    delete MEMO_.Deliveries; const cs = rows_('Cartons');
+    [['D261221-07', '2026-12-22 11:48:06'], ['D261221-08', '2026-12-25 10:13:10']].forEach(([id, at]) => {
+      const d = rows_('Deliveries').find(x => x.id === id), sent = cs.filter(c => c.delivery === id && c.status === 'sent');
+      if (!d || d.status !== 'open' || !sent.length) { out.push(id + ' skipped ' + (d ? d.status : 'none') + ' ' + sent.length); return; }
+      d.status = 'sent'; d.cartons = sent.length; d.sentBy = 'PUTRI NINA'; d.sentAt = at; if (!d.packedAt) d.packedAt = at; setRow_('Deliveries', d._row, d);
+      log_('Claude (fix)', 'delivery send restored', id, String(d.invoice || d.ref) + ' · sent ' + at + ' by PUTRI NINA (' + sent.map(c => c.carton).join(' ') + '); the photo copy had put it back to open'); out.push(id + ' sent');
+    });
+  } finally { lock.releaseLock(); }
+  try { sbSync(); } catch (e) {}
+  Logger.log('FIXSENT ' + JSON.stringify(out)); return out;
+}
 /* editor one-off (26 Dec, V142): Fo Guang Shan INV-2612042 (D261226-01, due Sun 27 Dec) was closed at 8:27 PM from Alfred's own picture in the PowerPro group
    ("这个 我自己送去"), not a PowerPro delivery photo. Back to open and still released, proof / sent / delivered cleared, its cartons back to packed at PowerPro.
    No message to PowerPro (the revised list goes from the order thread). */
@@ -2341,7 +2357,14 @@ function sbJob_(j) {
     const lk = wlock_(); lk.waitLock(20000);
     try {
       FRESH_ = true; const m = SB_TABLES_[j.tab], row = rows_(j.tab).find(x => String(x[m.k]) === String(j.key));
-      if (row && String(row[j.col]) === 'sb:' + j.path) { row[j.col] = url; setRow_(j.tab, row._row, row); try { const cf = sbConf_(); if (cf) sbRpc_(cf, m.t, m.k, [sbRow_(m, row)], Date.now()); } catch (er) {} }
+      /* V143 (29 Dec, Otto D261221-07 / -08 stayed open after "Mark sent"): this copy runs a few seconds after the photo, and writing the whole row
+         (status 'open' as read here) with a new version put the delivery back to open after the send. Now only the photo cell changes, and in
+         Supabase only while it still holds the sb: path. */
+      if (row && String(row[j.col]) === 'sb:' + j.path) {
+        const ci = HEAD[j.tab].indexOf(j.col); if (ci >= 0) { sheet_(j.tab).getRange(row._row, ci + 1).setValue(url); row[j.col] = url; touch_(j.tab); }
+        try { const cf = sbConf_(); if (cf) UrlFetchApp.fetch(cf.url + '/rest/v1/' + m.t + '?' + m.k + '=eq.' + encodeURIComponent(String(j.key)) + '&' + j.col + '=eq.' + encodeURIComponent('sb:' + j.path),
+          { method: 'patch', contentType: 'application/json', muteHttpExceptions: true, headers: { apikey: cf.key, Authorization: 'Bearer ' + cf.key, Prefer: 'return=minimal' }, payload: JSON.stringify({ [j.col]: url }) }); } catch (er) {}
+      }
     } finally { lk.releaseLock(); }
     return;
   }
