@@ -968,7 +968,8 @@ function ppCost(D: Row[], C: Row[], charges: Row[], orders: Row[]) {
   });
   const known: Record<string, number> = {}; rows.forEach((r) => { known[r.inv] = 1; });
   const extras: Row[] = L.filter((l) => !l.inv || !known[l.inv]).map((l) => ({ pp: l.pp || "", date: l.dateIso, line: String(l.line || "").slice(0, 200), inv: l.inv, qty: l.qty, unit: l.unit, rate: l.rate, amt: l.amt, file: l.file || "",
-    gst: !l.inv && /\bGST\b/i.test(String(l.line || "")), flag: !l.inv ? (/\bGST\b/i.test(String(l.line || "")) ? "Singapore GST (check against the rule: 14% of the value over the first 500 per box)" : "Extra charge, not for one order") : "No PowerPro delivery in the app for " + l.inv }));
+    gst: !l.inv && /\bGST\b/i.test(String(l.line || "")), storage: !l.inv && /\bSTORAGE\b/i.test(String(l.line || "")),
+    flag: !l.inv ? (/\bGST\b/i.test(String(l.line || "")) ? "Singapore GST (check against the rule: 14% of the value over the first 500 per box)" : /\bSTORAGE\b/i.test(String(l.line || "")) ? "Monthly storage rental (fixed), kept apart from delivery cost" : "Extra charge, not for one order") : "No PowerPro delivery in the app for " + l.inv }));   // 31 Dec (Alfred: "220 is monthly rental of storage")
   return { rows, extras, usual };
 }
 /* 21 Dec (Alfred: "a number in the app showing me the current stock value. cost. ... how much i can get from my current stock. profit cost value delivery
@@ -1325,7 +1326,7 @@ async function health(tok: unknown) {
   adr.forEach((l) => { const d = D.find((x) => x.id === l.ref); if (d && d.status === "open" && d.releasedAt && String(l.at) > String(d.releasedAt)) add("orange", (d.ref || d.id) + " · " + tc(d.customer) + ": the delivery address changed after the release to PowerPro. Tell PowerPro the new address: " + String(d.address || "").slice(0, 120), "#send/" + encodeURIComponent(d.id)); });
   try { const [PC, OR, C2] = await Promise.all([cfg("ppcost"), cfg("orders"), rows("Cartons")]); if (PC && PC.length) { const r = ppCost(D, C2, PC, OR || []), from = ago(45);
     r.rows.filter((x: Row) => x.flags.length && String(x.date) >= from).forEach((x: Row) => add("orange", "PowerPro transport " + x.inv + " · " + tc(x.customer) + ": " + x.flags.join("; ") + ".", "#report/" + String(x.date).slice(0, 7)));
-    r.extras.filter((x: Row) => String(x.date) >= from && !x.gst).forEach((x: Row) => add("orange", "PowerPro " + x.pp + ": " + x.flag + " (" + x.line.slice(0, 60) + ", RM" + x.amt + ").", "#report/" + String(x.date).slice(0, 7))); } } catch { /* */ }
+    r.extras.filter((x: Row) => String(x.date) >= from && !x.gst && !x.storage).forEach((x: Row) => add("orange", "PowerPro " + x.pp + ": " + x.flag + " (" + x.line.slice(0, 60) + ", RM" + x.amt + ").", "#report/" + String(x.date).slice(0, 7))); } } catch { /* */ }
   return { items: out.slice(0, 30) };
 }
 /* 19 Dec (Alfred: "let me see who did what action too in the app. if claude do it, then claude, if log in do it, then log in person name"):
