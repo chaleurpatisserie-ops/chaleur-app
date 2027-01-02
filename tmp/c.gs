@@ -864,10 +864,7 @@ function monthReportPdf_(r) {
 }
 /* editor one-offs (2 Jan 2027): make the December PDF for Alfred to see (nothing sent); then, once he likes it and the bot sends 'report' rows to him only, queue it once. */
 function reportPreview0102() { const url = monthReportPdf_(monthReport_('2026-12')); props_().setProperty('rpt_prev_url', url); Logger.log('PDF ' + url); return url; }
-function reportSend0102() {   // the checked December PDF (Drive 1zVTL-H0m-JnrWx1_tdFyFlLNh1f4TS3b, made 3:26 PM); earlier test copies of the same name are trashed
-  const keep = '1zVTL-H0m-JnrWx1_tdFyFlLNh1f4TS3b', f = DriveApp.getFileById(keep), par = f.getParents().next(), it = par.getFilesByName(f.getName());
-  while (it.hasNext()) { const x = it.next(); if (x.getId() !== keep) try { x.setTrashed(true); } catch (e) {} }
-  notify_('report', '2026-12', '', '📊 BEKU monthly report – December 2026 (PDF)', '', '', f.getUrl()); props_().setProperty('report_2026-12', todayIso_()); Logger.log('QUEUED ' + f.getUrl()); }
+function reportSend0102(url) { url = url || props_().getProperty('rpt_prev_url'); if (!url) throw new Error('no PDF'); notify_('report', '2026-12', '', '📊 BEKU monthly report – December 2026 (PDF)', '', '', url); Logger.log('QUEUED ' + url); }
 
 /* ---------- transfers: HQ Freezer ⇄ cold room / outlet. Scan out (cartons in transit), scan in at the other end; missing flagged. ---------- */
 function transfers(tok) {
