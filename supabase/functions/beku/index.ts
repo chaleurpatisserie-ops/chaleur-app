@@ -464,7 +464,7 @@ function toPack(mgr: boolean, R: Rel, D: Row[], C: Row[], B: Row[], ORD: Row[]) 
     return Object.assign({ invoice: o.invoice, web: o.web, isWeb: o.isWeb, customer: o.customer, deliveryDate: o.deliveryDate, ddDmy: o.deliveryDate ? dmy(o.deliveryDate) : "", items: items,
       need: items.filter((i) => !i.sample).reduce((a, i) => a + i.n, 0), samples: items.filter((i) => i.sample).length, loose: over ? [] : (o.loose || []), confirmed: !!(d && d.confirmedAt), packed: !!(d && d.packedAt), got: got, delivery: d ? d.id : "", status: d ? d.status : "new", pay: mgr ? payOf(o) : "",
       ship: d && d.confirmedAt && d.status === "open" ? (() => { const p = PL.per[d.id] || {}; return { src: p.source || "", whReady: !!p.whReady, hqReady: !!p.hqReady, released: !!d.releasedAt, at: d.releasedAt ? String(d.releasedAt).slice(0, 16) : "" }; })() : null,
-      held: !!(o.custHold && (!d || d.status === "open")), why: o.custHold && (!d || (d.status === "open" && !d.releasedAt)) ? "⏸ On hold · the customer asked to wait" : why(d) }, over && over.f || {});
+      held: !!(o.custHold && (!d || d.status === "open")), why: o.custHold && (!d || (d.status === "open" && !d.releasedAt)) ? (/account blocked/i.test(String(o.res || "")) ? "⏸ Account blocked · older invoices are overdue" : "⏸ On hold · the customer asked to wait") : why(d) }, over && over.f || {});
   };
   ORD.filter((o) => (!o.looseOnly || OPEN[o.invoice]) && (!o.deliveryDate || o.deliveryDate >= cut || OPEN[o.invoice] || (o.web && OPEN[o.web]))).forEach((o) => {   // 26 Dec: a bill in pieces only (loose cake) is not packed
     const d = ds.find((x) => { if (x.parent) return false; const k = String(x.invoice || x.ref); return k === o.invoice || (o.web && k === o.web); });
