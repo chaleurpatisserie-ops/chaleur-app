@@ -733,27 +733,55 @@ function expiryAlerts_() {
 }
 /* month = yyyy-mm. Counts by product, no money. */
 function monthReport_(ym) {
+  /* V144b (2 Jan 2027, Alfred: "153 pack sold and send 130, left 50, dosent make sence"): the report is a stock bridge that always adds up:
+     Start (in stock on the 1st) + Packed − Sent − Adjusted = Left (in stock at the month's end), per product and in total.
+     A carton is in stock at time t when its packing photo is before t and it had not yet left: sent on a delivery (that delivery's sent time),
+     or voided / lost / damaged / marked sent with no delivery (its last change). Adjusted lists every carton that left stock without a delivery;
+     any rest it cannot explain shows as "not explained", never hidden. */
   const bs = bmap_(), cs = rows_('Cartons'), ds = rows_('Deliveries'), today = todayIso_();
-  const inM = v => String(v || '').slice(0, 7) === ym;
+  const s0 = ym + '-01', s1 = addMonths_(s0, 1), inM = t => t >= s0 && t < s1;
   const nm = sku => tc_((CATALOG.find(x => x.sku === sku) || {}).name || sku);
-  const packed = {}, sent = {}, cust = {}, loss = [];
+  const dm = {}; ds.forEach(d => { dm[d.id] = d; });
+  const packed = {}, sent = {}, cust = {}, loss = [], start = {}, end = {}, adj = {}, adjList = [], add = (o, k, n) => { o[k] = (o[k] || 0) + (n || 1); };
+  const sentDsSet = {};
   cs.forEach(c => { const b = bs[c.batch]; if (!b) return;
-    if (c.status !== 'void' && c.photoAt && inM(c.photoAt) && c.photo1) packed[b.sku] = (packed[b.sku] || 0) + 1;
-    if ((c.status === 'lost' || c.status === 'damaged') && inM(c.updatedAt)) loss.push(c.carton + ' · ' + nm(b.sku) + ' · ' + c.status);
+    const sku = b.sku, pAt = String(c.photoAt || ''), has = !!(c.photo1 && pAt), up = String(c.updatedAt || '');
+    let rem = null;
+    if (c.status === 'void' || b.status === 'cancelled') rem = { t: up, why: 'void' };
+    else if (c.status === 'lost' || c.status === 'damaged') rem = { t: up, why: c.status };
+    else if (c.status === 'sent') { const d = dm[c.delivery]; rem = d && d.status === 'sent' && d.sentAt ? { t: String(d.sentAt), why: 'sent', d: d } : { t: up, why: 'nodel' }; }
+    const inAt = t => has && pAt < t && (!rem || rem.t >= t);
+    if (inAt(s0)) add(start, sku);
+    if (inAt(s1)) add(end, sku);
+    if (has && inM(pAt) && !(rem && rem.why === 'void' && rem.t < s1 && rem.t >= pAt)) add(packed, sku);
+    if (rem && rem.why === 'sent' && inM(rem.t)) { add(sent, sku); add(cust, rem.d.customer); sentDsSet[rem.d.id] = 1;
+      if (!has || pAt >= rem.t) { add(adj, sku, -1); adjList.push(c.carton + ' · ' + nm(sku) + ' · sent with no packing photo (+1)'); } }
+    if (rem && rem.why !== 'sent' && inM(rem.t) && has && pAt < rem.t && !inM(pAt) ) {   // was in stock on the 1st and left this month without a delivery
+      add(adj, sku); adjList.push(c.carton + ' · ' + nm(sku) + ' · ' + (rem.why === 'void' ? 'removed (void) ' + rem.t.slice(0, 10) : rem.why === 'nodel' ? 'marked sent' + (c.location ? ' to ' + c.location : '') + ' with no delivery record' : rem.why));
+    } else if (rem && (rem.why === 'lost' || rem.why === 'damaged' || rem.why === 'nodel') && inM(rem.t) && has && inM(pAt) && pAt < rem.t) {   // packed this month, left without a delivery
+      add(adj, sku); adjList.push(c.carton + ' · ' + nm(sku) + ' · ' + (rem.why === 'nodel' ? 'marked sent' + (c.location ? ' to ' + c.location : '') + ' with no delivery record' : rem.why));
+    }
+    if ((c.status === 'lost' || c.status === 'damaged') && inM(up)) loss.push(c.carton + ' · ' + nm(sku) + ' · ' + c.status);
   });
-  const sentDs = ds.filter(d => d.status === 'sent' && inM(d.sentAt));
-  sentDs.forEach(d => { cs.filter(c => c.delivery === d.id && c.status === 'sent').forEach(c => { const b = bs[c.batch]; if (!b) return; sent[b.sku] = (sent[b.sku] || 0) + 1; cust[d.customer] = (cust[d.customer] || 0) + 1; }); });
+  // whatever the listed reasons do not explain (should be 0)
+  const skus = {}; [start, packed, sent, end, adj].forEach(o => Object.keys(o).forEach(k => { skus[k] = 1; }));
+  let unexplained = 0;
+  Object.keys(skus).forEach(k => { const gap = (start[k] || 0) + (packed[k] || 0) - (sent[k] || 0) - (adj[k] || 0) - (end[k] || 0); if (gap) { add(adj, k, gap); unexplained += gap; adjList.push(nm(k) + ' · ' + gap + ' not explained by the records'); } });
+  Object.keys(adj).forEach(k => { if (!adj[k]) delete adj[k]; });
+  const sentDs = ds.filter(d => sentDsSet[d.id]);
   const st = {}, exp = []; cs.forEach(c => { const b = bs[c.batch]; if (!b || c.status !== 'packed' || b.status === 'cancelled') return; st[b.sku] = (st[b.sku] || 0) + 1; if (String(b.bestBefore) < today && exp.indexOf(b.batch) < 0) exp.push(b.batch); });
   const sum = o => Object.keys(o).reduce((a, k) => a + o[k], 0), list = o => Object.keys(o).sort().map(k => '• ' + nm(k) + ': ' + o[k]);
   const label = ['January','February','March','April','May','June','July','August','September','October','November','December'][+ym.slice(5, 7) - 1] + ' ' + ym.slice(0, 4);
-  const text = ['📊 *BEKU MONTHLY REPORT* – ' + label, '',
+  const endLabel = iso_(new Date(new Date(s1 + 'T00:00:00').getTime() - 86400000)).slice(8, 10).replace(/^0/, '') + ' ' + label.slice(0, 3);
+  const bridge = sum(start) + ' in stock on 1 ' + label.slice(0, 3) + ' + ' + sum(packed) + ' packed − ' + sum(sent) + ' sent − ' + sum(adj) + ' adjusted = ' + sum(end) + ' left on ' + endLabel;
+  const text = ['📊 *BEKU MONTHLY REPORT* – ' + label, '', bridge, '',
     '*Packed:* ' + sum(packed) + ' cartons'].concat(list(packed))
     .concat(['', '*Sent:* ' + sum(sent) + ' cartons in ' + sentDs.length + ' deliveries']).concat(list(sent))
     .concat(Object.keys(cust).length ? ['', '*By customer*'].concat(Object.keys(cust).sort((a, b) => cust[b] - cust[a]).map(k => '• ' + k + ': ' + cust[k] + ' ctn')) : [])
-    .concat(['', '*Lost / damaged:* ' + loss.length]).concat(loss.map(x => '• ' + x))
-    .concat(['', '*In stock now:* ' + sum(st) + ' cartons']).concat(list(st))
+    .concat(['', '*Adjusted (left stock without a delivery):* ' + sum(adj)]).concat(adjList.map(x => '• ' + x))
+    .concat(['', '*Left on ' + endLabel + ':* ' + sum(end) + ' cartons']).concat(list(end))
     .concat(exp.length ? ['', '⛔ Expired still in stock: ' + exp.join(', ')] : []).join('\n');
-  return { ym: ym, label: label, packed: packed, sent: sent, customers: cust, loss: loss, stock: st, expired: exp, deliveries: sentDs.length, text: text };
+  return { ym: ym, label: label, endLabel: endLabel, packed: packed, sent: sent, customers: cust, loss: loss, stock: st, start: start, end: end, adj: adj, adjList: adjList, unexplained: unexplained, bridge: bridge, expired: exp, deliveries: sentDs.length, text: text };
 }
 function monthReport(tok, ym) {
   user_(tok); ym = /^\d{4}-\d{2}$/.test(String(ym || '')) ? String(ym) : todayIso_().slice(0, 7);
@@ -772,38 +800,44 @@ function rptFonts_() {
   return out.join('');
 }
 function monthReportHtml_(r, fonts) {
-  const tcr = x => String(x || '').toLowerCase().replace(/(^|[\s–(-])([a-zà-ÿ])/g, (m, p, c) => p + c.toUpperCase()), e = x => String(x == null ? '' : x).replace(/&/g, '&amp;').replace(/</g, '&lt;'), sum = o => Object.keys(o).reduce((a, k) => a + o[k], 0);
+  const tcr = x => String(x || '').toLowerCase().replace(/(^|[\s–(-])([a-zà-ÿ])/g, (m, p, c) => p + c.toUpperCase()), e = x => String(x == null ? '' : x).replace(/&/g, '&amp;').replace(/</g, '&lt;'), sum = o => Object.keys(o || {}).reduce((a, k) => a + o[k], 0);
   const cat = {}; CATALOG.forEach(p => { cat[p.sku] = p; });
-  const cakes = {}, other = {};
-  [['packed', r.packed], ['sent', r.sent], ['stock', r.stock]].forEach(([col, o]) => Object.keys(o).forEach(sku => {
+  const COLS = ['start', 'packed', 'sent', 'adj', 'end'], cakes = {}, other = {};
+  COLS.forEach(col => Object.keys(r[col] || {}).forEach(sku => {
     const p = cat[sku] || { name: sku }, nm = String(p.name || sku), ind = /\(individual\)/i.test(nm), rt = /-RT$/i.test(sku) || /^CA-/i.test(sku);
     const twelve = !ind && !rt && (p.ct || []).some(c => c.t === 'CTN' && +c.pcs === 12) && /^BK-PG-/i.test(sku) && !/-CR$/i.test(sku);
-    if (ind || twelve) { const k = tcr(nm.replace(/\s*\(individual\)\s*/i, '')), c = cakes[k] || (cakes[k] = { packed: {}, sent: {}, stock: {} }); c[col][ind ? 6 : 12] = (c[col][ind ? 6 : 12] || 0) + o[sku]; }
-    else { const k = tcr(nm), c = other[k] || (other[k] = {}); c[col] = (c[col] || 0) + o[sku]; }
+    if (ind || twelve) { const k = tcr(nm.replace(/\s*\(individual\)\s*/i, '')), c = cakes[k] || (cakes[k] = {}); COLS.forEach(x => { c[x] = c[x] || {}; }); c[col][ind ? 6 : 12] = (c[col][ind ? 6 : 12] || 0) + r[col][sku]; }
+    else { const k = tcr(nm), c = other[k] || (other[k] = {}); c[col] = (c[col] || 0) + r[col][sku]; }
   }));
   const n = v => v ? String(v) : '<span style="color:#b9cadb">–</span>';
-  const th = 'padding:7px 6px;font-size:10.5px;color:#17558c;font-weight:700;text-align:center;border-bottom:2px solid #17558c';
-  const td = 'padding:4px 6px;font-size:12px;text-align:center;border-bottom:1px solid #e3edf6', tdl = td.replace('text-align:center', 'text-align:left');
-  const cakeRows = Object.keys(cakes).sort().map((k, i) => { const c = cakes[k], bg = i % 2 ? '#f6fbfe' : '#ffffff';
-    return '<tr bgcolor="' + bg + '" style="background-color:' + bg + '"><td style="' + tdl + ';font-weight:600;width:190pt">' + e(k) + '</td>' + ['packed', 'sent', 'stock'].map(col => '<td style="' + td + ';width:50pt">' + n(c[col][12]) + '</td><td style="' + td + ';width:50pt;border-right:1px solid #e3edf6">' + n(c[col][6]) + '</td>').join('') + '</tr>'; }).join('');
-  const tot = (col, t) => Object.keys(cakes).reduce((a, k) => a + (cakes[k][col][t] || 0), 0);
-  const cakeTot = '<tr bgcolor="#cbe9f8" style="background-color:#cbe9f8"><td style="' + tdl + ';font-weight:700">Total cakes</td>' + ['packed', 'sent', 'stock'].map(col => '<td style="' + td + ';font-weight:700">' + tot(col, 12) + '</td><td style="' + td + ';font-weight:700">' + tot(col, 6) + '</td>').join('') + '</tr>';
-  const otherRows = Object.keys(other).sort().map((k, i) => '<tr bgcolor="' + (i % 2 ? '#f6fbfe' : '#ffffff') + '" style="background-color:' + (i % 2 ? '#f6fbfe' : '#ffffff') + '"><td style="' + tdl + ';font-weight:600;width:290pt">' + e(k) + '</td><td style="' + td + '">' + n(other[k].packed) + '</td><td style="' + td + '">' + n(other[k].sent) + '</td><td style="' + td + '">' + n(other[k].stock) + '</td></tr>').join('');
+  const mon = r.label.slice(0, 3), HEAD = ['Start<br>1 ' + mon, '+ Packed', '− Sent', '− Adjusted', '= Left<br>' + r.endLabel];
+  const th = 'padding:6px 3px;font-size:10px;color:#17558c;font-weight:700;text-align:center;border-bottom:2px solid #17558c';
+  const td = 'padding:4px 3px;font-size:11.5px;text-align:center;border-bottom:1px solid #e3edf6', tdl = td.replace('text-align:center', 'text-align:left').replace('padding:4px 3px', 'padding:4px 6px');
+  const W0 = 'width:150pt', W = 'width:37pt', strong = col => col === 'end' ? ';font-weight:700' : '';
+  const stripe = i => { const bg = i % 2 ? '#f6fbfe' : '#ffffff'; return ' bgcolor="' + bg + '" style="background-color:' + bg + '"'; };
+  const ck = Object.keys(cakes).sort(), ok = Object.keys(other).sort();
+  const cakeRows = ck.map((k, i) => '<tr' + stripe(i) + '><td style="' + tdl + ';font-weight:600;' + W0 + '">' + e(k) + '</td>' + COLS.map(col => '<td style="' + td + ';' + W + strong(col) + '">' + n(cakes[k][col][12]) + '</td><td style="' + td + ';' + W + strong(col) + ';border-right:1px solid #dbe8f3">' + n(cakes[k][col][6]) + '</td>').join('') + '</tr>').join('');
+  const tot = (col, t) => ck.reduce((a, k) => a + (cakes[k][col][t] || 0), 0);
+  const cakeTot = '<tr bgcolor="#cbe9f8" style="background-color:#cbe9f8"><td style="' + tdl + ';font-weight:700">Total cakes</td>' + COLS.map(col => '<td style="' + td + ';font-weight:700">' + tot(col, 12) + '</td><td style="' + td + ';font-weight:700">' + tot(col, 6) + '</td>').join('') + '</tr>';
+  const cakeHead = '<tr><th style="' + th + ';text-align:left;' + W0 + '" rowspan="2">Cake</th>' + HEAD.map(h => '<th style="' + th + '" colspan="2">' + h + '</th>').join('') + '</tr>' +
+    '<tr>' + COLS.map(() => '<th style="' + th + ';font-weight:600;font-size:9px;border-bottom:1px solid #17558c;' + W + '">of 12</th><th style="' + th + ';font-weight:600;font-size:9px;border-bottom:1px solid #17558c;' + W + '">of 6</th>').join('') + '</tr>';
+  const otherRows = ok.map((k, i) => '<tr' + stripe(i) + '><td style="' + tdl + ';font-weight:600;width:190pt">' + e(k) + '</td>' + COLS.map(col => '<td style="' + td + strong(col) + '">' + n(other[k][col]) + '</td>').join('') + '</tr>').join('');
   const custs = Object.keys(r.customers).sort((a, b) => r.customers[b] - r.customers[a]);
-  const tile = (big, lab, sub) => '<td width="25%" bgcolor="#cbe9f8" style="background-color:#cbe9f8;padding:12px 8px;text-align:center;border:4px solid #ffffff"><div><div style="font-family:Fredoka,Arial,sans-serif;font-size:26px;font-weight:600;color:#17558c">' + big + '</div><div style="font-size:11px;font-weight:700;color:#17558c">' + lab + '</div><div style="font-size:9.5px;color:#4d7aa3">' + (sub || '&nbsp;') + '</div></div></td>';
-  const h2 = t => '<div style="font-family:Fredoka,Arial,sans-serif;font-size:17px;font-weight:600;color:#17558c;margin:20px 0 6px;page-break-after:avoid">' + t + '</div>';
-  const head = '<tr><th style="' + th + ';text-align:left;width:190pt" rowspan="2">Cake</th><th style="' + th + '" colspan="2">Packed</th><th style="' + th + '" colspan="2">Sent</th><th style="' + th + '" colspan="2">In stock now</th></tr>' +
-    '<tr>' + [0, 1, 2].map(() => '<th style="' + th + ';font-weight:600;font-size:9.5px;border-bottom:1px solid #17558c;width:50pt">Ctn of 12</th><th style="' + th + ';font-weight:600;font-size:9.5px;border-bottom:1px solid #17558c;width:50pt">Ctn of 6</th>').join('') + '</tr>';
+  const tile = (big, lab, sub, hi) => '<td width="20%" bgcolor="' + (hi ? '#17558c' : '#cbe9f8') + '" style="background-color:' + (hi ? '#17558c' : '#cbe9f8') + ';padding:10px 4px;text-align:center;border:4px solid #ffffff"><div><div style="font-family:Fredoka,Arial,sans-serif;font-size:24px;font-weight:600;color:' + (hi ? '#ffffff' : '#17558c') + '">' + big + '</div><div style="font-size:10px;font-weight:700;color:' + (hi ? '#ffffff' : '#17558c') + '">' + lab + '</div><div style="font-size:9px;color:' + (hi ? '#cbe9f8' : '#4d7aa3') + '">' + (sub || '&nbsp;') + '</div></div></td>';
+  const h2 = t => '<div style="font-family:Fredoka,Arial,sans-serif;font-size:16px;font-weight:600;color:#17558c;margin:18px 0 6px;page-break-after:avoid">' + t + '</div>';
+  const nowTot = sum(r.stock), endTot = sum(r.end);
   return '<html><head><meta charset="utf-8"><style>' + (fonts || '') + '@page{size:A4;margin:1.4cm}body{font-family:"DM Sans",Arial,sans-serif;color:#17558c;margin:0}table{border-collapse:collapse;width:100%}td,th{font-family:"DM Sans",Arial,sans-serif;color:#17558c}</style></head><body>' +
     '<table bgcolor="#17558c" cellpadding="0"><tr><td bgcolor="#17558c" style="background-color:#17558c;vertical-align:middle;padding:14px 20px;border:1px solid #17558c"><span style="font-family:Fredoka,Arial,sans-serif;font-size:34px;font-weight:600;color:#fff">beku°</span></td>' +
-    '<td bgcolor="#17558c" style="background-color:#17558c;text-align:right;vertical-align:middle;padding:14px 20px;border:1px solid #17558c"><div style="font-family:Fredoka,Arial,sans-serif;font-size:19px;font-weight:500;color:#fff">Monthly report</div><div style="font-size:13px;color:#cbe9f8">' + e(r.label) + '</div></td></tr></table>' +
-    '<table style="margin-top:12px"><tr>' + tile(sum(r.packed), 'cartons packed', '') + tile(sum(r.sent), 'cartons sent', r.deliveries + ' deliveries') + tile(sum(r.stock), 'in stock now', 'cartons') + tile(r.loss.length, 'lost / damaged', r.expired.length ? r.expired.length + ' expired batch' + (r.expired.length > 1 ? 'es' : '') : 'none expired') + '</tr></table>' +
-    (Object.keys(cakes).length ? h2('Cakes') + '<table>' + head + cakeRows + cakeTot + '</table>' : '') +
-    (Object.keys(other).length ? h2('Other products') + '<table><tr><th style="' + th + ';text-align:left;width:290pt">Product</th><th style="' + th + '">Packed</th><th style="' + th + '">Sent</th><th style="' + th + '">In stock now</th></tr>' + otherRows + '</table>' : '') +
-    (custs.length ? h2('Sent by customer') + '<table>' + custs.map((k, i) => '<tr bgcolor="' + (i % 2 ? '#f6fbfe' : '#ffffff') + '" style="background-color:' + (i % 2 ? '#f6fbfe' : '#ffffff') + '"><td style="' + tdl + '">' + e(k) + '</td><td style="' + td + ';text-align:right;font-weight:700;width:90px">' + r.customers[k] + ' ctn</td></tr>').join('') + '</table>' : '') +
-    h2('Lost / damaged') + (r.loss.length ? '<table>' + r.loss.map(x => '<tr><td style="' + tdl + '">' + e(x) + '</td></tr>').join('') + '</table>' : '<div style="font-size:12px">None this month.</div>') +
+    '<td bgcolor="#17558c" style="background-color:#17558c;text-align:right;vertical-align:middle;padding:14px 20px;border:1px solid #17558c"><div style="font-family:Fredoka,Arial,sans-serif;font-size:19px;font-weight:500;color:#fff">Monthly stock report</div><div style="font-size:13px;color:#cbe9f8">' + e(r.label) + '</div></td></tr></table>' +
+    '<table style="margin-top:12px"><tr>' + tile(sum(r.start), 'start', 'in stock 1 ' + mon) + tile('+' + sum(r.packed), 'packed', 'this month') + tile('−' + sum(r.sent), 'sent', r.deliveries + ' deliveries') + tile('−' + sum(r.adj), 'adjusted', 'left without a delivery') + tile('= ' + endTot, 'left', 'in stock ' + r.endLabel, true) + '</tr></table>' +
+    '<div style="font-size:11.5px;margin:8px 2px 0;font-weight:600">' + e(r.bridge) + '</div>' +
+    (ck.length ? h2('Cakes (cartons)') + '<table>' + cakeHead + cakeRows + cakeTot + '</table><div style="font-size:9px;color:#4d7aa3;margin-top:3px">of 12 = carton of 12 cakes · of 6 = carton of 6 individually packed</div>' : '') +
+    (ok.length ? h2('Other products (cartons)') + '<table><tr><th style="' + th + ';text-align:left;width:190pt">Product</th>' + HEAD.map(h => '<th style="' + th + '">' + h + '</th>').join('') + '</tr>' + otherRows + '</table>' : '') +
+    h2('Adjusted: left stock without a delivery') + (r.adjList.length ? '<table>' + r.adjList.map((x, i) => '<tr' + stripe(i) + '><td style="' + tdl + '">' + e(x) + '</td></tr>').join('') + '</table>' : '<div style="font-size:12px">None this month.</div>') +
+    (custs.length ? h2('Sent by customer') + '<table>' + custs.map((k, i) => '<tr' + stripe(i) + '><td style="' + tdl + '">' + e(k) + '</td><td style="' + td + ';text-align:right;font-weight:700;width:90px">' + r.customers[k] + ' ctn</td></tr>').join('') + '</table>' : '') +
     (r.expired.length ? h2('Expired, still in stock') + '<div style="font-size:12px;color:#a30f47;font-weight:700">' + e(r.expired.join(', ')) + '</div>' : '') +
-    '<div style="margin-top:22px;padding-top:8px;border-top:1px solid #cbe9f8;font-size:9.5px;color:#4d7aa3">Counts in cartons from the BEKU packing app. Packed = cartons photographed this month; sent = cartons on deliveries marked sent this month; in stock = packed cartons now, all places. Made ' + e(stamp_().slice(0, 16)) + '.</div>' +
+    '<div style="margin-top:20px;padding-top:8px;border-top:1px solid #cbe9f8;font-size:9px;color:#4d7aa3">Cartons, from the BEKU packing app, all places (HQ and PowerPro). Start = in stock on the 1st. Packed = cartons photographed this month. Sent = cartons on deliveries marked sent this month. Adjusted = cartons that left stock without a delivery (removed, lost, damaged, or marked sent with no delivery record). Left = in stock at the end of the month.' +
+    (nowTot !== endTot ? ' In stock today: ' + nowTot + '.' : '') + ' Made ' + e(stamp_().slice(0, 16)) + '.</div>' +
     '</body></html>';
 }
 function rptDocPdf_(html, name) {   // V144: the HTML-to-PDF maker drops every background colour; a Google Doc made from the same HTML keeps them and has Fredoka / DM Sans
