@@ -765,14 +765,8 @@ function monthReport(tok, ym) {
    the monthly report is one designed PDF (BEKU look: navy + baby blue, Fredoka / DM Sans, beku° wordmark), saved in Drive folder 'BEKU Reports'.
    Cakes are one table with carton of 12 and carton of 6 side by side (packed / sent / in stock); everything else is in 'Other products'.
    daily_ queues it as 'BEKU packing' Kind 'report' with the PDF link in Photo; the bot sends it to Alfred's own number, never to a group. */
-function rptFonts_() {
-  const out = [], F = [['Fredoka', 'ofl/fredoka/Fredoka%5Bwdth,wght%5D.ttf'], ['DM Sans', 'ofl/dmsans/DMSans%5Bopsz,wght%5D.ttf']];
-  F.forEach(f => { try { const r = UrlFetchApp.fetch('https://raw.githubusercontent.com/google/fonts/main/' + f[1], { muteHttpExceptions: true });
-    if (r.getResponseCode() === 200) out.push("@font-face{font-family:'" + f[0] + "';src:url(data:font/ttf;base64," + Utilities.base64Encode(r.getContent()) + ") format('truetype');font-weight:100 900}"); } catch (e) {} });
-  return out.join('');
-}
-function monthReportHtml_(r, fonts) {
-  const tcr = x => String(x || '').toLowerCase().replace(/(^|[\s–(-])([a-zà-ÿ])/g, (m, p, c) => p + c.toUpperCase()), e = x => String(x == null ? '' : x).replace(/&/g, '&amp;').replace(/</g, '&lt;'), sum = o => Object.keys(o).reduce((a, k) => a + o[k], 0);
+function rptData_(r) {
+  const tcr = x => String(x || '').toLowerCase().replace(/(^|[\s–(-])([a-zà-ÿ])/g, (m, p, c) => p + c.toUpperCase());
   const cat = {}; CATALOG.forEach(p => { cat[p.sku] = p; });
   const cakes = {}, other = {};
   [['packed', r.packed], ['sent', r.sent], ['stock', r.stock]].forEach(([col, o]) => Object.keys(o).forEach(sku => {
@@ -781,37 +775,77 @@ function monthReportHtml_(r, fonts) {
     if (ind || twelve) { const k = tcr(nm.replace(/\s*\(individual\)\s*/i, '')), c = cakes[k] || (cakes[k] = { packed: {}, sent: {}, stock: {} }); c[col][ind ? 6 : 12] = (c[col][ind ? 6 : 12] || 0) + o[sku]; }
     else { const k = tcr(nm), c = other[k] || (other[k] = {}); c[col] = (c[col] || 0) + o[sku]; }
   }));
-  const n = v => v ? String(v) : '<span style="color:#b9cadb">–</span>';
-  const th = 'padding:7px 6px;font-size:10.5px;color:#17558c;font-weight:700;text-align:center;border-bottom:2px solid #17558c';
-  const td = 'padding:6px 6px;font-size:12px;text-align:center;border-bottom:1px solid #e3edf6', tdl = td.replace('text-align:center', 'text-align:left');
-  const cakeRows = Object.keys(cakes).sort().map((k, i) => { const c = cakes[k], bg = i % 2 ? '#f6fbfe' : '#ffffff';
-    return '<tr bgcolor="' + bg + '"><td style="' + tdl + ';font-weight:600">' + e(k) + '</td>' + ['packed', 'sent', 'stock'].map(col => '<td style="' + td + '">' + n(c[col][12]) + '</td><td style="' + td + ';border-right:1px solid #e3edf6">' + n(c[col][6]) + '</td>').join('') + '</tr>'; }).join('');
-  const tot = (col, t) => Object.keys(cakes).reduce((a, k) => a + (cakes[k][col][t] || 0), 0);
-  const cakeTot = '<tr bgcolor="#cbe9f8"><td style="' + tdl + ';font-weight:700">Total cakes</td>' + ['packed', 'sent', 'stock'].map(col => '<td style="' + td + ';font-weight:700">' + tot(col, 12) + '</td><td style="' + td + ';font-weight:700">' + tot(col, 6) + '</td>').join('') + '</tr>';
-  const otherRows = Object.keys(other).sort().map((k, i) => '<tr bgcolor="' + (i % 2 ? '#f6fbfe' : '#ffffff') + '"><td style="' + tdl + ';font-weight:600">' + e(k) + '</td><td style="' + td + '">' + n(other[k].packed) + '</td><td style="' + td + '">' + n(other[k].sent) + '</td><td style="' + td + '">' + n(other[k].stock) + '</td></tr>').join('');
-  const custs = Object.keys(r.customers).sort((a, b) => r.customers[b] - r.customers[a]);
-  const tile = (big, lab, sub) => '<td width="25%" bgcolor="#cbe9f8" style="padding:12px 8px;text-align:center;border:4px solid #ffffff"><div><div style="font-family:Fredoka,Arial,sans-serif;font-size:26px;font-weight:600;color:#17558c">' + big + '</div><div style="font-size:11px;font-weight:700;color:#17558c">' + lab + '</div><div style="font-size:9.5px;color:#4d7aa3">' + (sub || '&nbsp;') + '</div></div></td>';
-  const h2 = t => '<div style="font-family:Fredoka,Arial,sans-serif;font-size:17px;font-weight:600;color:#17558c;margin:20px 0 6px;page-break-after:avoid">' + t + '</div>';
-  const head = '<tr><th style="' + th + ';text-align:left" rowspan="2">Cake</th><th style="' + th + '" colspan="2">Packed</th><th style="' + th + '" colspan="2">Sent</th><th style="' + th + '" colspan="2">In stock now</th></tr>' +
-    '<tr>' + [0, 1, 2].map(() => '<th style="' + th + ';font-weight:600;font-size:9.5px;border-bottom:1px solid #17558c">Ctn of 12</th><th style="' + th + ';font-weight:600;font-size:9.5px;border-bottom:1px solid #17558c">Ctn of 6</th>').join('') + '</tr>';
-  return '<html><head><meta charset="utf-8"><style>' + (fonts || '') + 'body{font-family:"DM Sans",Arial,sans-serif;color:#17558c;margin:0}table{border-collapse:collapse;width:100%}</style></head><body>' +
-    '<table bgcolor="#17558c" cellpadding="0"><tr><td bgcolor="#17558c" style="vertical-align:middle;padding:16px 22px"><span style="font-family:Fredoka,Arial,sans-serif;font-size:34px;font-weight:600;color:#fff">beku°</span></td>' +
-    '<td bgcolor="#17558c" style="text-align:right;vertical-align:middle;padding:16px 22px"><div style="font-family:Fredoka,Arial,sans-serif;font-size:19px;font-weight:500;color:#fff">Monthly report</div><div style="font-size:13px;color:#cbe9f8">' + e(r.label) + '</div></td></tr></table>' +
-    '<table style="margin-top:12px"><tr>' + tile(sum(r.packed), 'cartons packed', '') + tile(sum(r.sent), 'cartons sent', r.deliveries + ' deliveries') + tile(sum(r.stock), 'in stock now', 'cartons') + tile(r.loss.length, 'lost / damaged', r.expired.length ? r.expired.length + ' expired batch' + (r.expired.length > 1 ? 'es' : '') : 'none expired') + '</tr></table>' +
-    (Object.keys(cakes).length ? h2('Cakes') + '<table>' + head + cakeRows + cakeTot + '</table>' : '') +
-    (Object.keys(other).length ? h2('Other products') + '<table><tr><th style="' + th + ';text-align:left">Product</th><th style="' + th + '">Packed</th><th style="' + th + '">Sent</th><th style="' + th + '">In stock now</th></tr>' + otherRows + '</table>' : '') +
-    (custs.length ? h2('Sent by customer') + '<table>' + custs.map((k, i) => '<tr bgcolor="' + (i % 2 ? '#f6fbfe' : '#ffffff') + '"><td style="' + tdl + '">' + e(k) + '</td><td style="' + td + ';text-align:right;font-weight:700;width:90px">' + r.customers[k] + ' ctn</td></tr>').join('') + '</table>' : '') +
-    h2('Lost / damaged') + (r.loss.length ? '<table>' + r.loss.map(x => '<tr><td style="' + tdl + '">' + e(x) + '</td></tr>').join('') + '</table>' : '<div style="font-size:12px">None this month.</div>') +
-    (r.expired.length ? h2('Expired, still in stock') + '<div style="font-size:12px;color:#a30f47;font-weight:700">' + e(r.expired.join(', ')) + '</div>' : '') +
-    '<div style="margin-top:22px;padding-top:8px;border-top:1px solid #cbe9f8;font-size:9.5px;color:#4d7aa3">Counts in cartons from the BEKU packing app. Packed = cartons photographed this month; sent = cartons on deliveries marked sent this month; in stock = packed cartons now, all places. Made ' + e(stamp_().slice(0, 16)) + '.</div>' +
-    '</body></html>';
+  return { cakes, other };
 }
+/* Built as a Google Doc (cell colours + Fredoka / DM Sans survive there; the HTML-to-PDF maker drops every background), exported to PDF, doc trashed. */
 function monthReportPdf_(r) {
-  const html = monthReportHtml_(r, rptFonts_());
-  const blob = HtmlService.createHtmlOutput(html).getBlob().getAs('application/pdf').setName('BEKU monthly report ' + r.label + '.pdf');
+  const d = rptData_(r), NAVY = '#17558c', BLUE = '#cbe9f8', PALE = '#f3f9fd', MUTE = '#4d7aa3', LINE = '#d6e6f3', DIM = '#b9cadb', RED = '#a30f47';
+  const A = DocumentApp.HorizontalAlignment, VC = DocumentApp.VerticalAlignment.CENTER, sum = o => Object.keys(o).reduce((a, k) => a + o[k], 0);
+  const fmt = (p, o) => { const t = p.editAsText(); try { t.setFontFamily(o.font || 'DM Sans'); } catch (e) { t.setFontFamily('Arial'); }
+    t.setFontSize(o.size || 10); t.setBold(!!o.bold); t.setForegroundColor(o.color || NAVY); p.setAlignment(o.align || A.LEFT);
+    p.setSpacingBefore(o.before || 0); p.setSpacingAfter(o.after || 0); p.setLineSpacing(1); return p; };
+  const cell = (c, o) => { c.setBackgroundColor(o.bg || '#ffffff'); c.setPaddingTop(o.pt == null ? 3 : o.pt); c.setPaddingBottom(o.pt == null ? 3 : o.pt); c.setPaddingLeft(5); c.setPaddingRight(5); c.setVerticalAlignment(VC);
+    for (let i = 0; i < c.getNumChildren(); i++) { const ch = c.getChild(i); if (ch.getType() === DocumentApp.ElementType.PARAGRAPH) fmt(ch.asParagraph(), o); } return c; };
+  const num = v => v ? String(v) : '–';
+  const doc = DocumentApp.create('BEKU monthly report ' + r.label), id = doc.getId(), body = doc.getBody();
+  body.setMarginTop(28).setMarginBottom(28).setMarginLeft(36).setMarginRight(36);
+  const W = 523;
+  const head = t => fmt(body.appendParagraph(t), { font: 'Fredoka', size: 14, bold: true, before: 14, after: 5 });
+  // header band
+  const hd = body.appendTable([['beku°', 'Monthly report']]); hd.setBorderColor(NAVY); hd.setColumnWidth(0, 250);
+  cell(hd.getCell(0, 0), { bg: NAVY, font: 'Fredoka', size: 30, bold: true, color: '#ffffff', pt: 12 });
+  const hc = hd.getCell(0, 1); cell(hc, { bg: NAVY, font: 'Fredoka', size: 16, bold: true, color: '#ffffff', align: A.RIGHT, pt: 12 });
+  fmt(hc.appendParagraph(r.label), { size: 11, color: BLUE, align: A.RIGHT });
+  fmt(body.appendParagraph(' '), { size: 4 });
+  // summary tiles
+  const tiles = [[sum(r.packed), 'cartons packed', ' '], [sum(r.sent), 'cartons sent', r.deliveries + ' deliveries'], [sum(r.stock), 'in stock now', 'cartons, all places'],
+    [r.loss.length, 'lost / damaged', r.expired.length ? r.expired.length + ' expired batch' + (r.expired.length > 1 ? 'es' : '') : 'none expired']];
+  const tt = body.appendTable([tiles.map(x => String(x[0]))]); tt.setBorderColor('#ffffff'); tt.setBorderWidth(4);
+  tiles.forEach((x, i) => { const c = tt.getCell(0, i); cell(c, { bg: BLUE, font: 'Fredoka', size: 24, bold: true, align: A.CENTER, pt: 8 });
+    fmt(c.appendParagraph(x[1]), { size: 9, bold: true, align: A.CENTER }); fmt(c.appendParagraph(x[2]), { size: 8, color: MUTE, align: A.CENTER }); });
+  // cakes: carton of 12 and carton of 6 side by side
+  const ck = Object.keys(d.cakes).sort();
+  if (ck.length) {
+    head('Cakes');
+    const cols = ['packed', 'sent', 'stock'], tot = (col, t) => ck.reduce((a, k) => a + (d.cakes[k][col][t] || 0), 0);
+    const rows = [['Cake', 'Packed', ' ', 'Sent', ' ', 'In stock now', ' '], [' ', 'Ctn of 12', 'Ctn of 6', 'Ctn of 12', 'Ctn of 6', 'Ctn of 12', 'Ctn of 6']]
+      .concat(ck.map(k => [k].concat(...cols.map(c => [num(d.cakes[k][c][12]), num(d.cakes[k][c][6])]))))
+      .concat([['Total cakes'].concat(...cols.map(c => [String(tot(c, 12)), String(tot(c, 6))]))]);
+    const t = body.appendTable(rows); t.setBorderColor(LINE); t.setBorderWidth(0.5); t.setColumnWidth(0, 175); for (let i = 1; i < 7; i++) t.setColumnWidth(i, 58);
+    for (let ri = 0; ri < rows.length; ri++) for (let ci = 0; ci < 7; ci++) {
+      const hdr = ri < 2, last = ri === rows.length - 1, v = rows[ri][ci];
+      cell(t.getCell(ri, ci), { bg: hdr ? '#ffffff' : last ? BLUE : (ri % 2 ? '#ffffff' : PALE), size: hdr ? (ri ? 8 : 9) : 9.5, bold: hdr || last || ci === 0,
+        align: ci ? A.CENTER : A.LEFT, color: (!hdr && !last && ci && v === '–') ? DIM : NAVY });
+    }
+    try { const r0 = t.getRow(0); r0.getCell(6).merge(); r0.getCell(4).merge(); r0.getCell(2).merge(); } catch (e) {}
+  }
+  // other products
+  const ok = Object.keys(d.other).sort();
+  if (ok.length) {
+    head('Other products');
+    const rows = [['Product', 'Packed', 'Sent', 'In stock now']].concat(ok.map(k => [k, num(d.other[k].packed), num(d.other[k].sent), num(d.other[k].stock)]));
+    const t = body.appendTable(rows); t.setBorderColor(LINE); t.setBorderWidth(0.5); t.setColumnWidth(0, 289); for (let i = 1; i < 4; i++) t.setColumnWidth(i, 78);
+    rows.forEach((row, ri) => row.forEach((v, ci) => cell(t.getCell(ri, ci), { bg: ri === 0 ? '#ffffff' : (ri % 2 ? PALE : '#ffffff'), size: ri ? 9.5 : 9, bold: !ri || !ci, align: ci ? A.CENTER : A.LEFT, color: (ri && ci && v === '–') ? DIM : NAVY })));
+  }
+  // by customer
+  const cu = Object.keys(r.customers).sort((a, b) => r.customers[b] - r.customers[a]);
+  if (cu.length) {
+    head('Sent by customer');
+    const rows = cu.map(k => [k, r.customers[k] + ' ctn']), t = body.appendTable(rows); t.setBorderColor(LINE); t.setBorderWidth(0.5); t.setColumnWidth(1, 90);
+    rows.forEach((row, ri) => { cell(t.getCell(ri, 0), { bg: ri % 2 ? '#ffffff' : PALE, size: 9.5 }); cell(t.getCell(ri, 1), { bg: ri % 2 ? '#ffffff' : PALE, size: 9.5, bold: true, align: A.RIGHT }); });
+  }
+  head('Lost / damaged');
+  if (r.loss.length) r.loss.forEach(x => fmt(body.appendListItem(String(x)).setGlyphType(DocumentApp.GlyphType.BULLET), { size: 9.5 }));
+  else fmt(body.appendParagraph('None this month.'), { size: 9.5 });
+  if (r.expired.length) { head('Expired, still in stock'); fmt(body.appendParagraph(r.expired.join(', ')), { size: 9.5, bold: true, color: RED }); }
+  fmt(body.appendParagraph('Counts are cartons, from the BEKU packing app. Packed = cartons photographed this month. Sent = cartons on deliveries marked sent this month. In stock = packed cartons now, all places. Made ' + stamp_().slice(0, 16) + '.'), { size: 7.5, color: MUTE, before: 16 });
+  try { const f0 = body.getChild(0); if (f0.getType() === DocumentApp.ElementType.PARAGRAPH && !f0.asParagraph().getText()) f0.removeFromParent(); } catch (e) {}
+  doc.saveAndClose();
   const P = props_(); let root; try { root = DriveApp.getFolderById(P.getProperty('ROOT_ID')); } catch (er) { root = DriveApp.getRootFolder(); }
   const fn = 'BEKU Reports', it = root.getFoldersByName(fn), fold = it.hasNext() ? it.next() : root.createFolder(fn);
-  const f = fold.createFile(blob); try { f.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW); } catch (er) {}
+  const src = DriveApp.getFileById(id), f = fold.createFile(src.getAs('application/pdf').setName('BEKU monthly report ' + r.label + '.pdf'));
+  try { src.setTrashed(true); } catch (er) {}
+  try { f.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW); } catch (er) {}
   return f.getUrl();
 }
 /* editor one-offs (2 Jan 2027): make the December PDF for Alfred to see (nothing sent); then, once he likes it and the bot sends 'report' rows to him only, queue it once. */
