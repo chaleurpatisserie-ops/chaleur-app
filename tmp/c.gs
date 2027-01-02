@@ -772,35 +772,35 @@ function rptFonts_() {
   return out.join('');
 }
 function monthReportHtml_(r, fonts) {
-  const e = x => String(x == null ? '' : x).replace(/&/g, '&amp;').replace(/</g, '&lt;'), sum = o => Object.keys(o).reduce((a, k) => a + o[k], 0);
+  const tcr = x => String(x || '').toLowerCase().replace(/(^|[\s–(-])([a-zà-ÿ])/g, (m, p, c) => p + c.toUpperCase()), e = x => String(x == null ? '' : x).replace(/&/g, '&amp;').replace(/</g, '&lt;'), sum = o => Object.keys(o).reduce((a, k) => a + o[k], 0);
   const cat = {}; CATALOG.forEach(p => { cat[p.sku] = p; });
   const cakes = {}, other = {};
   [['packed', r.packed], ['sent', r.sent], ['stock', r.stock]].forEach(([col, o]) => Object.keys(o).forEach(sku => {
     const p = cat[sku] || { name: sku }, nm = String(p.name || sku), ind = /\(individual\)/i.test(nm), rt = /-RT$/i.test(sku) || /^CA-/i.test(sku);
     const twelve = !ind && !rt && (p.ct || []).some(c => c.t === 'CTN' && +c.pcs === 12) && /^BK-PG-/i.test(sku) && !/-CR$/i.test(sku);
-    if (ind || twelve) { const k = tc_(nm.replace(/\s*\(individual\)\s*/i, '')), c = cakes[k] || (cakes[k] = { packed: {}, sent: {}, stock: {} }); c[col][ind ? 6 : 12] = (c[col][ind ? 6 : 12] || 0) + o[sku]; }
-    else { const k = tc_(nm), c = other[k] || (other[k] = {}); c[col] = (c[col] || 0) + o[sku]; }
+    if (ind || twelve) { const k = tcr(nm.replace(/\s*\(individual\)\s*/i, '')), c = cakes[k] || (cakes[k] = { packed: {}, sent: {}, stock: {} }); c[col][ind ? 6 : 12] = (c[col][ind ? 6 : 12] || 0) + o[sku]; }
+    else { const k = tcr(nm), c = other[k] || (other[k] = {}); c[col] = (c[col] || 0) + o[sku]; }
   }));
   const n = v => v ? String(v) : '<span style="color:#b9cadb">–</span>';
   const th = 'padding:7px 6px;font-size:10.5px;color:#17558c;font-weight:700;text-align:center;border-bottom:2px solid #17558c';
   const td = 'padding:6px 6px;font-size:12px;text-align:center;border-bottom:1px solid #e3edf6', tdl = td.replace('text-align:center', 'text-align:left');
   const cakeRows = Object.keys(cakes).sort().map((k, i) => { const c = cakes[k], bg = i % 2 ? '#f6fbfe' : '#ffffff';
-    return '<tr style="background:' + bg + '"><td style="' + tdl + ';font-weight:600">' + e(k) + '</td>' + ['packed', 'sent', 'stock'].map(col => '<td style="' + td + '">' + n(c[col][12]) + '</td><td style="' + td + ';border-right:1px solid #e3edf6">' + n(c[col][6]) + '</td>').join('') + '</tr>'; }).join('');
+    return '<tr bgcolor="' + bg + '"><td style="' + tdl + ';font-weight:600">' + e(k) + '</td>' + ['packed', 'sent', 'stock'].map(col => '<td style="' + td + '">' + n(c[col][12]) + '</td><td style="' + td + ';border-right:1px solid #e3edf6">' + n(c[col][6]) + '</td>').join('') + '</tr>'; }).join('');
   const tot = (col, t) => Object.keys(cakes).reduce((a, k) => a + (cakes[k][col][t] || 0), 0);
-  const cakeTot = '<tr style="background:#cbe9f8;font-weight:700"><td style="' + tdl + ';font-weight:700">Total cakes</td>' + ['packed', 'sent', 'stock'].map(col => '<td style="' + td + ';font-weight:700">' + tot(col, 12) + '</td><td style="' + td + ';font-weight:700">' + tot(col, 6) + '</td>').join('') + '</tr>';
-  const otherRows = Object.keys(other).sort().map((k, i) => '<tr style="background:' + (i % 2 ? '#f6fbfe' : '#ffffff') + '"><td style="' + tdl + ';font-weight:600">' + e(k) + '</td><td style="' + td + '">' + n(other[k].packed) + '</td><td style="' + td + '">' + n(other[k].sent) + '</td><td style="' + td + '">' + n(other[k].stock) + '</td></tr>').join('');
+  const cakeTot = '<tr bgcolor="#cbe9f8"><td style="' + tdl + ';font-weight:700">Total cakes</td>' + ['packed', 'sent', 'stock'].map(col => '<td style="' + td + ';font-weight:700">' + tot(col, 12) + '</td><td style="' + td + ';font-weight:700">' + tot(col, 6) + '</td>').join('') + '</tr>';
+  const otherRows = Object.keys(other).sort().map((k, i) => '<tr bgcolor="' + (i % 2 ? '#f6fbfe' : '#ffffff') + '"><td style="' + tdl + ';font-weight:600">' + e(k) + '</td><td style="' + td + '">' + n(other[k].packed) + '</td><td style="' + td + '">' + n(other[k].sent) + '</td><td style="' + td + '">' + n(other[k].stock) + '</td></tr>').join('');
   const custs = Object.keys(r.customers).sort((a, b) => r.customers[b] - r.customers[a]);
-  const tile = (big, lab, sub) => '<td style="width:25%;padding:4px"><div style="background:#cbe9f8;border-radius:12px;padding:12px 10px;text-align:center"><div style="font-family:Fredoka,Arial,sans-serif;font-size:26px;font-weight:600;color:#17558c">' + big + '</div><div style="font-size:11px;font-weight:700;color:#17558c">' + lab + '</div><div style="font-size:9.5px;color:#4d7aa3">' + (sub || '&nbsp;') + '</div></div></td>';
+  const tile = (big, lab, sub) => '<td width="25%" bgcolor="#cbe9f8" style="padding:12px 8px;text-align:center;border:4px solid #ffffff"><div><div style="font-family:Fredoka,Arial,sans-serif;font-size:26px;font-weight:600;color:#17558c">' + big + '</div><div style="font-size:11px;font-weight:700;color:#17558c">' + lab + '</div><div style="font-size:9.5px;color:#4d7aa3">' + (sub || '&nbsp;') + '</div></div></td>';
   const h2 = t => '<div style="font-family:Fredoka,Arial,sans-serif;font-size:17px;font-weight:600;color:#17558c;margin:20px 0 6px;page-break-after:avoid">' + t + '</div>';
   const head = '<tr><th style="' + th + ';text-align:left" rowspan="2">Cake</th><th style="' + th + '" colspan="2">Packed</th><th style="' + th + '" colspan="2">Sent</th><th style="' + th + '" colspan="2">In stock now</th></tr>' +
     '<tr>' + [0, 1, 2].map(() => '<th style="' + th + ';font-weight:600;font-size:9.5px;border-bottom:1px solid #17558c">Ctn of 12</th><th style="' + th + ';font-weight:600;font-size:9.5px;border-bottom:1px solid #17558c">Ctn of 6</th>').join('') + '</tr>';
   return '<html><head><meta charset="utf-8"><style>' + (fonts || '') + 'body{font-family:"DM Sans",Arial,sans-serif;color:#17558c;margin:0}table{border-collapse:collapse;width:100%}</style></head><body>' +
-    '<div style="background:#17558c;color:#fff;padding:18px 22px;border-radius:14px"><table><tr><td style="vertical-align:middle"><span style="font-family:Fredoka,Arial,sans-serif;font-size:34px;font-weight:600;color:#fff">beku°</span></td>' +
-    '<td style="text-align:right;vertical-align:middle"><div style="font-family:Fredoka,Arial,sans-serif;font-size:19px;font-weight:500;color:#fff">Monthly report</div><div style="font-size:13px;color:#cbe9f8">' + e(r.label) + '</div></td></tr></table></div>' +
+    '<table bgcolor="#17558c" cellpadding="0"><tr><td bgcolor="#17558c" style="vertical-align:middle;padding:16px 22px"><span style="font-family:Fredoka,Arial,sans-serif;font-size:34px;font-weight:600;color:#fff">beku°</span></td>' +
+    '<td bgcolor="#17558c" style="text-align:right;vertical-align:middle;padding:16px 22px"><div style="font-family:Fredoka,Arial,sans-serif;font-size:19px;font-weight:500;color:#fff">Monthly report</div><div style="font-size:13px;color:#cbe9f8">' + e(r.label) + '</div></td></tr></table>' +
     '<table style="margin-top:12px"><tr>' + tile(sum(r.packed), 'cartons packed', '') + tile(sum(r.sent), 'cartons sent', r.deliveries + ' deliveries') + tile(sum(r.stock), 'in stock now', 'cartons') + tile(r.loss.length, 'lost / damaged', r.expired.length ? r.expired.length + ' expired batch' + (r.expired.length > 1 ? 'es' : '') : 'none expired') + '</tr></table>' +
     (Object.keys(cakes).length ? h2('Cakes') + '<table>' + head + cakeRows + cakeTot + '</table>' : '') +
     (Object.keys(other).length ? h2('Other products') + '<table><tr><th style="' + th + ';text-align:left">Product</th><th style="' + th + '">Packed</th><th style="' + th + '">Sent</th><th style="' + th + '">In stock now</th></tr>' + otherRows + '</table>' : '') +
-    (custs.length ? h2('Sent by customer') + '<table>' + custs.map((k, i) => '<tr style="background:' + (i % 2 ? '#f6fbfe' : '#ffffff') + '"><td style="' + tdl + '">' + e(k) + '</td><td style="' + td + ';text-align:right;font-weight:700;width:90px">' + r.customers[k] + ' ctn</td></tr>').join('') + '</table>' : '') +
+    (custs.length ? h2('Sent by customer') + '<table>' + custs.map((k, i) => '<tr bgcolor="' + (i % 2 ? '#f6fbfe' : '#ffffff') + '"><td style="' + tdl + '">' + e(k) + '</td><td style="' + td + ';text-align:right;font-weight:700;width:90px">' + r.customers[k] + ' ctn</td></tr>').join('') + '</table>' : '') +
     h2('Lost / damaged') + (r.loss.length ? '<table>' + r.loss.map(x => '<tr><td style="' + tdl + '">' + e(x) + '</td></tr>').join('') + '</table>' : '<div style="font-size:12px">None this month.</div>') +
     (r.expired.length ? h2('Expired, still in stock') + '<div style="font-size:12px;color:#a30f47;font-weight:700">' + e(r.expired.join(', ')) + '</div>' : '') +
     '<div style="margin-top:22px;padding-top:8px;border-top:1px solid #cbe9f8;font-size:9.5px;color:#4d7aa3">Counts in cartons from the BEKU packing app. Packed = cartons photographed this month; sent = cartons on deliveries marked sent this month; in stock = packed cartons now, all places. Made ' + e(stamp_().slice(0, 16)) + '.</div>' +
