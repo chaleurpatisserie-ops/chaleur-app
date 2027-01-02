@@ -697,13 +697,14 @@ function stockPdf(tok, loc) {
 function daily_() {
   const P = props_(), today = todayIso_();
   if (P.getProperty('daily_run') === today) return;
+  if (+Utilities.formatDate(new Date(), TZ, 'H') < 8) return;   // V144 (2 Jan 2027): daily jobs from 8 AM KL (run by warmUp every 5 min, not only when someone opens a stock check)
   const lock = wlock_(); if (!lock.tryLock(1000)) return;
   try {
     if (P.getProperty('daily_run') === today) return;
     P.setProperty('daily_run', today);
     try { const all = P.getProperties(), cut = Date.now() - 45 * 864e5; Object.keys(all).forEach(k => { if (/^n_/.test(k)) { const t = +all[k]; if (!(t > 1e12)) P.setProperty(k, String(Date.now())); else if (t < cut) P.deleteProperty(k); } else if (/^ses_/.test(k)) { try { if (!(Date.now() < +JSON.parse(all[k]).x)) P.deleteProperty(k); } catch (e) { P.deleteProperty(k); } } }); } catch (e) { log_('system', 'property cleanup failed', '', String(e && e.message || e)); }
     try { expiryAlerts_(); } catch (e) { log_('system', 'expiry alert failed', '', String(e && e.message || e)); }
-    try { const prev = addMonths_(today.slice(0, 7) + '-01', -1).slice(0, 7); if (prev >= '2026-11' && !P.getProperty('report_' + prev)) { const r = monthReport_(prev); notify_('report', prev, '', r.text, '', ''); P.setProperty('report_' + prev, today); } } catch (e) { log_('system', 'monthly report failed', '', String(e && e.message || e)); }
+    try { const prev = addMonths_(today.slice(0, 7) + '-01', -1).slice(0, 7); if (prev >= '2026-11' && !P.getProperty('report_' + prev)) { const r = monthReport_(prev), pdf = monthReportPdf_(r); notify_('report', prev, '', '📊 BEKU monthly report – ' + r.label + ' (PDF)', '', '', pdf); P.setProperty('report_' + prev, today); } } catch (e) { log_('system', 'monthly report failed', '', String(e && e.message || e)); }
   } finally { lock.releaseLock(); }
 }
 function expiryAlerts_() {
@@ -759,6 +760,63 @@ function monthReport(tok, ym) {
   const r = monthReport_(ym), nm = sku => tc_((CATALOG.find(x => x.sku === sku) || {}).name || sku), arr = o => Object.keys(o).sort().map(k => ({ name: nm(k), n: o[k] }));
   return { ym: ym, label: r.label, packed: arr(r.packed), sent: arr(r.sent), customers: Object.keys(r.customers).sort((a, b) => r.customers[b] - r.customers[a]).map(k => ({ name: k, n: r.customers[k] })), loss: r.loss, stock: arr(r.stock), expired: r.expired, deliveries: r.deliveries, text: r.text };
 }
+
+/* V144 (2 Jan 2027, Alfred: "Can skip this in group. Send to me personal instate, in a pdf is enf." / "Well design pdf."):
+   the monthly report is one designed PDF (BEKU look: navy + baby blue, Fredoka / DM Sans, beku° wordmark), saved in Drive folder 'BEKU Reports'.
+   Cakes are one table with carton of 12 and carton of 6 side by side (packed / sent / in stock); everything else is in 'Other products'.
+   daily_ queues it as 'BEKU packing' Kind 'report' with the PDF link in Photo; the bot sends it to Alfred's own number, never to a group. */
+function rptFonts_() {
+  const out = [], F = [['Fredoka', 'ofl/fredoka/Fredoka%5Bwdth,wght%5D.ttf'], ['DM Sans', 'ofl/dmsans/DMSans%5Bopsz,wght%5D.ttf']];
+  F.forEach(f => { try { const r = UrlFetchApp.fetch('https://raw.githubusercontent.com/google/fonts/main/' + f[1], { muteHttpExceptions: true });
+    if (r.getResponseCode() === 200) out.push("@font-face{font-family:'" + f[0] + "';src:url(data:font/ttf;base64," + Utilities.base64Encode(r.getContent()) + ") format('truetype');font-weight:100 900}"); } catch (e) {} });
+  return out.join('');
+}
+function monthReportHtml_(r, fonts) {
+  const e = x => String(x == null ? '' : x).replace(/&/g, '&amp;').replace(/</g, '&lt;'), sum = o => Object.keys(o).reduce((a, k) => a + o[k], 0);
+  const cat = {}; CATALOG.forEach(p => { cat[p.sku] = p; });
+  const cakes = {}, other = {};
+  [['packed', r.packed], ['sent', r.sent], ['stock', r.stock]].forEach(([col, o]) => Object.keys(o).forEach(sku => {
+    const p = cat[sku] || { name: sku }, nm = String(p.name || sku), ind = /\(individual\)/i.test(nm), rt = /-RT$/i.test(sku) || /^CA-/i.test(sku);
+    const twelve = !ind && !rt && (p.ct || []).some(c => c.t === 'CTN' && +c.pcs === 12) && /^BK-PG-/i.test(sku) && !/-CR$/i.test(sku);
+    if (ind || twelve) { const k = tc_(nm.replace(/\s*\(individual\)\s*/i, '')), c = cakes[k] || (cakes[k] = { packed: {}, sent: {}, stock: {} }); c[col][ind ? 6 : 12] = (c[col][ind ? 6 : 12] || 0) + o[sku]; }
+    else { const k = tc_(nm), c = other[k] || (other[k] = {}); c[col] = (c[col] || 0) + o[sku]; }
+  }));
+  const n = v => v ? String(v) : '<span style="color:#b9cadb">–</span>';
+  const th = 'padding:7px 6px;font-size:10.5px;color:#17558c;font-weight:700;text-align:center;border-bottom:2px solid #17558c';
+  const td = 'padding:6px 6px;font-size:12px;text-align:center;border-bottom:1px solid #e3edf6', tdl = td.replace('text-align:center', 'text-align:left');
+  const cakeRows = Object.keys(cakes).sort().map((k, i) => { const c = cakes[k], bg = i % 2 ? '#f6fbfe' : '#ffffff';
+    return '<tr style="background:' + bg + '"><td style="' + tdl + ';font-weight:600">' + e(k) + '</td>' + ['packed', 'sent', 'stock'].map(col => '<td style="' + td + '">' + n(c[col][12]) + '</td><td style="' + td + ';border-right:1px solid #e3edf6">' + n(c[col][6]) + '</td>').join('') + '</tr>'; }).join('');
+  const tot = (col, t) => Object.keys(cakes).reduce((a, k) => a + (cakes[k][col][t] || 0), 0);
+  const cakeTot = '<tr style="background:#cbe9f8;font-weight:700"><td style="' + tdl + ';font-weight:700">Total cakes</td>' + ['packed', 'sent', 'stock'].map(col => '<td style="' + td + ';font-weight:700">' + tot(col, 12) + '</td><td style="' + td + ';font-weight:700">' + tot(col, 6) + '</td>').join('') + '</tr>';
+  const otherRows = Object.keys(other).sort().map((k, i) => '<tr style="background:' + (i % 2 ? '#f6fbfe' : '#ffffff') + '"><td style="' + tdl + ';font-weight:600">' + e(k) + '</td><td style="' + td + '">' + n(other[k].packed) + '</td><td style="' + td + '">' + n(other[k].sent) + '</td><td style="' + td + '">' + n(other[k].stock) + '</td></tr>').join('');
+  const custs = Object.keys(r.customers).sort((a, b) => r.customers[b] - r.customers[a]);
+  const tile = (big, lab, sub) => '<td style="width:25%;padding:4px"><div style="background:#cbe9f8;border-radius:12px;padding:12px 10px;text-align:center"><div style="font-family:Fredoka,Arial,sans-serif;font-size:26px;font-weight:600;color:#17558c">' + big + '</div><div style="font-size:11px;font-weight:700;color:#17558c">' + lab + '</div><div style="font-size:9.5px;color:#4d7aa3">' + (sub || '&nbsp;') + '</div></div></td>';
+  const h2 = t => '<div style="font-family:Fredoka,Arial,sans-serif;font-size:17px;font-weight:600;color:#17558c;margin:20px 0 6px;page-break-after:avoid">' + t + '</div>';
+  const head = '<tr><th style="' + th + ';text-align:left" rowspan="2">Cake</th><th style="' + th + '" colspan="2">Packed</th><th style="' + th + '" colspan="2">Sent</th><th style="' + th + '" colspan="2">In stock now</th></tr>' +
+    '<tr>' + [0, 1, 2].map(() => '<th style="' + th + ';font-weight:600;font-size:9.5px;border-bottom:1px solid #17558c">Ctn of 12</th><th style="' + th + ';font-weight:600;font-size:9.5px;border-bottom:1px solid #17558c">Ctn of 6</th>').join('') + '</tr>';
+  return '<html><head><meta charset="utf-8"><style>' + (fonts || '') + 'body{font-family:"DM Sans",Arial,sans-serif;color:#17558c;margin:0}table{border-collapse:collapse;width:100%}</style></head><body>' +
+    '<div style="background:#17558c;color:#fff;padding:18px 22px;border-radius:14px"><table><tr><td style="vertical-align:middle"><span style="font-family:Fredoka,Arial,sans-serif;font-size:34px;font-weight:600;color:#fff">beku°</span></td>' +
+    '<td style="text-align:right;vertical-align:middle"><div style="font-family:Fredoka,Arial,sans-serif;font-size:19px;font-weight:500;color:#fff">Monthly report</div><div style="font-size:13px;color:#cbe9f8">' + e(r.label) + '</div></td></tr></table></div>' +
+    '<table style="margin-top:12px"><tr>' + tile(sum(r.packed), 'cartons packed', '') + tile(sum(r.sent), 'cartons sent', r.deliveries + ' deliveries') + tile(sum(r.stock), 'in stock now', 'cartons') + tile(r.loss.length, 'lost / damaged', r.expired.length ? r.expired.length + ' expired batch' + (r.expired.length > 1 ? 'es' : '') : 'none expired') + '</tr></table>' +
+    (Object.keys(cakes).length ? h2('Cakes') + '<table>' + head + cakeRows + cakeTot + '</table>' : '') +
+    (Object.keys(other).length ? h2('Other products') + '<table><tr><th style="' + th + ';text-align:left">Product</th><th style="' + th + '">Packed</th><th style="' + th + '">Sent</th><th style="' + th + '">In stock now</th></tr>' + otherRows + '</table>' : '') +
+    (custs.length ? h2('Sent by customer') + '<table>' + custs.map((k, i) => '<tr style="background:' + (i % 2 ? '#f6fbfe' : '#ffffff') + '"><td style="' + tdl + '">' + e(k) + '</td><td style="' + td + ';text-align:right;font-weight:700;width:90px">' + r.customers[k] + ' ctn</td></tr>').join('') + '</table>' : '') +
+    h2('Lost / damaged') + (r.loss.length ? '<table>' + r.loss.map(x => '<tr><td style="' + tdl + '">' + e(x) + '</td></tr>').join('') + '</table>' : '<div style="font-size:12px">None this month.</div>') +
+    (r.expired.length ? h2('Expired, still in stock') + '<div style="font-size:12px;color:#a30f47;font-weight:700">' + e(r.expired.join(', ')) + '</div>' : '') +
+    '<div style="margin-top:22px;padding-top:8px;border-top:1px solid #cbe9f8;font-size:9.5px;color:#4d7aa3">Counts in cartons from the BEKU packing app. Packed = cartons photographed this month; sent = cartons on deliveries marked sent this month; in stock = packed cartons now, all places. Made ' + e(stamp_().slice(0, 16)) + '.</div>' +
+    '</body></html>';
+}
+function monthReportPdf_(r) {
+  const html = monthReportHtml_(r, rptFonts_());
+  const blob = HtmlService.createHtmlOutput(html).getBlob().getAs('application/pdf').setName('BEKU monthly report ' + r.label + '.pdf');
+  const P = props_(); let root; try { root = DriveApp.getFolderById(P.getProperty('ROOT_ID')); } catch (er) { root = DriveApp.getRootFolder(); }
+  const fn = 'BEKU Reports', it = root.getFoldersByName(fn), fold = it.hasNext() ? it.next() : root.createFolder(fn);
+  const f = fold.createFile(blob); try { f.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW); } catch (er) {}
+  return f.getUrl();
+}
+/* editor one-offs (2 Jan 2027): make the December PDF for Alfred to see (nothing sent); then, once he likes it and the bot sends 'report' rows to him only, queue it once. */
+function reportPreview0102() { const url = monthReportPdf_(monthReport_('2026-12')); Logger.log('PDF ' + url); return url; }
+function reportSend0102(url) { url = url || props_().getProperty('rpt_prev_url'); if (!url) throw new Error('no PDF'); notify_('report', '2026-12', '', '📊 BEKU monthly report – December 2026 (PDF)', '', '', url); Logger.log('QUEUED ' + url); }
 
 /* ---------- transfers: HQ Freezer ⇄ cold room / outlet. Scan out (cartons in transit), scan in at the other end; missing flagged. ---------- */
 function transfers(tok) {
@@ -3303,6 +3361,7 @@ function warmUp() {
   try { if (sampleDelivered_()) done.push('sampleDel'); } catch (e) {}
   try { const p = pfSweep_(); if (p) done.push('photo ' + p); } catch (e) {}   // V126: batch photo check the page missed
   try { const x = xferAutoClose_(); if (x) done.push('xfer ' + x); } catch (e) {}   // V133
+  try { daily_(); } catch (e) {}   // V144: expiry alerts + monthly report no longer wait for someone to open a stock check
   ch.putAll({ dsync: '1', proofs: '1', rel: '1' }, 330);  // staff taps skip these jobs until the next warm-up; any change a person makes still runs release_ at once
   ROWS_TTL_ = 360; FRESH_ = false;
   try { verSettle_(false); } catch (e) {}
